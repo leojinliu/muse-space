@@ -408,6 +408,21 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
 
 
+    @ProxyMethod("checkUidPermission")
+    public static class CheckUidPermission extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            String permission = (args != null && args.length > 0 && args[0] instanceof String) ? (String) args[0] : null;
+            MethodParameterUtils.replaceFirstUid(args);
+            MethodParameterUtils.replaceLastUid(args);
+            Slog.d(TAG, "CheckUidPermission: " + permission + " args=" + java.util.Arrays.toString(args));
+            if (isAudioPermission(permission)) {
+                return PackageManager.PERMISSION_GRANTED;
+            }
+            return method.invoke(who, args);
+        }
+    }
+
     @ProxyMethod("checkPermission")
     public static class SimpleAudioPermissionHook extends MethodHook {
         @Override

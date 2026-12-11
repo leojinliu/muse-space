@@ -10,6 +10,7 @@ import androidx.core.app.NotificationCompat;
 
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.dispatcher.AppServiceDispatcher;
+import top.niunaijun.blackbox.proxy.record.ProxyPendingRecord;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
 
 
@@ -24,6 +25,14 @@ public class ProxyService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && intent.hasExtra("_B_|_P_target_")) {
+            intent.setExtrasClassLoader(getClassLoader());
+            ProxyPendingRecord pending = ProxyPendingRecord.create(intent);
+            if (pending.mTarget != null) {
+                BlackBoxCore.getBActivityManager().startService(pending.mTarget, null, false, pending.mUserId);
+            }
+            return START_NOT_STICKY;
+        }
         AppServiceDispatcher.get().onStartCommand(intent, flags, startId);
         return START_NOT_STICKY;
     }

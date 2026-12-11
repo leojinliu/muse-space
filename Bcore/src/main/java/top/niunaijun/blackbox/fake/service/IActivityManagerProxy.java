@@ -7,6 +7,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.IIntentReceiver;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
@@ -103,11 +104,10 @@ public class IActivityManagerProxy extends ClassInvocationStub {
 
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+        String methodName = method.getName();
         try {
             return super.invoke(proxy, method, args);
         } catch (SecurityException e) {
-            
-            String methodName = method.getName();
             Slog.w(TAG, "ActivityManager invoke: SecurityException in " + methodName + ", returning safe default", e);
             
             
@@ -497,21 +497,65 @@ public class IActivityManagerProxy extends ClassInvocationStub {
 
     @ProxyMethod("getIntentSender")
     public static class GetIntentSender extends MethodHook {
+        private static final int INTENT_SENDER_FOREGROUND_SERVICE = 5;
+
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             int type = (int) args[0];
             Intent[] intents = (Intent[]) args[getIntentsIndex(args)];
             MethodParameterUtils.replaceFirstAppPkg(args);
 
-            for (int i = 0; i < intents.length; i++) {
-                Intent intent = intents[i];
-                switch (type) {
-                    case ActivityManagerCompat.INTENT_SENDER_ACTIVITY:
-                        Intent shadow = new Intent();
-                        shadow.setComponent(new ComponentName(BlackBoxCore.getHostPkg(), ProxyManifest.getProxyPendingActivity(BActivityThread.getAppPid())));
-                        ProxyPendingRecord.saveStub(shadow, intent, BActivityThread.getUserId());
-                        intents[i] = shadow;
-                        break;
+            if (intents != null) {
+                for (int i = 0; i < intents.length; i++) {
+                    Intent intent = intents[i];
+                    if (intent == null) {
+                        continue;
+                    }
+                    switch (type) {
+                        case ActivityManagerCompat.INTENT_SENDER_ACTIVITY: {
+                            Intent shadow = new Intent();
+                            shadow.setComponent(new ComponentName(BlackBoxCore.getHostPkg(), ProxyManifest.getProxyPendingActivity(BActivityThread.getAppPid())));
+                            if (intent.getAction() != null) {
+                                shadow.setAction(intent.getAction());
+                            }
+                            if (intent.getData() != null) {
+                                shadow.setData(intent.getData());
+                            }
+                            ProxyPendingRecord.saveStub(shadow, intent, BActivityThread.getUserId());
+                            intents[i] = shadow;
+                            break;
+                        }
+                        case ActivityManagerCompat.INTENT_SENDER_SERVICE:
+                        case INTENT_SENDER_FOREGROUND_SERVICE: {
+                            Intent shadow = new Intent();
+                            shadow.setComponent(new ComponentName(BlackBoxCore.getHostPkg(), ProxyManifest.getProxyService(BActivityThread.getAppPid())));
+                            if (intent.getAction() != null) {
+                                shadow.setAction(intent.getAction());
+                            }
+                            if (intent.getData() != null) {
+                                shadow.setData(intent.getData());
+                            }
+                            ProxyPendingRecord.saveStub(shadow, intent, BActivityThread.getUserId());
+                            intents[i] = shadow;
+                            if (type == INTENT_SENDER_FOREGROUND_SERVICE) {
+                                args[0] = ActivityManagerCompat.INTENT_SENDER_SERVICE;
+                            }
+                            break;
+                        }
+                        case ActivityManagerCompat.INTENT_SENDER_BROADCAST: {
+                            Intent shadow = new Intent();
+                            shadow.setComponent(new ComponentName(BlackBoxCore.getHostPkg(), top.niunaijun.blackbox.proxy.ProxyBroadcastReceiver.class.getName()));
+                            if (intent.getAction() != null) {
+                                shadow.setAction(intent.getAction());
+                            }
+                            if (intent.getData() != null) {
+                                shadow.setData(intent.getData());
+                            }
+                            ProxyBroadcastRecord.saveStub(shadow, intent, BActivityThread.getUserId());
+                            intents[i] = shadow;
+                            break;
+                        }
+                    }
                 }
             }
             IInterface invoke = (IInterface) method.invoke(who, args);
@@ -669,7 +713,12 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             MethodParameterUtils.replaceFirstAppPkg(args);
             int receiverIndex = getReceiverIndex();
-            if (args[receiverIndex] != null) {
+            IntentFilter filter = findIntentFilter(args);
+            // On Android 14+ (API 34+), ActivityThread.scheduleRegisteredReceiver() requires the
+            // real LoadedApk.ReceiverDispatcher.InnerReceiver to finish broadcast delivery; wrapping
+            // system broadcasts (SCREEN_ON, SCREEN_OFF, CLOSE_SYSTEM_DIALOGS, etc.) in
+            // InnerReceiverDelegate triggers a 10s BROADCAST OF INTENT ANR.
+            if (args[receiverIndex] != null && !isSystemOnlyFilter(filter)) {
                 IIntentReceiver intentReceiver = (IIntentReceiver) args[receiverIndex];
                 IIntentReceiver proxy = InnerReceiverDelegate.createProxy(intentReceiver);
 
@@ -695,6 +744,33 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             }
 
             return method.invoke(who, args);
+        }
+
+        private static IntentFilter findIntentFilter(Object[] args) {
+            if (args == null) return null;
+            for (Object arg : args) {
+                if (arg instanceof IntentFilter) {
+                    return (IntentFilter) arg;
+                }
+            }
+            return null;
+        }
+
+        private static boolean isSystemOnlyFilter(IntentFilter filter) {
+            if (filter == null) return false;
+            int count = filter.countActions();
+            if (count <= 0) return false;
+            for (int i = 0; i < count; i++) {
+                String action = filter.getAction(i);
+                if (action == null) return false;
+                if (!action.startsWith("android.")
+                        && !action.startsWith("com.android.")
+                        && !action.startsWith("com.samsung.")
+                        && !action.startsWith("com.sec.")) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         public int getReceiverIndex() {
@@ -782,26 +858,35 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         }
     }
 
+    @ProxyMethod("checkPermissionForDevice")
+    public static class checkPermissionForDevice extends checkPermission {
+    }
+
+    @ProxyMethod("checkPermissionWithToken")
+    public static class checkPermissionWithToken extends checkPermission {
+    }
+
     @ProxyMethod("checkPermission")
     public static class checkPermission extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            MethodParameterUtils.replaceFirstUid(args);
             MethodParameterUtils.replaceLastUid(args);
-            String permission = (String) args[0];
-            if (permission.equals(Manifest.permission.ACCOUNT_MANAGER)
-                    || permission.equals(Manifest.permission.SEND_SMS)) {
+            String permission = (args != null && args.length > 0 && args[0] instanceof String) ? (String) args[0] : null;
+            if (permission != null && (permission.equals(Manifest.permission.ACCOUNT_MANAGER)
+                    || permission.equals(Manifest.permission.SEND_SMS))) {
                 return PackageManager.PERMISSION_GRANTED;
             }
             
             
             if (isAudioPermission(permission)) {
-                Slog.d(TAG, "ActivityManager checkPermission: Granting audio permission: " + permission);
+                Slog.d(TAG, "ActivityManager " + method.getName() + ": Granting audio permission: " + permission);
                 return PackageManager.PERMISSION_GRANTED;
             }
 
             
             if (isStorageOrMediaPermission(permission)) {
-                Slog.d(TAG, "ActivityManager checkPermission: Granting storage/media permission: " + permission);
+                Slog.d(TAG, "ActivityManager " + method.getName() + ": Granting storage/media permission: " + permission);
                 return PackageManager.PERMISSION_GRANTED;
             }
             

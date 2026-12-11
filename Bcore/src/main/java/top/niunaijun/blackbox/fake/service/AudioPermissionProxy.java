@@ -62,8 +62,7 @@ public class AudioPermissionProxy extends BinderInvocationStub {
     public static class IsMicrophoneMuted extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: isMicrophoneMuted returning false");
-            return false;
+            return method.invoke(who, args);
         }
     }
 
@@ -72,11 +71,7 @@ public class AudioPermissionProxy extends BinderInvocationStub {
     public static class SetMicrophoneMute extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: setMicrophoneMute called, forcing unmute");
-            
-            if (args != null && args.length > 0) {
-                args[0] = false; 
-            }
+            top.niunaijun.blackbox.utils.MethodParameterUtils.replaceFirstAppPkg(args);
             return method.invoke(who, args);
         }
     }
@@ -86,8 +81,7 @@ public class AudioPermissionProxy extends BinderInvocationStub {
     public static class IsMicrophoneMutedForUser extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: isMicrophoneMutedForUser returning false");
-            return false;
+            return method.invoke(who, args);
         }
     }
 
@@ -96,11 +90,7 @@ public class AudioPermissionProxy extends BinderInvocationStub {
     public static class SetMicrophoneMuteForUser extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: setMicrophoneMuteForUser called, forcing unmute");
-            
-            if (args != null && args.length > 1) {
-                args[1] = false; 
-            }
+            top.niunaijun.blackbox.utils.MethodParameterUtils.replaceFirstAppPkg(args);
             return method.invoke(who, args);
         }
     }

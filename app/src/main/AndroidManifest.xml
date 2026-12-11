@@ -52,6 +52,9 @@
             android:name=".view.main.ShortcutActivity"
             android:excludeFromRecents="true"
             android:exported="true"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity=""
             android:theme="@style/Theme.MuseSpace.Shortcut" />
         <activity android:name=".view.main.MainActivity"
             android:exported="true">

@@ -20,6 +20,16 @@ public class ProxyBroadcastReceiver extends BroadcastReceiver {
         if (record.mIntent == null) {
             return;
         }
+        // Also dispatch to dynamically registered receivers inside the host when action-based.
+        if (record.mIntent.getComponent() == null && record.mIntent.getAction() != null) {
+            try {
+                Intent dynamicShadow = new Intent(record.mIntent.getAction());
+                dynamicShadow.setPackage(BlackBoxCore.getHostPkg());
+                ProxyBroadcastRecord.saveStub(dynamicShadow, record.mIntent, record.mUserId);
+                context.sendBroadcast(dynamicShadow);
+            } catch (Throwable ignored) {
+            }
+        }
         PendingResult pendingResult = goAsync();
         try {
             BlackBoxCore.getBActivityManager().scheduleBroadcastReceiver(record.mIntent, new PendingResultData(pendingResult), record.mUserId);
