@@ -70,6 +70,7 @@ class BlackBoxLoader {
                     override fun getHostPackageName(): String = context.packageName
                     override fun isHideRoot(): Boolean = mHideRoot
                     override fun isEnableDaemonService(): Boolean = mDaemonEnable
+                    override fun isEnableLauncherActivity(): Boolean = false
                     override fun isUseVpnNetwork(): Boolean = false
                     override fun isDisableFlagSecure(): Boolean = mDisableFlagSecure
                     override fun requestInstallPackage(file: File?, userId: Int): Boolean = false

@@ -3,7 +3,9 @@ package top.niunaijun.blackboxa.view.main
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
 
 class ShortcutActivity : AppCompatActivity() {
@@ -17,7 +19,9 @@ class ShortcutActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             if (!pkg.isNullOrBlank()) {
-                BlackBoxCore.get().launchApk(pkg, userID)
+                withContext(Dispatchers.IO) {
+                    BlackBoxCore.get().launchApk(pkg, userID)
+                }
             }
             finish()
             overridePendingTransition(0, 0)
