@@ -1,0 +1,15 @@
+Muse Space
+Copyright (c) 2026 leojinliu (https://github.com/leojinliu/muse-space)
+
+This project is a derivative work licensed under the Apache License, Version 2.0,
+based on:
+- NewBlackbox (https://github.com/ALEX5402/NewBlackbox)
+- BlackBox (https://github.com/FBlackBox/BlackBox)
+
+Notable modifications in Muse Space:
+- Android 17 (API 37) compatibility fix for android.app.IServiceConnection.connected(..., IBinderSession, boolean)
+- Samsung One UI 9 pinned shortcut forwarding (requestPinShortcutAsDisplay / updateShortcuts) preserving custom app shortcut avatars
+- Fixed broadcast receiver WeakReference GC ANR (InnerReceiverDelegate strong reference + finishReceiver token mapping)
+- Stripped high-risk / non-essential permissions (SMS, Call Log, Location, Overlay, VPN, Package Install, All-Files Access, QUERY_ALL_PACKAGES)
+- Disabled upstream remote crash log uploading (LogSender) and periodic 30s/60s main-looper polling (CrashMonitor)
+- Removed Fake GPS / OSMDroid / floating joystick / Xposed bloat and added LRU icon caching, Google folder grouping, space switcher, and dark adaptive UI

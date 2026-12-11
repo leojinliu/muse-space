@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist Muse-inspired continuous wave M on deep dark background -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M31,67 C34,53 38,40 43,40 C47,40 46,66 51,66 C56,66 58,40 63,40 C68,40 67,67 72,67 C75,67 77,61 78,56"
+        android:strokeColor="#6E9BFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6.5" />
+    <!-- Tiny minimal sparkle dot echoing Muse aesthetic -->
+    <path
+        android:fillColor="#A9C4FF"
+        android:pathData="M78,43 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0" />
+</vector>

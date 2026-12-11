@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="56dp"
+    android:height="56dp"
+    android:viewportWidth="56"
+    android:viewportHeight="56">
+    <!-- Rounded squircle folder base -->
+    <path
+        android:fillColor="#232A3D"
+        android:pathData="M12,8 L44,8 C48.4,8 52,11.6 52,16 L52,40 C52,44.4 48.4,48 44,48 L12,48 C7.6,48 4,44.4 4,40 L4,16 C4,11.6 7.6,8 12,8 Z" />
+    <!-- Subtle inner border -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#3A4563"
+        android:strokeWidth="1.5"
+        android:pathData="M12,9 L44,9 C47.9,9 51,12.1 51,16 L51,40 C51,43.9 47.9,47 44,47 L12,47 C8.1,47 5,43.9 5,40 L5,16 C5,12.1 8.1,9 12,9 Z" />
+    <!-- 2x2 Google-colored mini app tiles inside the folder -->
+    <path
+        android:fillColor="#4285F4"
+        android:pathData="M14,15 L23,15 C24.7,15 26,16.3 26,18 L26,24 C26,25.7 24.7,27 23,27 L14,27 C12.3,27 11,25.7 11,24 L11,18 C11,16.3 12.3,15 14,15 Z" />
+    <path
+        android:fillColor="#EA4335"
+        android:pathData="M33,15 L42,15 C43.7,15 45,16.3 45,18 L45,24 C45,25.7 43.7,27 42,27 L33,27 C31.3,27 30,25.7 30,24 L30,18 C30,16.3 31.3,15 33,15 Z" />
+    <path
+        android:fillColor="#FBBC05"
+        android:pathData="M14,30 L23,30 C24.7,30 26,31.3 26,33 L26,39 C26,40.7 24.7,42 23,42 L14,42 C12.3,42 11,40.7 11,39 L11,33 C11,31.3 12.3,30 14,30 Z" />
+    <path
+        android:fillColor="#34A853"
+        android:pathData="M33,30 L42,30 C43.7,30 45,31.3 45,33 L45,39 C45,40.7 43.7,42 42,42 L33,42 C31.3,42 30,40.7 30,39 L30,33 C30,31.3 31.3,30 33,30 Z" />
+</vector>
