@@ -355,6 +355,12 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             int userId = intent.getIntExtra("_B_|_UserId", -1);
             userId = userId == -1 ? BActivityThread.getUserId() : userId;
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, 0, resolvedType, userId);
+            if (resolveInfo != null && resolveInfo.serviceInfo != null
+                    && top.niunaijun.blackbox.core.GmsCore.isBlockedGmsBloatService(
+                            resolveInfo.serviceInfo.packageName, resolveInfo.serviceInfo.name)) {
+                Slog.d(TAG, "Skipping bind to non-essential GMS service: " + resolveInfo.serviceInfo.name);
+                return 0;
+            }
             if (resolveInfo != null || AppSystemEnv.isOpenPackage(intent.getComponent())) {
                 Intent proxyIntent = BlackBoxCore.getBActivityManager().bindService(intent,
                         connection == null ? null : connection.asBinder(),

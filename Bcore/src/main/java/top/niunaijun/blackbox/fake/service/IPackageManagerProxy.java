@@ -415,7 +415,6 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             String permission = (args != null && args.length > 0 && args[0] instanceof String) ? (String) args[0] : null;
             MethodParameterUtils.replaceFirstUid(args);
             MethodParameterUtils.replaceLastUid(args);
-            Slog.d(TAG, "CheckUidPermission: " + permission + " args=" + java.util.Arrays.toString(args));
             if (isAudioPermission(permission)) {
                 return PackageManager.PERMISSION_GRANTED;
             }

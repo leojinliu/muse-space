@@ -19,24 +19,41 @@ public class GmsCore {
     public static final String VENDING_PKG = "com.android.vending";
 
     static {
+        // Keep only the minimal Google packages needed by Muse for sign-in & Play Services checks.
+        // Avoid cloning wearable/feedback/setupwizard/syncadapter bloat that wastes battery in background.
         GOOGLE_APP.add(VENDING_PKG);
-        GOOGLE_APP.add("com.google.android.play.games");
-        GOOGLE_APP.add("com.google.android.wearable.app");
-        GOOGLE_APP.add("com.google.android.wearable.app.cn");
-
-        
         GOOGLE_SERVICE.add(GMS_PKG);
         GOOGLE_SERVICE.add(GSF_PKG);
-        GOOGLE_SERVICE.add("com.google.android.gsf.login");
-        GOOGLE_SERVICE.add("com.google.android.backuptransport");
-        GOOGLE_SERVICE.add("com.google.android.backup");
-        GOOGLE_SERVICE.add("com.google.android.configupdater");
-        GOOGLE_SERVICE.add("com.google.android.syncadapters.contacts");
-        GOOGLE_SERVICE.add("com.google.android.feedback");
-        GOOGLE_SERVICE.add("com.google.android.onetimeinitializer");
-        GOOGLE_SERVICE.add("com.google.android.partnersetup");
-        GOOGLE_SERVICE.add("com.google.android.setupwizard");
-        GOOGLE_SERVICE.add("com.google.android.syncadapters.calendar");
+    }
+
+    /**
+     * Returns true for container-incompatible GMS background subsystems (Wearable, Nearby,
+     * Clearcut/telemetry, Wallet, Cast, MDM, etc.) that fail or crash-loop in non-root spaces.
+     * Essential auth/signin/credential/fido/gcm/iid/chimera/common services remain untouched.
+     */
+    public static boolean isBlockedGmsBloatService(String packageName, String className) {
+        if (!GMS_PKG.equals(packageName) || className == null) {
+            return false;
+        }
+        String lower = className.toLowerCase();
+        return lower.contains(".wearable.")
+                || lower.contains(".nearby.")
+                || lower.contains(".tapandpay.")
+                || lower.contains(".wallet.")
+                || lower.contains(".cast.")
+                || lower.contains(".car.")
+                || lower.contains(".fitness.")
+                || lower.contains(".mdm.")
+                || lower.contains(".thunderbird.")
+                || lower.contains(".usagereporting.")
+                || lower.contains(".clearcut.")
+                || lower.contains(".tron.")
+                || lower.contains(".herrevad.")
+                || lower.contains(".contextmanager.")
+                || lower.contains(".location.reporting.")
+                || lower.contains(".kids.")
+                || lower.contains(".devicedoctor.")
+                || lower.contains(".feedback.");
     }
 
     public static boolean isGoogleService(String packageName) {

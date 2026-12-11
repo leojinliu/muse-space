@@ -43,6 +43,10 @@ public class ActiveServices {
             return;
 
         ServiceInfo serviceInfo = resolveInfo.serviceInfo;
+        if (top.niunaijun.blackbox.core.GmsCore.isBlockedGmsBloatService(serviceInfo.packageName, serviceInfo.name)) {
+            Log.d(TAG, "Skipping non-essential GMS background service: " + serviceInfo.name);
+            return;
+        }
         ProcessRecord processRecord = BProcessManagerService.get().startProcessLocked(serviceInfo.packageName, serviceInfo.processName, userId, -1, Binder.getCallingPid());
         if (processRecord == null) {
             throw new RuntimeException("Unable to create " + serviceInfo.name);
