@@ -46,6 +46,7 @@ public class LauncherActivity extends Activity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         try {
             super.onCreate(savedInstanceState);
+            overridePendingTransition(0, 0);
             
             Intent intent = getIntent();
             if (intent == null) {
@@ -177,13 +178,7 @@ public class LauncherActivity extends Activity {
         new Thread(() -> {
             try {
                 Slog.d(TAG, "Starting app launch in background thread");
-                
-                
-                Thread.sleep(100);
-                
-                
                 BlackBoxCore.getBActivityManager().startActivity(launchIntent, userId);
-                
                 Slog.d(TAG, "App launch initiated successfully");
             } catch (Exception e) {
                 Slog.e(TAG, "Error launching app", e);
