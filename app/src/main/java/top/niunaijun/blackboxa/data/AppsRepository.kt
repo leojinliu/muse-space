@@ -38,6 +38,8 @@ class AppsRepository {
                 pkg.startsWith("com.google.android.gms") ||
                 pkg.startsWith("com.google.android.gsf") ||
                 pkg == "com.android.vending" ||
+                pkg.startsWith("com.google.android.wearable") ||
+                pkg.startsWith("com.google.android.play.games") ||
                 pkg.startsWith("com.google.android.partnersetup") ||
                 pkg.startsWith("com.google.android.feedback") ||
                 pkg.startsWith("com.google.android.backuptransport") ||

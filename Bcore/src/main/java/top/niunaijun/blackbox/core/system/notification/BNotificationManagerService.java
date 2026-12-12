@@ -78,7 +78,22 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             return null;
         NotificationRecord notificationRecord = getNotificationRecord(processByPid.getPackageName(), userId);
         synchronized (notificationRecord.mNotificationChannels) {
-            return notificationRecord.mNotificationChannels.get(channelId);
+            NotificationChannel cached = notificationRecord.mNotificationChannels.get(channelId);
+            if (cached != null) {
+                return cached;
+            }
+            // After a reboot, the in-memory map is empty even though Android persisted the channel.
+            if (BuildCompat.isOreo() && channelId != null) {
+                NotificationChannel real = mRealNotificationManager.getNotificationChannel(getBlackChannelId(channelId, userId));
+                if (real != null) {
+                    NotificationChannel copy = new NotificationChannel(channelId, real.getName(), real.getImportance());
+                    copy.setDescription(real.getDescription());
+                    copy.setShowBadge(real.canShowBadge());
+                    notificationRecord.mNotificationChannels.put(channelId, copy);
+                    return copy;
+                }
+            }
+            return null;
         }
     }
 
@@ -86,6 +101,21 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
     public List<NotificationChannel> getNotificationChannels(String packageName, int userId) throws RemoteException {
         NotificationRecord notificationRecord = getNotificationRecord(packageName, userId);
         synchronized (notificationRecord.mNotificationChannels) {
+            if (notificationRecord.mNotificationChannels.isEmpty() && BuildCompat.isOreo()) {
+                String suffix = CHANNEL_BLACK + userId;
+                List<NotificationChannel> realChannels = mRealNotificationManager.getNotificationChannels();
+                if (realChannels != null) {
+                    for (NotificationChannel real : realChannels) {
+                        if (real != null && real.getId() != null && real.getId().endsWith(suffix)) {
+                            String origId = getRealChannelId(real.getId());
+                            NotificationChannel copy = new NotificationChannel(origId, real.getName(), real.getImportance());
+                            copy.setDescription(real.getDescription());
+                            copy.setShowBadge(real.canShowBadge());
+                            notificationRecord.mNotificationChannels.put(origId, copy);
+                        }
+                    }
+                }
+            }
             return new ArrayList<>(notificationRecord.mNotificationChannels.values());
         }
     }
@@ -177,8 +207,21 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             NotificationOContext notificationOContext = BRNotificationO.get(notification);
             
             if (notificationOContext._check_mChannelId() != null) {
-                String blackChannelId = getBlackChannelId(notificationOContext.mChannelId(), userId);
-                notificationOContext._set_mChannelId(blackChannelId);
+                String origChannelId = notificationOContext.mChannelId();
+                if (origChannelId != null && !origChannelId.isEmpty()) {
+                    String blackChannelId = getBlackChannelId(origChannelId, userId);
+                    // Ensure channel exists in system NotificationManager so Android never drops it after reboot.
+                    if (mRealNotificationManager.getNotificationChannel(blackChannelId) == null) {
+                        NotificationChannel fallback = new NotificationChannel(
+                                blackChannelId,
+                                "Space " + (userId + 1) + " Notifications",
+                                NotificationManager.IMPORTANCE_HIGH
+                        );
+                        fallback.setShowBadge(true);
+                        mRealNotificationManager.createNotificationChannel(fallback);
+                    }
+                    notificationOContext._set_mChannelId(blackChannelId);
+                }
             }
             
             if (notificationOContext._check_mGroupKey() != null) {

@@ -58,8 +58,19 @@ public class INotificationManagerProxy extends BinderInvocationStub {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            NotificationChannel notificationChannel = BNotificationManager.get().getNotificationChannel((String) args[args.length - 1]);
-            return notificationChannel;
+            String channelId = null;
+            if (args != null) {
+                for (int i = args.length - 1; i >= 0; i--) {
+                    if (args[i] instanceof String) {
+                        channelId = (String) args[i];
+                        break;
+                    }
+                }
+            }
+            if (channelId == null) {
+                return null;
+            }
+            return BNotificationManager.get().getNotificationChannel(channelId);
         }
     }
 
