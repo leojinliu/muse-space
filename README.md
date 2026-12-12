@@ -77,3 +77,5 @@ You can also override the package ID at build time with `-PmuseAppId=io.github.l
 Licensed under the **Apache License 2.0** — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 Built upon the open-source Android virtualization work of [NewBlackbox](https://github.com/ALEX5402/NewBlackbox) and [BlackBox](https://github.com/FBlackBox/BlackBox).
+
+Thanks to the [LINUX DO](https://linux.do) community for support and feedback. 感谢 [LINUX DO](https://linux.do) 社区的支持与反馈。
