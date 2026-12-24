@@ -7,11 +7,15 @@ cases=['EXIT_SELF','SIGNALED','LOW_MEMORY','CRASH','CRASH_NATIVE','ANR','USER_RE
 events=['self','signal','memory','crash','native','anr','user','user','dependency']
 classes={
 'android.app.ApplicationExitInfo':'''class ApplicationExitInfo {
+ public int importance=100; public long rss=300*1024L;
+ public int getImportance(){return importance;} public long getRss(){return rss;}
  public int traces=0; public java.io.InputStream getTraceInputStream() throws java.io.IOException{traces++;return null;} public int reads=0;public int getStatus(){reads++;return 9;} public int pid=3,uid=4,reason=4; public String name="host:peer"; public long time=19999;
  public int getRealUid(){return uid;} public int getPid(){return pid;} public int getReason(){return reason;}
  public String getProcessName(){return name;} public long getTimestamp(){return time;}
 ''' + "".join(f"public static final int REASON_{v}={i};" for i,v in enumerate(cases,1))+'}',
 'android.app.ActivityManager':'''class ActivityManager{
+ public static int capability=1;
+ public static boolean isLowMemoryKillReportSupported(){if(capability<0)throw new SecurityException();return capability==1;}
  public java.util.List<ApplicationExitInfo> rows=new java.util.ArrayList<>();
  public java.util.List<ApplicationExitInfo> getHistoricalProcessExitReasons(String pkg,int pid,int n){assert pkg.equals("host") && pid==3 && n==8;return rows;}}''',
 'android.content.Context':'''class Context {
@@ -23,7 +27,7 @@ classes={
 'top.niunaijun.blackbox.BlackBoxCore':'class BlackBoxCore { public static android.content.Context getContext(){return null;} }',
 'top.niunaijun.blackbox.proxy.ProxyManifest':'class ProxyManifest {public static String getProcessName(int i){return null;}}',
 'top.niunaijun.blackbox.core.system.ProcessRecord':'class ProcessRecord { public int pid,userId,diagnosticNumber,bpid;public long recordCreated;}',
-'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'class NotificationChecks{ public static int sig; public static void signal(int a,int b,int s){assert a==8 && b==7;sig=s;} public static void process(Event e,int a,int b){} public enum Event {native_app,native_system,native_graphics,native_container,native_runtime,native_unavailable,native_main_thread,native_worker_thread,native_other,exit_other,main_ended,exit_unknown,'+','.join('exit_'+e for e in sorted(set(events)))+'}}',
+'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'class NotificationChecks{ public static int sig; public static void signal(int a,int b,int s){assert a==8 && b==7;sig=s;} public static void process(Event e,int a,int b){before=previous;previous=last;last=e;} public static Event before,previous,last; public enum Event {lmk_report_supported,lmk_report_unsupported,lmk_report_unknown,kill_foreground,kill_visible,kill_background,kill_cached,kill_state_unknown,kill_rss_small,kill_rss_medium,kill_rss_large,kill_rss_unknown,gms_exit_unknown,gms_exit_native,native_app,native_system,native_graphics,native_container,native_runtime,native_unavailable,native_main_thread,native_worker_thread,native_other,exit_other,main_ended,exit_unknown,'+','.join('exit_'+e for e in sorted(set(events)))+'}}',
 'top.niunaijun.blackbox.core.system.ExitCases':'''class ExitCases {
  public static void main(String[] ignored){
     var c=new android.content.Context();
@@ -33,19 +37,40 @@ classes={
     ExitDiagnostics.publish(c,3,"host:peer",19000,20000,8,7);
     assert row.reads==0 && row.traces==0;
     row.reason=5;
+    ExitDiagnostics.publishProvider(c,3,"host:peer",19000,20000,8,7);
+    assert top.niunaijun.blackbox.core.system.notification.NotificationChecks.last.name().equals("gms_exit_native");
+    ExitDiagnostics.publishProvider(c,3,"wrong",19000,20000,8,7);
+    assert top.niunaijun.blackbox.core.system.notification.NotificationChecks.last.name().equals("gms_exit_unknown");
+    assert row.traces==0 && row.reads==0;
+    System.out.println("PASS provider exit matches exact process without trace access");
     ExitDiagnostics.publish(c,3,"host:peer",19000,20000,8,7);
     assert row.traces==1 && row.reads==0;
     row.reason=2;
     ExitDiagnostics.publish(c,3,"host:peer",19000,20000,8,7);
     assert row.reads==1 && top.niunaijun.blackbox.core.system.notification.NotificationChecks.sig==9;
     System.out.println("PASS only matched signaled exit reads status and retains process label");
+    assert top.niunaijun.blackbox.core.system.notification.NotificationChecks.previous.name().equals("kill_foreground");
+    assert top.niunaijun.blackbox.core.system.notification.NotificationChecks.last.name().equals("kill_rss_medium");
+    assert top.niunaijun.blackbox.core.system.notification.NotificationChecks.before.name().equals("lmk_report_supported");
+    android.app.ActivityManager.capability=0;
+    ExitDiagnostics.publish(c,3,"host:peer",19000,20000,8,7);
+    assert top.niunaijun.blackbox.core.system.notification.NotificationChecks.before.name().equals("lmk_report_unsupported");
+    android.app.ActivityManager.capability=-1;
+    row.importance=400;row.rss=0;
+    ExitDiagnostics.publish(c,3,"host:peer",19000,20000,8,7);
+    assert top.niunaijun.blackbox.core.system.notification.NotificationChecks.previous.name().equals("kill_cached");
+    assert top.niunaijun.blackbox.core.system.notification.NotificationChecks.last.name().equals("kill_rss_unknown");
+    System.out.println("PASS exact SIGKILL records coarse importance and RSS only");
+    assert row.reads==3;
+    assert top.niunaijun.blackbox.core.system.notification.NotificationChecks.before.name().equals("lmk_report_unknown");
+    System.out.println("PASS LMK reporting available, unsupported and exception, never reclassify SIGKILL");
     row.uid=44;assert ExitDiagnostics.unique(c,3,"host:peer",19000,20000)==null;
     row.uid=4;row.pid=5;assert ExitDiagnostics.unique(c,3,"host:peer",19000,20000)==null;
     row.pid=3;assert ExitDiagnostics.unique(c,3,"host:wrong",19000,20000)==null;
     for(long t:new long[]{100,18999,21001,99999}){row.time=t;assert ExitDiagnostics.unique(c,3,"host:peer",19000,20000)==null;}
     row.time=19999;c.am.rows.add(row);assert ExitDiagnostics.unique(c,3,"host:peer",19000,20000)==null;
     ExitDiagnostics.publish(c,3,"host:peer",19000,20000,8,7);
-    assert row.reads==1;
+    assert row.reads==3;
     c.am.rows.clear();assert ExitDiagnostics.unique(c,3,"host:peer",19000,20000)==null;
     assert ExitDiagnostics.classify(-1).name().equals("exit_unknown");
     assert ExitDiagnostics.classify(88).name().equals("exit_other");

@@ -1006,7 +1006,11 @@ final class TabProbe {
         // convert an incomplete pair into a single-Space authorization.
         private boolean single;
         // Only the first changing document with a single verified target.
-        private boolean firstSingle;
+        private boolean firstSingle, careful;
+        private boolean postQuery;
+        private void postStatus(int phase) {
+            if (postQuery) status(phase);
+        }
         private boolean unstableLayout() {
             return decor.isLayoutRequested() || !decor.isLaidOut() || decor.isInLayout();
         }
@@ -1398,7 +1402,8 @@ final class TabProbe {
             stage = 3;
             due = 0;
             handler.removeCallbacks(this);
-            if (firstDocument.take(multi,newRoot,selected == -1)) {
+            careful = multi && selected == -1 && original.getInt("settleSelection",0) == 1;
+            if (firstDocument.take(multi,newRoot,selected == -1) || careful) {
                 firstSingle = single;
                 settlingSince = SystemClock.elapsedRealtime();
                 status(1);
@@ -1681,7 +1686,7 @@ final class TabProbe {
                 if (!MessageDigest.isEqual(fresh.id,target) || fresh.flags != p.items.get(pos).flags ||
                         SystemClock.elapsedRealtime() >= commitBy || !ready()) throw new IllegalStateException();
                 long sent = SystemClock.elapsedRealtime();
-                if (sent + DualWatch.Budget.POST >= end || (firstSingle && unstableLayout()))
+                if (sent + DualWatch.Budget.POST >= end || ((firstSingle || careful) && unstableLayout()))
                     throw new IllegalStateException();
                 stage = 4; // Burn before calling into Muse, even if the action throws or returns false.
                 try {
@@ -1802,7 +1807,11 @@ final class TabProbe {
                 final long cpuStart = SystemClock.currentThreadTimeMillis();
                 checkDetail = 35;
                 boolean recheck = firstSingle && stage == 3;
+                // Record the first post-action pass outside the dying guest.
+                // Never touch Views in the IPC receiver. No acknowledgement is awaited.
                 if (recheck) status(5);
+                postQuery = multi && acted && stage == 4 && early == 0 && !idleRecheck;
+                postStatus(12);
                 AccessibilityNodeInfo root = decor.createAccessibilityNodeInfo();
                 TabProbe p = new TabProbe(this::ready,end,root.getWindowId());
                 p.edgeGuard = this::edgeReady;
@@ -1842,7 +1851,9 @@ final class TabProbe {
                     }
                     reason = "walk_failed";
                     if (recheck) status(7);
+                    postStatus(13);
                     p.walk(root,0);
+                    postStatus(14);
                     if (recheck) status(8);
                     DualWatch.walkTime(stage == 0 ? "initial" : stage == 1 ?
                             (checks == 0 ? "mid" : checks == 1 ? "late" : "end") :
@@ -1859,6 +1870,8 @@ final class TabProbe {
                     try { root.setQueryFromAppProcessEnabled(decor,false); }
                     catch (Exception | LinkageError e) { reason = "query_close"; throw e; }
                 }
+                postStatus(15);
+                postQuery = false;
                 if (!ready()) { fail("after_scan"); return; }
                 reason = "send_failed";
                 if (stage == 1) {
@@ -1890,7 +1903,10 @@ final class TabProbe {
                     report(DualWatch.COLD_READY);
                 } else if (before == 3) {
                     if (!acted) decision = SystemClock.elapsedRealtime();
-                    schedule(Math.max(0,decision + (multi ? 96 : POST[0]) - SystemClock.elapsedRealtime()));
+                    // Avoid a direct accessibility walk during a layout transition.
+                    // Keep both vetoes, the final checks and the original deadline.
+                    long firstRead = multi && !careful && !(acted && unstableLayout()) ? 96 : POST[0];
+                    schedule(Math.max(0,decision + firstRead - SystemClock.elapsedRealtime()));
                     mark("early_queued");
                 } else if (stage == 4) {
                     if (awaitingRead) report(DualWatch.COLD_GAP);

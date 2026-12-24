@@ -82,7 +82,7 @@ public class Replay {
  static String TAG="test";
  static class Slog {static void d(String tag,String message){}}
  static class Log {static void i(String tag,String message){}}
- static class ExitDiagnostics {static void ended(ProcessRecord p){}}
+ static class ExitDiagnostics {static void providerEnded(ProcessRecord p){} static void ended(ProcessRecord p){}}
  static class SpaceTrace {static boolean shortcuts(){return true;}}
  static class ActivityInfo {String packageName=pkg,processName=tag,permission="com.google.android.c2dm.permission.SEND";boolean enabled=true,exported=true;}
  static class ResolveInfo {ActivityInfo activityInfo=new ActivityInfo();}
@@ -150,6 +150,16 @@ public class Replay {
   Replay r=new Replay();var pm=BProcessManagerService.get();
   var zero=new ProcessRecord(tag,0,70);var old=new ProcessRecord(tag,7,12);var replacement=new ProcessRecord(tag,7,12);
   pm.add(zero);pm.add(old);pm.add(replacement);pm.add(main);pm.add(sender);
+  assert pm.findProcessByPid(12)==null;
+  old.alive=false;
+  assert pm.findProcessByPid(12)==replacement;
+  replacement.alive=false;
+  assert pm.findProcessByPid(12)==null;
+  replacement.alive=true;
+  old.pid=-1;old.alive=true;
+  assert pm.findProcessByPid(-1)==null;
+  old.pid=12;old.alive=false;
+  System.out.println("PASS reject dead, invalid and ambiguous caller PIDs across slot reuse");
   pm.onProcessDie(old);pm.onProcessDie(old);
   assert pm.dead==0 && pm.removed==0 && pm.findProcessRecord(pkg,tag,7)==replacement;
   pm.onProcessDie(replacement);pm.onProcessDie(replacement);

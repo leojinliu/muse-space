@@ -1723,6 +1723,26 @@ public final class SourceChecks {
             assert extra.idle() && extra.recentChecks().contains("guest_died"):extra.recentChecks();
             assert !((Map<?,?>)map.get(null)).containsKey(p.target.action);
             assert endpoint.watch==null && (records.load(host,7,p.target.action)!=null)==boot;
+            String report=extra.reportForHelp();
+            assert report.contains("selection_returned") && report.contains("post_returned") &&
+                    report.contains("selection_lt"):report;
+            var failures=new SpaceSessions.SelectionFailures();
+            failures.died(7,500);
+            assert failures.cautious(7,600) && !failures.blocked(7,600);
+            failures.died(7,250000);
+            assert failures.blocked(7,250001) && !failures.blocked(8,250001);
+            assert !failures.blocked(7,310000) && failures.cautious(7,310000);
+            assert !failures.cautious(7,550001);
+            failures.clear(7);assert !failures.blocked(7,250001);
+            Field counter=SpaceSessions.class.getDeclaredField("failures");counter.setAccessible(true);
+            var current=(SpaceSessions.SelectionFailures)counter.get(null);
+            long now=android.os.SystemClock.elapsedRealtime();
+            assert current.cautious(7,now) && !current.blocked(7,now);
+            current.died(7,now);
+            assert start(p.target).finished && extra.idle() && Activity.launched.size()==1;
+            assert extra.recentChecks().contains("selection_paused") && card.removals==0;
+            assert wanted.clicks==1 && !current.blocked(8,now);
+            System.out.println("PASS per-profile cooldown, expiry and post-click handoff");
             signal.binderDied();android.os.Handler.advance(65000);
             assert !extra.recentChecks().contains("reply_timeout"):extra.recentChecks();
             assert Activity.launched.size()==1 && wanted.clicks==1 && card.removals==0;
@@ -1795,6 +1815,24 @@ public final class SourceChecks {
         }
         android.os.Handler.advance(12000);
         assert extra.idle() && records.load(host,7,p.target.action)!=null:android.util.Log.events;
+        if(mode.startsWith("singleStop")){
+            g.backs.pending.onBackInvoked();
+            DualWatch.paused(g);
+            int original=g.task;
+            if(mode.endsWith("Detach"))g.task=-1;
+            android.os.Messenger.dropReports=mode.endsWith("Lost");
+            DualWatch.event(g,3);
+            android.os.Messenger.dropReports=false;
+            g.task=original;
+            android.os.Handler.advance(70*60*1000);
+            assert start(p.target).finished && am.moved.equals(List.of(g.task)):extra.reportForHelp();
+            DualWatch.event(g,2);
+            android.os.Handler.advance(12500);
+            assert extra.idle() && extra.recentChecks().endsWith("verified"):extra.recentChecks();
+            assert card.removals==0 && Activity.launched.size()==1;
+            if(mode.endsWith("Lost"))assert extra.reportForHelp().contains("stop_confirmed");
+            System.out.println("PASS real Stop after long idle "+mode);return;
+        }
         if(mode.startsWith("singleLab")){
             assert g.backs.pending!=null;
             g.backs.pending.onBackInvoked();
@@ -1806,10 +1844,13 @@ public final class SourceChecks {
             boolean chat=mode.contains("Chat");
             if(chat)TabChecks.tree(g.window.decor,current);
             android.os.Messenger.beginDelay=25;
-            boolean onFocus=mode.contains("OnFocus");
+            boolean installed=mode.contains("Installed");
+            boolean onFocus=mode.contains("OnFocus") || installed;
             if(onFocus || mode.endsWith("Delayed") || mode.endsWith("Expiry"))g.window.decor.focus(false);
             DualWatch.event(g,2);
             if(mode.contains("Early"))g.window.setCallback(g.window.base);
+            var finalCallback=new android.view.Window.Callback(){};
+            if(installed)g.window.setCallback(finalCallback);
             DualWatch.afterResume(g);
             var foreign=new android.view.Window.Callback(){};
             if(onFocus)android.os.Handler.advance(10);
@@ -1867,6 +1908,7 @@ public final class SourceChecks {
             assert (g.backs.pending!=null)==!blocked:extra.recentChecks();
             if(!blocked){
                 g.backs.pending.onBackInvoked();
+                if(installed)assert g.window.callback==finalCallback;
                 assert g.parked==2 && g.backs.pending==null;
             }
             assert card.removals==0 && Activity.launched.size()==1;

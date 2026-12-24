@@ -346,7 +346,14 @@ public class BActivityManager extends BlackManager<IBActivityManagerService> {
         try {
             IBActivityManagerService service = getService();
             if (service != null) {
-                service.onActivityResumed(token);
+                long begin = android.os.SystemClock.uptimeMillis();
+                try {
+                    service.onActivityResumed(token);
+                } finally {
+                    if (android.os.SystemClock.uptimeMillis() - begin >= 600)
+                        top.niunaijun.blackbox.core.system.notification.NotificationChecks.client(
+                            top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client.resume_stack_slow);
+                }
             }
         } catch (RemoteException e) {
             e.printStackTrace();

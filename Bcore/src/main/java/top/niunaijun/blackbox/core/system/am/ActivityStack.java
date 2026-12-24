@@ -590,6 +590,20 @@ public class ActivityStack {
                     return true;
                 }
             }
+            // Recents may be waiting for this synchronous activityResumed call.
+            // The exact live top needs no reorder. Every subsequent task-order
+            // decision still refreshes the OS list on its normal read path.
+            if (caller != null && token != null && caller.userId == userId &&
+                    "com.facebook.aura".equals(caller.processName) &&
+                    "com.facebook.aura".equals(caller.getPackageName())) {
+                ActivityRecord top = findActivityRecordByToken(userId, token);
+                if (top != null && top.processRecord == caller && top.userId == userId &&
+                        !top.finished && top.task != null && top.task.userId == userId &&
+                        mTasks.get(top.task.id) == top.task && !top.task.activities.isEmpty() &&
+                        top.task.activities.get(top.task.activities.size()-1) == top) {
+                    return true;
+                }
+            }
             synchronizeTasks();
             ActivityRecord activityRecord = findActivityRecordByToken(userId, token);
             if (activityRecord == null) {

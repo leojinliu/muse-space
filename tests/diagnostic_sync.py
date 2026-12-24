@@ -183,10 +183,12 @@ host+"TestSync":"""public class TestSync {
    assert cr.output.toString().contains("UTC · scheduled");
    assert !cr.output.toString().contains("Previous file write unknown");
    System.out.println("PASS cancelled tick, provider error then successful overwrite");
-   SpaceSessions.INSTANCE.events="x".repeat(17000);
+   SpaceSessions.INSTANCE.events="界".repeat(17000);
    assert !sync.updateNow(ctx) && cr.writes==2 && sync.report(ctx).contains("too_large");
-   SpaceSessions.INSTANCE.events="page_check";
+   SpaceSessions.INSTANCE.events="page_check"+"x".repeat(32000);
    assert sync.updateNow(ctx) && cr.output.toString().contains("UTC · manual");
+   assert cr.output.size()>32000;
+   System.out.println("PASS expanded diagnostic export and UTF-8 byte limit");
    assert cr.output.toString().contains("chooser_request");
    assert cr.output.toString().contains("page_check") && !cr.output.toString().contains("SECRET");
    assert sync.report(ctx).contains("UTC · preview") && cr.writes==3;

@@ -73,7 +73,7 @@ for name in ['android.os.Bundle', 'android.os.Looper', 'android.os.Message', 'an
     'BlackBoxCore':'public static Context getContext(){return new Context();} public static String getHostPkg(){return "host";} public static String getAppPackageName(){return "guest";}',
     'ActivityManagerCompat':'public static final int START_FLAG_DEBUG=2,START_FLAG_NATIVE_DEBUGGING=8,START_FLAG_TRACK_ALLOCATION=4;',
     'BProcessManagerService':'public static BProcessManagerService get(){return new BProcessManagerService();} public ProcessRecord startProcessLocked(Object... a){ProcessRecord.run(false);return ProcessRecord.fail?null:new ProcessRecord();}',
-    'ProcessRecord':'''public int bpid; public IInterface appThread; public ProcessRecord bActivityThread=this;
+    'ProcessRecord':'''public int userId=7,bpid; public String processName="guest"; public String getPackageName(){return processName;} public IInterface appThread; public ProcessRecord bActivityThread=this;
         public static volatile boolean measure,fail,transparent,broken;
         public static final java.util.concurrent.CountDownLatch start=new java.util.concurrent.CountDownLatch(2);
         public static volatile long processEnd,themeStart;
@@ -230,6 +230,20 @@ stub(base+'.core.system.am.Smoke', '''class Smoke {
             IBinder foreign=new Binder(); ActivityInfo info=new ActivityInfo(); info.name="Main";
             stack.onActivityCreated(new ProcessRecord(),1,foreign,ActivityRecord.create(main,info,null,9));
             start(main,null); assert Intent.started.user==7 && events.isEmpty(); break;
+        case "recentMuse":case "recentWrong":case "recentFinished":case "recentNotTop":case "recentOtherUser": {
+            ActivityInfo ai=new ActivityInfo();ai.name="Main";
+            ActivityRecord rec=ActivityRecord.create(main,ai,null,7);
+            IBinder token=new Binder(); ProcessRecord owner=new ProcessRecord();
+            owner.processName="com.facebook.aura";
+            stack.onActivityCreated(owner,1,token,rec);
+            if(test.equals("recentFinished"))rec.finished=true;
+            if(test.equals("recentNotTop"))stack.onActivityCreated(owner,1,new Binder(),ActivityRecord.create(first,ai,null,7));
+            if(test.equals("recentOtherUser"))owner.userId=8;
+            int count=android.app.ActivityManager.reads;
+            stack.onActivityResumed(7,token,test.equals("recentWrong")?new ProcessRecord():owner);
+            assert android.app.ActivityManager.reads-count==(test.equals("recentMuse")?0:1);
+            break;
+        }
         case "claimedRoot":case "changedRoot":case "wrongCaller":case "finishedRoot":case "wrongToken":case "ordinaryRoot": {
             ActivityInfo ai=new ActivityInfo();ai.name="Main";
             ActivityRecord rec=ActivityRecord.create(main,ai,null,7);
@@ -273,7 +287,7 @@ stub(base+'.core.system.am.Smoke', '''class Smoke {
     }
     public static void main(String[] args){
         int failed=0;
-        for(String test:"isolatedCold staleHandlerTask liveHandler isolatedSwitch sameSpaceTwice cold background switch handoff finishing duplicates otherTask otherUser launcher dualTheme claimedRoot changedRoot wrongCaller wrongToken finishedRoot ordinaryRoot".split(" ")){
+        for(String test:"isolatedCold staleHandlerTask liveHandler isolatedSwitch sameSpaceTwice cold background switch handoff finishing duplicates otherTask otherUser launcher dualTheme recentMuse recentWrong recentFinished recentNotTop recentOtherUser claimedRoot changedRoot wrongCaller wrongToken finishedRoot ordinaryRoot".split(" ")){
             try{run(test);System.out.println("PASS "+test);}
             catch(AssertionError e){failed++;System.out.println("FAIL "+test);}
         }
@@ -283,7 +297,7 @@ stub(base+'.core.system.am.Smoke', '''class Smoke {
 if previous:
     smoke=out/"Smoke.java"
     text=smoke.read_text()
-    text=text[:text.index('        case "claimedRoot"')]+text[text.index('        case "dualTheme"'):]
-    smoke.write_text(text.replace('dualTheme claimedRoot changedRoot wrongCaller wrongToken finishedRoot ordinaryRoot','dualTheme'))
+    text=text[:text.index('        case "recentMuse"')]+text[text.index('        case "dualTheme"'):]
+    smoke.write_text(text.replace('dualTheme recentMuse recentWrong recentFinished recentNotTop recentOtherUser claimedRoot changedRoot wrongCaller wrongToken finishedRoot ordinaryRoot','dualTheme'))
 subprocess.run(['java','com.sun.tools.javac.Main','-d',str(out),*map(str,out.glob('*.java'))],check=True)
 subprocess.run(['java','-ea','-Dprevious='+"false",'-cp',str(out),base+'.core.system.am.Smoke'],check=True)

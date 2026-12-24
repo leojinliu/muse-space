@@ -90,8 +90,18 @@ public final class NotificationTests {
         server.cancelAllForCaller(1);
         server.cancelNotificationWithTag(23,"B",1);
         assert nm.rows.size()==6;
+        server.enqueueNotificationWithTag(23,"test",new Notification(),1);
         BProcessManagerService.p=null;
         server.enqueueNotificationWithTag(23,"test",new Notification(),1);
+        server.clearRows("com.google.android.gms",1);
+        for (int i=0;i<150;i++) {
+            Thread.sleep(10);
+            details=NotificationChecks.diagnostics(ctx);
+            if(details.contains("gms_cleanup")) break;
+        }
+        assert details.contains("notify_profile_mismatch") && details.contains("notify_caller_missing") &&
+            details.contains("gms_cleanup"):details;
+        pass("distinguish rejected posts from provider cleanup without clearing Muse");
         assert nm.rows.size()==6;
         pass("1/23 and 12/3 isolation, wrong user and unknown caller");
         BProcessManagerService.p=one;

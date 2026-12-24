@@ -236,6 +236,7 @@ public final class DualWatch {
             // Never derive it from the selected tab, a retry or a saved task ID.
             newRoot = firstResume;
             parkedResume = parked;
+            unfocusedAtInstall = !a.hasWindowFocus() && !initialDecor.hasWindowFocus();
             int task = a.getTaskId(), user = BActivityThread.getUserId();
             entrance = new SpaceEntrance(a,probe,() ->
                     (guard == this || landingGuard == this) && sameWindow(a) && installed() &&
@@ -325,6 +326,39 @@ public final class DualWatch {
             android.view.ViewTreeObserver tree = focusTree;
             focusTree = null;
             if (tree != null && tree.isAlive()) tree.removeOnWindowFocusChangeListener(firstFocus);
+        }
+        private final long installedAt = android.os.SystemClock.elapsedRealtime();
+        private boolean unfocusedAtInstall;
+        // The app may install its real callback at the end of onResume.
+        // Only while still unfocused, before any input and within the same
+        // resume turn, put our veto OUTSIDE that callback. Do not trust a
+        // foreign wrapper to forward events. Never do this from a BEGIN.
+        void beforeFocus(Activity a) {
+            if (!unfocusedAtInstall || guard != this || installed() || restored || consumed ||
+                    newRoot || !resumed || interrupted || guardStop != 0 || resume != ticket ||
+                    a == null || owner == null || owner.get() != a || !sameWindow(a) ||
+                    initialToken == null || !initialDecor.isAttachedToWindow() ||
+                    a.hasWindowFocus() || initialDecor.hasWindowFocus() ||
+                    entrance == null || !entrance.covered() || original.getCallback() == null ||
+                    original.getCallback() == delegate || original.getCallback() instanceof InputGuard ||
+                    a.isFinishing() || a.isDestroyed() || a.isChangingConfigurations() ||
+                    !a.isTaskRoot() || active.get(a.getTaskId()) != DualWatch.this) return;
+            long left = installedAt + 3000L - android.os.SystemClock.elapsedRealtime();
+            if (left <= 0 || left > 3000L) return;
+            try {
+                InputGuard fresh = new InputGuard(original,ticket);
+                stopWatchingFocus();
+                probe.removeCallbacks(expire);
+                disarm();
+                fresh.restored = fresh.turnQueued = true;
+                guard = fresh;
+                original.setCallback(fresh);
+                if (!probe.postDelayed(fresh.expire,left)) { releaseGuard(); return; }
+                fresh.document(a,false);
+                fresh.parkedResume = parkedResume;
+                if (!fresh.entrance.covered()) { releaseGuard(); return; }
+                NotificationChecks.client(Client.resume_before_focus);
+            } catch (RuntimeException | LinkageError problem) { releaseGuard(); }
         }
         boolean turnQueued, restored;
         void restoreDelegate(Activity a, boolean late) {
@@ -593,6 +627,7 @@ public final class DualWatch {
                     w.owner.get() == a && !g.turnQueued) {
                 g.turnQueued = true;
                 g.restoreDelegate(a, false);
+                g.beforeFocus(a);
                 g.watchFocus(a);
                 // Also cover the rest of ActivityThread's resume transaction.
                 // One queue-front check only. Never repair on a timer or on
@@ -600,8 +635,9 @@ public final class DualWatch {
                 if (w.guard == g && !g.restored && g.installed()) {
                     final long generation = w.epoch;
                     w.probe.postAtFrontOfQueue(() -> {
-                        if (w.epoch == generation && w.guard == g && w.owner != null)
+                        if (w.epoch == generation && w.guard == g && w.owner != null) {
                             g.restoreDelegate(w.owner.get(), true);
+                        }
                     });
                 }
             }
@@ -674,6 +710,20 @@ public final class DualWatch {
         if (active.isEmpty()) return;
         try {
             int id = a.getTaskId();
+            // A real onStop can race task-token detachment. Only accept the
+            // exact paused root. A subsequent CHECK still requires a live
+            // root with its original task id, or independent exit proof.
+            if (phase == STOPPED && id == -1 && android.os.Build.VERSION.SDK_INT >= 34 &&
+                    !a.isChangingConfigurations() && !a.isDestroyed()) {
+                for (java.util.Map.Entry<Integer,DualWatch> entry : active.entrySet()) {
+                    DualWatch candidate = entry.getValue();
+                    if (candidate.stopped || candidate.resumed || candidate.starting ||
+                            candidate.owner == null || candidate.owner.get() != a ||
+                            candidate.document == null || !candidate.document.startsWith("ms-space-")) continue;
+                    if (id != -1) return;
+                    id = entry.getKey();
+                }
+            }
             // On removal from Recents Android may detach the token before
             // onDestroy. Resolve only the very same stopped root while it is
             // still strongly reachable in the callback, never by package.
@@ -1077,7 +1127,7 @@ public final class DualWatch {
                 request.replyTo.send(result);
                 return true;
             }
-            boolean ok = SpaceTrace.shortcuts() && stopped && active.get(id) == this
+            boolean ok = SpaceTrace.shortcuts() && stopped && !resumed && !starting && active.get(id) == this
                     && request.arg2 == BActivityThread.getUserId()
                     && "com.facebook.aura".equals(BActivityThread.getAppPackageName())
                     && a != null && !a.isDestroyed() && !a.isFinishing() && !a.isChangingConfigurations()

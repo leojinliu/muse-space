@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.30-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.31-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='460' versionName='1.3.30'" in info
+assert "package: name='com.local.musespace' versionCode='461' versionName='1.3.31'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -53,7 +53,7 @@ assert b"guest_lifecycle" in dex
 print('PASS no forced visibility in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','460'),('VERSION_NAME','"1.3.30"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','461'),('VERSION_NAME','"1.3.31"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -124,3 +124,18 @@ for word in ("handoff_checked","handoff_rejected","handoffTag","handoffLife","gm
              "com.google.android.apps.docs.storage","Upload not confirmed"):
     assert word.encode() in dex,word
 print("PASS verified session handoff, registration, delayed GMS samples and Drive delivery labels")
+
+for word in ("registration_connected","registration_null","registration_dead","registration_callback_error",
+             "registration_unbound","registration_route_missing","gms_exit_native","gms_exit_anr",
+             "resume_stack_slow","restart_begin","restart_main_slow","resume_main_slow",
+             "resume_queue_slow","resume_responsive","resume_recovered","web_request","web_targeted"):
+    assert word.encode() in dex,word
+print("PASS provider exits, service callbacks, restart responsiveness and web launch markers")
+
+for word in ("lmk_report_supported","lmk_report_unsupported","lmk_report_unknown","kill_foreground","kill_cached","kill_rss_small","kill_rss_unknown","gms_cleanup",
+             "notify_caller_missing","notify_profile_mismatch","caller_profile_mismatch",
+             "post_query","post_walk","post_sample","post_returned","selection_lt100",
+             "selection_settle","selection_paused","settleSelection","stop_refused","stop_retry",
+             "resume_before_focus"):
+    assert word.encode() in dex,word
+print("PASS SIGKILL context, notification caller, post-selection, retry and pre-focus markers")

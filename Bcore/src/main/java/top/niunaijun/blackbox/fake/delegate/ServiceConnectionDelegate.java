@@ -8,7 +8,9 @@ import android.os.IBinder;
 import android.os.RemoteException;
 
 import java.lang.reflect.Method;
-import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
 import java.util.Map;
 
 import black.android.app.BRIServiceConnectionO;
@@ -16,11 +18,15 @@ import top.niunaijun.blackbox.utils.compat.BuildCompat;
 
 
 public class ServiceConnectionDelegate extends IServiceConnection.Stub {
-    private static final Map<IBinder, ServiceConnectionDelegate> sServiceConnectDelegate = new HashMap<>();
+    private static final Map<IBinder, ServiceConnectionDelegate> sServiceConnectDelegate = new ConcurrentHashMap<>();
     private final IServiceConnection mConn;
     private final ComponentName mComponentName;
 
-    private ServiceConnectionDelegate(IServiceConnection mConn, ComponentName targetComponent) {
+    private final boolean registration;
+    private final IBinder.DeathRecipient death = this::release;
+
+    private ServiceConnectionDelegate(IServiceConnection mConn, ComponentName targetComponent, boolean registration) {
+        this.registration = registration;
         this.mConn = mConn;
         this.mComponentName = targetComponent;
     }
@@ -29,25 +35,54 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
         return sServiceConnectDelegate.get(iBinder);
     }
 
-    public static IServiceConnection createProxy(IServiceConnection base, Intent intent) {
-        final IBinder iBinder = base.asBinder();
-        ServiceConnectionDelegate delegate = sServiceConnectDelegate.get(iBinder);
-        if (delegate == null) {
-            try {
-                iBinder.linkToDeath(new IBinder.DeathRecipient() {
-                    @Override
-                    public void binderDied() {
-                        sServiceConnectDelegate.remove(iBinder);
-                        iBinder.unlinkToDeath(this, 0);
-                    }
-                }, 0);
-            } catch (RemoteException e) {
-                e.printStackTrace();
-            }
-            delegate = new ServiceConnectionDelegate(base, intent.getComponent());
-            sServiceConnectDelegate.put(iBinder, delegate);
-        }
+    public static synchronized ServiceConnectionDelegate createProxy(IServiceConnection base, Intent intent, boolean registration) {
+        IBinder key = base.asBinder();
+        ServiceConnectionDelegate delegate = sServiceConnectDelegate.get(key);
+        if (delegate != null) return delegate;
+        delegate = new ServiceConnectionDelegate(base, intent.getComponent(), registration);
+        sServiceConnectDelegate.put(key, delegate);
+        try { key.linkToDeath(delegate.death, 0); }
+        catch (RemoteException e) { delegate.release(); }
         return delegate;
+    }
+
+    private void release() {
+        IBinder key = mConn.asBinder();
+        if (!sServiceConnectDelegate.remove(key, this)) return;
+        try { key.unlinkToDeath(death, 0); } catch (RuntimeException ignored) {}
+    }
+
+    public void releaseRegistration() {
+        if (!registration) return;
+        release();
+        NotificationChecks.client(Client.registration_unbound);
+    }
+
+    // Reflect on the public interface. The framework dispatcher implementation
+    // can be private. Never retry a callback after invoking its target.
+    private void forwardRegistration(IBinder service, IBinderSession session, boolean dead) throws RemoteException {
+        if (getDelegate(mConn.asBinder()) != this) return;
+        try {
+            if (BuildCompat.isOreo()) {
+                try {
+                    Method connected = IServiceConnection.class.getMethod("connected",
+                            ComponentName.class, IBinder.class, IBinderSession.class, boolean.class);
+                    connected.invoke(mConn, mComponentName, service, session, dead);
+                } catch (NoSuchMethodException legacy) {
+                    BRIServiceConnectionO.get(mConn).connected(mComponentName, service, dead);
+                }
+            } else {
+                mConn.connected(mComponentName, service);
+            }
+            NotificationChecks.client(dead ? Client.registration_dead : service == null ?
+                    Client.registration_null : Client.registration_connected);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            NotificationChecks.client(Client.registration_callback_error);
+            if (e.getCause() instanceof RemoteException) throw (RemoteException)e.getCause();
+        } catch (RemoteException e) {
+            NotificationChecks.client(Client.registration_callback_error);
+            throw e;
+        }
     }
 
     @Override
@@ -56,6 +91,10 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     }
 
     public void connected(ComponentName name, IBinder service, IBinderSession session, boolean dead) throws RemoteException {
+        if (registration) {
+            forwardRegistration(service, session, dead);
+            return;
+        }
         try {
             Method m = mConn.getClass().getMethod(
                     "connected",
@@ -72,6 +111,10 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     }
 
     public void connected(ComponentName name, IBinder service, boolean dead) throws RemoteException {
+        if (registration) {
+            forwardRegistration(service, null, dead);
+            return;
+        }
         if (BuildCompat.isOreo()) {
             try {
                 Method m = mConn.getClass().getMethod(

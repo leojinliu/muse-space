@@ -1,34 +1,40 @@
-# Muse Space 1.3.30（460）候选版
+# Muse Space 1.3.31（461）候选版
 
-从 1.3.29（459）覆盖升级，沿用原包名和正式签名。保留已有分身和桌面图标，无须清数据。源码包不含密钥、设备日志或账号资料。
+以 1.3.30（460）为基线。正式编译时沿用原包名、正式签名和 ARM64 架构。覆盖升级，保留已有分身、桌面快捷方式和诊断文件授权。无需清数据。
+
+## Space 快捷方式与进程退出
+
+- 再次进入时，若上一次停止通知丢失，向原分身核对任务、进程、页面实例及已保存的会话。短暂等待后最多再核对一次。只有确认已停止才恢复，只有确认已结束且任务确实不存在才走重建流程。不会仅凭超时强行关闭应用。
+- 恢复期间若窗口在获得焦点前同步换了回调，同一个窗口可以重新安装一次输入保护。保留原验证期限，遇到用户输入、失焦或身份变化即停止自动选择。resume_before_focus 只代表重新安装保护。确认落点仍需查看实际页面。
+- guest_died 与 selection_returned 同时出现时，分别核对 post_waiting、post_query、post_walk、post_sample、post_returned 和 selection_lt100、selection_lt500、selection_lt1800、selection_later。前者记录首次选择后检查走到哪一步，后者记录宿主收到选择结果到观察到退出的时间区间，单位为毫秒。两者都不能说明谁发出了终止信号。
+- 遇到上述退出后，同一分身 5 分钟内再次通过快捷方式打开时，会加强选择前的布局检查。短时间内再发生一次同类退出，当前管理进程会暂停该分身的快捷方式 60 秒并提示 selection_paused。期间可直接打开分身，其他分身不受影响。期满后只响应新的点击，不自动重试。
+- 系统退出记录必须与进程、用户和时间匹配。SIGKILL 额外记录系统进程重要性和最近一次常驻内存采样区间。kill_rss_small 为低于 256 MiB，kill_rss_medium 为 256 至不足 512 MiB，kill_rss_large 为至少 512 MiB。缺失或零值记为 kill_rss_unknown。单个区间无法证实内存回收。lmk_report_supported、lmk_report_unsupported 和 lmk_report_unknown 仅说明系统是否能单独报告低内存终止。部分设备可能把低内存终止记录为 SIGKILL。
 
 ## 后台通知
 
-- 在 Android 9 及以上使用当前 APK 签名者核对 Play 服务。兼容分身保存完整证书轮换历史的情况，要求完整历史按顺序匹配，且最后一项是当前签名。只持有旧证书、多个同时签名者或缺少验证依据时拒绝。系统安装的分身还要核对 APK 来源路径，复制安装的分身另查归档当前证书。
-- provider_current 和 provider_rotated 表示校验通过。provider_signer_mismatch、provider_signer_unknown、provider_source_changed 分别表示签名不符、签名信息不足或不支持、来源无法确认。provider_host_missing 和 provider_absent 区分宿主及分身中缺少服务。provider_caller_unknown、provider_caller_changed 和 provider_query_error 表示调用者无法确认、进程状态发生变化或查询异常。
-- 这些标记只描述本次检查。服务启动时观察到匹配不能证明已经注册成功。不会把系统拒绝的权限改成允许。
+- 提前核对系统进程号，拒绝已断开或有歧义的调用方。通知提交时单独标记 notify_caller_missing 或 notify_profile_mismatch。Google Play 服务的通知清理单独记为 gms_cleanup，不能当作 Muse 主动撤回提醒。
 
-- 检查 Play 服务的推送发送权限时，先核对分身、主进程和已安装服务的签名。仅对这项查询保留原服务包名及设备参数，采用 Android 的权限结果。
-- 在 Android 13 及以上解析令牌接收器时，使用查询参数中的标志位。仅当已绑定的 Muse 主进程主动向本分身的 Google Play 服务发送 TOKEN_REQUEST，且签名匹配、接收器唯一、公开、启用且没有权限要求时，才为它准备缺失的接收进程。沿用原广播分发，不代发、不重放。
-- 注册广播和响应按分身、目标包和组件过滤，避免重复转发。保留原通知渠道、后台采样、守护服务和会话生命周期。不记录令牌、消息、邀请链接或账号内容。
+- 对解析到分身内 Google Play 服务的 Muse 注册绑定，保留原始连接用于容器解绑。系统侧单独使用代理。保留长整型标志位，失败时清理本次新建的映射，避免重复提交。按 Android 版本转发服务连接回调，保留会话参数。
+- registration_bind_ok 仅说明系统接受绑定。registration_connected 表示转发了非空连接回调。registration_null、registration_dead、registration_callback_error、registration_unbound、registration_route_missing 分别帮助识别空连接、失效、转发异常、释放和代理路由缺失。
+- gms_ended 后尝试按系统进程身份和时间核对退出原因。仅保留分类，无明确匹配记为 gms_exit_unknown。Google Play 服务和分身主进程分别记录。
+- 仍需在真机确认注册响应和实际收件情况。结合 registration_response、token_event、push_receiver、notify_called、received、submitted、active 和取消记录判断。active 仅代表采样时系统中存在该条目。不同服务周期的 P 和 N 编号不可互用。
 
-在 Notifications 中先按服务启动时间分段，再按分身和进程查看。不同服务周期中的 P 和 N 编号不能直接对应。
+## 从最近任务恢复
 
-- token_route_ready 表示清单存在符合条件的接收器。token_route_none、token_route_other、token_route_unknown 分别表示未找到、不满足准备条件、无法核对。token_route_multiple、token_route_restricted、token_route_invalid 进一步区分多个候选、接收权限或可见性受限、目标进程不符合要求。静态检查本身不会唤醒服务。
-- registration_permission_ok、registration_permission_denied 和 registration_provider_unverified 区分权限查询结果和服务身份核验失败。registration_lookup 与 registration_no_receiver 标记接收器查询结果。
-- token_prepared、token_running 与 token_queued 分别表示接收进程就绪、原已运行与接收任务入队。token_missing、token_ineligible、token_unavailable 表示不同阶段未能准备或分发。registration_profile_blocked 表示目标与分身检查未通过。
-- 需要结合 registration_response、token_event、push_receiver 或 push_dynamic、notify_called、received、submitted、active 和取消记录解读。注册响应可能包含错误，active 仅说明采样时系统有这条通知。应用也可能复用已有注册或采用其他推送方式。
+- 原分身主进程、用户、令牌、任务和活动栈顶一致时，恢复过程省去一次同步查询系统最近任务。遇到身份不一致、已结束或非栈顶页面时保留原核对流程。
+- restart_begin 标记页面重新启动。3 秒后若仍未收到主线程确认，按阶段记录 restart_main_slow、resume_main_slow 或 resume_queue_slow。resume_stack_slow 标记耗时至少 600 毫秒的恢复通知调用。resume_responsive 和 resume_recovered 表示主线程执行了确认任务，尚不能证明界面完成绘制或响应点击。离开页面后旧回调失效。
 
-## Space 返回
+## 网页跳转
 
-从桌面快捷方式恢复时，若窗口回调已变化，继续拒绝自动切换页面。仅在上一次确实通过返回将该任务移到后台，且原任务、分身、窗口、恢复请求及选中页面均能核实时，通过系统返回接口恢复处理。保留 Muse 当前的窗口回调。失焦、暂停或令牌变化时停止使用旧凭据，真正返回时再次核对页面。callback_changed 仍表示停止自动导航，配合 back_rearmed、back_unconfirmed、back_parked、back_changed 和 back_yielded 区分处理结果。
+- 在 Share 段中，web_request 表示普通网页请求，web_targeted 表示其他带限制的网页请求。按同一进程和尝试编号查看 virtual_route、system_call、system_accepted、system_threw、launch_returned、sender_paused 和 sender_resumed。应用内网页可能不发起 ACTION_VIEW。
+- 普通 HTTP 或 HTTPS 链接在虚拟解析未命中时直接沿用系统分发。无处理程序或被拒绝时提示并返回取消。保留显式目标、带授权和附加参数的请求原有行为。诊断只记录阶段，不保存网址、令牌或聊天内容。
 
-系统接管的右滑继续使用 Android 返回回调。若应用收到了完整的单指快速右滑，起点在当前窗口的系统左侧手势区、键盘隐藏，且位移和方向符合条件，会重新核验原分身、任务、窗口、焦点和选中的 Space 根页面。只有成功退到后台才取消本次触摸的收尾。核验失败或系统拒绝时继续原生处理。保留点击、长按、普通横向操作和多指手势。不会记录触摸位置。
+## 真机验证
 
-back_edge_unclaimed 表示收到符合条件的手势抬起事件，结合 back_parked、back_changed 和 back_refused 判断结果。back_edge_kept 表示仅保留返回回调。back_yield_tap、back_yield_direction、back_yield_pointer、back_yield_error 用于区分未识别出移动、方向不符、指针序列中断和输入处理异常。
+1. 向一个分身提问后回桌面，先等 5 分钟并查看通知栏。再从最近任务点回同一张卡片，检查可否滚动、输入以及是否已有回复。
+2. 按平常顺序从桌面交替打开各 Space，确认目标正确、右滑返回，无反复刷新。若网页跳转再出问题，记录手机时间和看到的最后一个画面即可，无需提供链接。
+3. Help 中长按版本号，查看 Shortcuts、Notifications、Guest checks 和 Share。服务事件最多 160 条，分身采样最多 48 条，UTF-8 导出上限 48 KiB。本地读回一致仍需单独核实 Drive 云端同步。
 
-## 验证
+## 工程检查
 
-JDK 21，执行 :app:assembleRelease 与 :app:lintVitalRelease。再运行 SOURCE_ONLY=1 python3 tests/dual_pins.py 和 tests 下的 check_candidate、push_process、background_probe、notifications 等脚本。
-
-真机优先用有三个 Space 的分身发一个需稍等的问题，按 Home 后五分钟内不重新打开，先导出诊断再确认回复。桌面第一个图标和机器人图标分别冷启动、右滑、重新打开、再次右滑，检查落点及是否一次返回桌面。保留键盘或弹层存在时的原生返回行为。云端模拟测试不能确认真实推送注册、服务端投递和 One UI 手势表现。
+使用 JDK 21 和 Android SDK 35 执行 Gradle 的 :app:assembleRelease 与 :app:lintVitalRelease。生成 APK 后执行 tests/check_candidate.py。新增的 tests/registration_connection.py、tests/resume_probe.py 和扩展的 tests/shortcut_stack.py、tests/share_launch.py、tests/exit_signals.py、tests/diagnostic_sync.py 可用 Python 3 运行。系统替身和模拟器测试不包含真实账号或厂商推送服务。

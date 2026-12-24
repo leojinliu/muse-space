@@ -37,7 +37,7 @@ stubs={
  }
 }''',
 'android.content.Intent':'''class Intent {
- public static final String ACTION_CHOOSER="chooser",ACTION_SEND="send",EXTRA_TEXT="text",EXTRA_INTENT="intent",EXTRA_STREAM="stream";
+ public static final String ACTION_VIEW="view",ACTION_CHOOSER="chooser",ACTION_SEND="send",EXTRA_TEXT="text",EXTRA_INTENT="intent",EXTRA_STREAM="stream";
  public static final int FLAG_GRANT_READ_URI_PERMISSION=1, FLAG_GRANT_WRITE_URI_PERMISSION=2,
     FLAG_GRANT_PERSISTABLE_URI_PERMISSION=64, FLAG_GRANT_PREFIX_URI_PERMISSION=128;
  public static final String EXTRA_INITIAL_INTENTS="initial",EXTRA_ALTERNATE_INTENTS="alternate",EXTRA_REPLACEMENT_EXTRAS="replace";
@@ -51,6 +51,7 @@ stubs={
  public Intent(String a){action=a;} public String getAction(){return action;} public String getType(){return type;}
  public String getComponent(){return component;} public String getPackage(){return pkg;}
  public Intent getSelector(){return selector;} public String getData(){return data;}
+ public String getDataString(){return data;} public Object getExtras(){return extras.isEmpty()?null:extras;}
  public Object getParcelableExtra(String key){if(malformed)throw new android.os.BadParcelableException();return extras.get(key);}
  public boolean hasExtra(String key){return extras.containsKey(key);}
 }'''
@@ -190,6 +191,31 @@ public class ShareTest extends Instrumentation {
     assert !ShareLaunch.diagnostics(ctx).contains("sender_paused");
     assert !ShareLaunch.diagnostics(ctx).contains("no_handler");
     pass("fixed labels only, no link or exception text, expired markers excluded");
+    dispatch=false;
+    Intent web=new Intent("view");web.data=payload;
+    assert ShareLaunch.plainWeb(web) && run(web,null)==success;
+    assert run(web,new ActivityNotFoundException()).code()==Activity.RESULT_CANCELED;
+    assert run(web,new SecurityException("SECRET")).code()==Activity.RESULT_CANCELED;
+    assert web.data==payload && web.pkg==null && web.component==null;
+    String report=ShareLaunch.diagnostics(ctx);
+    assert report.contains("web_request") && !report.contains("SECRET") && !report.contains("example.invalid");
+    pass("single web launch, original target, absent handler and denial return cancelled without leaking data");
+    web.pkg="browser";propagateWeb(web);web.pkg=null;
+    web.component="target";propagateWeb(web);web.component=null;
+    web.selector=s;propagateWeb(web);web.selector=null;
+    web.extras.put("session",token);propagateWeb(web);web.extras.clear();
+    web.flags=1;propagateWeb(web);web.flags=0;
+    web.clip=new ClipData();propagateWeb(web);web.clip=null;
+    web.type="text/plain";propagateWeb(web);web.type=null;
+    web.data="https://user:SECRET@example.invalid/";propagateWeb(web);
+    web.data="file:///SECRET";propagateWeb(web);
+    web.data=payload;BActivityThread.pkg="other";propagateWeb(web);
+    pass("explicit links, extras, URI grants, selectors, credentials and non-Muse callers preserve errors");
+  }
+  static void propagateWeb(Intent web)throws Exception{
+    assert !ShareLaunch.plainWeb(web);
+    try{run(web,new SecurityException("SECRET"));throw new AssertionError();}
+    catch(Exception ex){assert ex.getCause() instanceof SecurityException;}
   }
 }
 """

@@ -1,0 +1,149 @@
+"""Exercise actual registration hook and delegate with local JVM framework doubles."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import subprocess
+
+b=Path(__file__).resolve().parents[1]/'Bcore/src/main/java/top/niunaijun/blackbox'
+proxy=(b/'fake/service/IActivityManagerProxy.java').read_text()
+def section(a,z):
+    start=proxy.index(a)
+    return proxy[start:proxy.index(z,start)]
+methods=section('    private static boolean registrationRequest','    @ProxyMethod')+section(
+    '    public static Object BindServiceCommon','    @ProxyMethod("bindService")')+section(
+    '    public static class UnbindService','    @ProxyMethod("getRunningAppProcesses")')
+stubs={
+'android.content.Context':'class Context{public static final int BIND_EXTERNAL_SERVICE=0x80000000;}',
+'android.content.ComponentName':'record ComponentName(String getPackageName,String name){}',
+'android.content.Intent':'''class Intent {
+ public ComponentName component;
+ public Intent(){}
+ public Intent(Intent other){component=other.component;}
+ public void setComponent(ComponentName c){component=c;}
+ public ComponentName getComponent(){return component;}
+ public String getAction(){return "registration";}
+ public String getPackage(){return "com.google.android.gms";}
+ public int getIntExtra(String k,int d){return d;}
+}''',
+'android.os.RemoteException':'class RemoteException extends Exception {}',
+'android.os.IBinder':'''class IBinder {
+ public interface DeathRecipient {void binderDied();}
+ public DeathRecipient recipient;
+ public void linkToDeath(DeathRecipient r,int f)throws RemoteException{assert recipient==null;recipient=r;}
+ public boolean unlinkToDeath(DeathRecipient r,int f){assert recipient==r;recipient=null;return true;}
+}''',
+'android.app.IBinderSession':'class IBinderSession {}',
+'android.app.IServiceConnection':'''interface IServiceConnection {
+ android.os.IBinder asBinder();
+ void connected(android.content.ComponentName n,android.os.IBinder b)throws android.os.RemoteException;
+ void connected(android.content.ComponentName n,android.os.IBinder b,IBinderSession session,boolean dead)throws android.os.RemoteException;
+ abstract class Stub extends android.os.IBinder implements IServiceConnection {public android.os.IBinder asBinder(){return this;}}
+}''',
+'black.android.app.BRIServiceConnectionO':'''class BRIServiceConnectionO {
+ public static BRIServiceConnectionO get(Object c){throw new AssertionError("callback replay");}
+ public void connected(Object n,Object b,boolean dead){}
+}''',
+'top.niunaijun.blackbox.utils.compat.BuildCompat':'class BuildCompat {public static boolean isOreo(){return true;}}',
+'top.niunaijun.blackbox.core.GmsCore':'class GmsCore {public static boolean isBlockedGmsBloatService(String p,String n){return false;}}',
+'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'''class NotificationChecks{
+ public enum Client {registration_bind,registration_resolved,registration_unresolved,registration_filtered,registration_route_missing,registration_bind_error,registration_unbound,registration_callback_error,registration_dead,registration_null,registration_connected}
+ public static Client last;
+ public static void client(Client c){last=c;}
+ public static boolean registration(String a,String p){return p.equals("com.google.android.gms");}
+ public static void registrationResult(Object r){}
+}'''
+}
+test="""
+import android.os.*;
+import android.app.*;
+import android.content.*;
+import java.lang.reflect.Method;
+import java.lang.ref.WeakReference;
+import top.niunaijun.blackbox.fake.delegate.ServiceConnectionDelegate;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
+
+public class ServiceTest {
+ static String TAG="test";
+ static class Slog {static void e(Object... o){} static void d(Object... o){}static void w(Object... o){}}
+ static class MethodParameterUtils {static int toInt(Object o){return ((Number)o).intValue();}}
+ static class AppSystemEnv {static boolean isOpenPackage(Object p){return false;}}
+ static abstract class MethodHook {protected abstract Object hook(Object who,Method m,Object[] a)throws Throwable;}
+ static class BActivityThread {static int getUserId(){return 8;} static String getAppPackageName(){return "com.facebook.aura";}}
+ static class BRLoadedApkServiceDispatcherInnerConnection {
+   static BRLoadedApkServiceDispatcherInnerConnection get(Object arg){throw new AssertionError("replaced original");}
+   WeakReference<?> mDispatcher(){return null;}
+ }
+ static class BRLoadedApkServiceDispatcher {static BRLoadedApkServiceDispatcher get(Object arg){return null;}void _set_mConnection(Object o){}}
+ static class ResolveInfo{ResolveInfo serviceInfo=this;String packageName="com.google.android.gms",name="service";}
+ static class BlackBoxCore {
+  static IBinder key;
+  static boolean missing;
+  static BlackBoxCore getBActivityManager(){return new BlackBoxCore();}
+  static BlackBoxCore getBPackageManager(){return new BlackBoxCore();}
+  static String getHostPkg(){return "host";}
+  ResolveInfo resolveService(Object...a){return new ResolveInfo();}
+  Intent bindService(Intent i,IBinder b,String type,int u){
+    assert u==8 && key==null;key=b;
+    if(missing)return null;
+    Intent out=new Intent();out.setComponent(new ComponentName("host","local"));return out;
+  }
+  void unbindService(IBinder b,int u){assert key==b && u==8;key=null;}
+ }
+"""+methods+"""
+ private static class PrivateDispatcher extends IServiceConnection.Stub {
+    int calls; IBinderSession session;boolean error;
+    public void connected(ComponentName n, IBinder b){throw new AssertionError();}
+    public void connected(ComponentName n, IBinder b, IBinderSession s, boolean dead){
+       assert n.name().equals("service");calls++;session=s;if(error)throw new IllegalStateException();
+    }
+ }
+ static IServiceConnection systemKey;static int outcome=1,calls;
+ public static int bind(Object a,Object b,Intent i,String type,IServiceConnection c,long flags,String pkg) {
+    calls++;systemKey=c;
+    assert flags==0x100000001L && pkg.equals("host") && i.component.name().equals("local");
+    if(outcome<0)throw new SecurityException();
+    return outcome;
+ }
+ public static boolean unbind(IServiceConnection c){assert systemKey==c;return true;}
+ public static void main(String[] args)throws Throwable{
+    PrivateDispatcher original=new PrivateDispatcher();
+    Intent i=new Intent();
+    Method bind=ServiceTest.class.getMethod("bind",Object.class,Object.class,Intent.class,String.class,IServiceConnection.class,long.class,String.class);
+    Method unbind=ServiceTest.class.getMethod("unbind",IServiceConnection.class);
+    for(int result:new int[]{1,1,0,-1,2}){
+       outcome=result;BlackBoxCore.missing=result==2;int prior=calls;
+       Object[] params={null,null,i,null,original,0x180000001L,"guest"};
+       try{
+          Object response=BindServiceCommon(null,bind,params,6);
+          assert (int)response==(result==2?0:result) && result!=-1;
+       }catch(SecurityException denied){assert result==-1;}
+       assert i.component==null && calls==prior+(result==2?0:1);
+       if(result==1){
+          assert systemKey!=original && BlackBoxCore.key==original;
+          var session=new IBinderSession();
+          var service=new IBinder();
+          systemKey.connected(null,service,session,false);
+          assert original.session==session && NotificationChecks.last==Client.registration_connected;
+          systemKey.connected(null,null,null,false);assert NotificationChecks.last==Client.registration_null;
+          systemKey.connected(null,null,null,true);assert NotificationChecks.last==Client.registration_dead;
+          int n=original.calls;original.error=true;
+          systemKey.connected(null,service,null,false);original.error=false;
+          assert original.calls==n+1 && NotificationChecks.last==Client.registration_callback_error;
+          assert (boolean)new UnbindService().hook(null,unbind,new Object[]{original});
+          systemKey.connected(null,service,null,false);
+          assert original.calls==n+1 && NotificationChecks.last==Client.registration_unbound;
+       }
+       assert original.recipient==null && BlackBoxCore.key==null && ServiceConnectionDelegate.getDelegate(original)==null;
+       System.out.println("PASS registration "+result+" clean state, no replay");
+    }
+ }
+}
+"""
+with TemporaryDirectory() as folder:
+    root=Path(folder)
+    for full,body in stubs.items():
+        pkg,cls=full.rsplit('.',1)
+        (root/(cls+'.java')).write_text('package '+pkg+'; public '+body)
+    (root/'ServiceTest.java').write_text(test)
+    subprocess.run(['javac','-proc:none','-d',root,b/'fake/delegate/ServiceConnectionDelegate.java',*root.glob('*.java')],check=True)
+    subprocess.run(['java','-ea','-cp',root,'ServiceTest'],check=True)

@@ -191,7 +191,8 @@ internal object DiagnosticSync {
         if (!granted(ctx,uri)) throw ExportFailure(Issue.permission)
         val canRead = readable(ctx,uri)
         val bytes = report(ctx,reason).toByteArray(Charsets.UTF_8)
-        if (bytes.size !in 1..16384) throw ExportFailure(Issue.too_large)
+        // Up to 160 service events, 48 guest checks and the existing shortcut/share rings.
+        if (bytes.size !in 1..(48 * 1024)) throw ExportFailure(Issue.too_large)
         // Drive can expose a locally cached, seekable descriptor. Request a
         // truncating upload stream first, then verify through a separate read.
         // Only negotiate modes before a stream has been returned.

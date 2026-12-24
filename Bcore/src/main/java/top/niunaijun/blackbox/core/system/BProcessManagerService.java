@@ -102,7 +102,8 @@ public class BProcessManagerService implements ISystemService {
                 mPidsSelfLocked.remove(app);
                 app = null;
             } else {
-                app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
+                if (app.pid <= 0)
+                    app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
                 if ("com.google.android.gms".equals(packageName))
                     NotificationChecks.process(NotificationChecks.Event.gms_started,userId,app.diagnosticNumber);
             }
@@ -169,6 +170,10 @@ public class BProcessManagerService implements ISystemService {
         if (appThread == null || !appThread.isBinderAlive()) {
             return false;
         }
+        // Resolve the host process before publishing the thread or opening
+        // initLock. Never take a PID from guest data. Retry once after attach
+        // if Android's process snapshot has not caught up yet.
+        record.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(record.bpid));
         if (!attachClientL(record, appThread)) return false;
 
         createProc(record);
@@ -224,8 +229,10 @@ public class BProcessManagerService implements ISystemService {
             if ((current || tracked) && mPidsSelfLocked.stream().noneMatch(p -> p.bpid == record.bpid))
                 removeProc(record);
             if (!current) return;
-            if ("com.google.android.gms".equals(record.getPackageName()))
+            if ("com.google.android.gms".equals(record.getPackageName())) {
                 NotificationChecks.process(NotificationChecks.Event.gms_ended,record.userId,record.diagnosticNumber);
+                try { ExitDiagnostics.providerEnded(record); } catch (RuntimeException | LinkageError ignored) {}
+            }
             onNotificationProcessExit(record);
             if (SpaceTrace.shortcuts() && MuseProcesses.isMain(record,record.userId)) {
                 Log.i("MuseAudit", "event=keep_process_died");
@@ -373,11 +380,15 @@ public class BProcessManagerService implements ISystemService {
 
     public ProcessRecord findProcessByPid(int pid) {
         synchronized (mPidsSelfLocked) {
-            for (ProcessRecord processRecord : mPidsSelfLocked) {
-                if (processRecord.pid == pid)
-                    return processRecord;
+            if (pid <= 0) return null;
+            ProcessRecord match = null;
+            for (ProcessRecord p : mPidsSelfLocked) {
+                if (p.pid != pid || p.bActivityThread == null || !p.bActivityThread.asBinder().isBinderAlive())
+                    continue;
+                if (match != null && match != p) return null;
+                match = p;
             }
-            return null;
+            return match;
         }
     }
 

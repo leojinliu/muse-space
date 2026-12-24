@@ -30,9 +30,15 @@ public final class NotificationChecks {
         provider_current, provider_rotated, provider_absent, provider_host_missing,
         provider_signer_unknown, provider_signer_mismatch, provider_source_changed,
         provider_caller_unknown, provider_caller_changed, provider_query_error,
-        token_route_multiple, token_route_restricted, token_route_invalid
+        token_route_multiple, token_route_restricted, token_route_invalid,
+        gms_exit_unknown, gms_exit_crash, gms_exit_native, gms_exit_anr, gms_exit_memory,
+        gms_exit_signal, gms_exit_user, gms_exit_self, gms_exit_dependency, gms_exit_other,
+        kill_foreground, kill_visible, kill_background, kill_cached, kill_state_unknown,
+        kill_rss_small, kill_rss_medium, kill_rss_large, kill_rss_unknown,
+        gms_cleanup, notify_caller_missing, notify_profile_mismatch, caller_profile_mismatch,
+        lmk_report_supported, lmk_report_unsupported, lmk_report_unknown
     }
-    private static final int MAX = 64;
+    private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
     private static final ArrayDeque<Entry> queued = new ArrayDeque<>();
     private static boolean writing;
@@ -83,7 +89,8 @@ public final class NotificationChecks {
     // request of each kind, including pending writes and history from 1.3.13.
     // Failures and delivery events retain their individual chronology.
     private static void append(ArrayDeque<Entry> entries, Entry entry) {
-        if (entry.event == Event.cancelled || entry.event == Event.cleared || entry.event == Event.resume_bound ||
+        if (entry.event == Event.cancelled || entry.event == Event.cleared || entry.event == Event.gms_cleanup ||
+                entry.event == Event.resume_bound ||
                 (entry.event == Event.cancel_after_submit && entry.detail.isEmpty()))
             entries.removeIf(old -> old.event == entry.event && (old.alias.isEmpty() || old.alias.equals(entry.alias)));
         if (entries.size() == MAX) entries.removeFirst();
@@ -166,7 +173,7 @@ public final class NotificationChecks {
 
     private static ArrayDeque<Entry> read(File path) {
         ArrayDeque<Entry> entries = new ArrayDeque<>();
-        if (path.length() > 4096) return entries;
+        if (path.length() > 16384) return entries;
         long now = System.currentTimeMillis();
         try (DataInputStream in = new DataInputStream(new FileInputStream(path))) {
             int count = in.readInt();
@@ -217,7 +224,11 @@ public final class NotificationChecks {
         registration_permission_ok, registration_permission_denied, registration_provider_unverified,
         registration_profile_blocked,
         back_edge_kept, back_edge_unclaimed, back_yield_tap, back_yield_direction,
-        back_yield_pointer, back_yield_error, registration_provider_error
+        back_yield_pointer, back_yield_error, registration_provider_error,
+        registration_connected, registration_null, registration_dead, registration_callback_error,
+        registration_unbound, registration_route_missing,
+        restart_begin, restart_main_slow, resume_main_slow, resume_queue_slow, resume_responsive,
+        resume_recovered, resume_stack_slow, resume_before_focus
     }
     private static volatile int clientProcess;
     private static final int CAP = 48;
@@ -292,7 +303,7 @@ public final class NotificationChecks {
             StringBuilder result = new StringBuilder();
             Client[] events = Client.values();
             int count = 0;
-            for (int i=1; i<=CAP && count<32; i++) {
+            for (int i=1; i<=CAP && count<CAP; i++) {
                 long pos = 4L+16L*((CAP+at-i)%CAP);
                 if (data.length() < pos+16) continue;
                 data.seek(pos);

@@ -92,6 +92,9 @@ public class ActivityManagerCommonProxy {
                     StartActivityCompat.getResolvedType(args),
                     BActivityThread.getUserId());
             if (resolveInfo == null) {
+                // Already checked all virtual handlers. For an ordinary web link a
+                // second synchronous query forced to the sender cannot add a match.
+                if (ShareLaunch.plainWeb(intent)) return ShareLaunch.dispatch(intent,method,who,args);
                 String origPackage = intent.getPackage();
                 if (intent.getPackage() == null && intent.getComponent() == null) {
                     intent.setPackage(BActivityThread.getAppPackageName());

@@ -176,9 +176,14 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
     }
 
     private ProcessRecord caller(int userId) {
+        return caller(userId,false);
+    }
+
+    private ProcessRecord caller(int userId, boolean posting) {
         ProcessRecord process = BProcessManagerService.get().findProcessByPid(Binder.getCallingPid());
         if (process == null || userId < 0 || process.userId != userId) {
-            record(Event.unknown_caller);
+            if (posting) record(process == null ? Event.notify_caller_missing : Event.notify_profile_mismatch);
+            else record(process == null ? Event.unknown_caller : Event.caller_profile_mismatch);
             return null;
         }
         return process;
@@ -186,7 +191,7 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
 
     @Override
     public synchronized void enqueueNotificationWithTag(int id, String tag, Notification notification, int userId) {
-        ProcessRecord process = caller(userId);
+        ProcessRecord process = caller(userId,true);
         if (process == null) return;
         NotificationChecks.Submission observation = NotificationChecks.received(userId);
         String pkg = process.getPackageName();
@@ -327,7 +332,8 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                 it.remove();
             } catch (RuntimeException failure) { failed = true; }
         }
-        record(failed ? Event.cancel_failed : Event.cleared,userId);
+        record(failed ? Event.cancel_failed : "com.google.android.gms".equals(pkg)
+                ? Event.gms_cleanup : Event.cleared,userId);
     }
 
     @TargetApi(Build.VERSION_CODES.O)

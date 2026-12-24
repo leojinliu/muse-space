@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox.fake.delegate;
 
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+import top.niunaijun.blackbox.core.system.notification.ResumeProbe;
 import top.niunaijun.blackbox.core.system.notification.BackgroundProbe;
 
 
@@ -349,6 +350,7 @@ public class BaseInstrumentationDelegate extends Instrumentation {
 
     @Override
     public void callActivityOnDestroy(Activity activity) {
+        ResumeProbe.cancel(activity);
         SpaceLookupWindow.end(activity);
         spaceIntents.destroy(activity);
         mBaseInstrumentation.callActivityOnDestroy(activity);
@@ -415,11 +417,14 @@ public class BaseInstrumentationDelegate extends Instrumentation {
 
     @Override
     public void callActivityOnRestart(Activity activity) {
+        if ("com.facebook.aura".equals(BActivityThread.getAppProcessName()) &&
+                "com.facebook.aura".equals(BActivityThread.getAppPackageName())) ResumeProbe.restart(activity);
         mBaseInstrumentation.callActivityOnRestart(activity);
     }
 
     @Override
     public void callActivityOnResume(Activity activity) {
+        ResumeProbe.entering(activity);
         // Fallback only if the post-start observer did not drain the queue.
         spaceIntents.beforeResume(activity, this);
         SpaceTrace.activity(activity, "resume.in", null, false);
@@ -434,10 +439,12 @@ public class BaseInstrumentationDelegate extends Instrumentation {
             appLifecycleCallback.onActivityResumed(activity);
         }
         DualWatch.afterResume(activity);
+        ResumeProbe.returned(activity);
     }
 
     @Override
     public void callActivityOnStop(Activity activity) {
+        ResumeProbe.cancel(activity);
         mBaseInstrumentation.callActivityOnStop(activity);
         sampleVisibility(activity,false);
         NotificationChecks.client(NotificationChecks.Client.activity_stopped);
@@ -467,6 +474,7 @@ public class BaseInstrumentationDelegate extends Instrumentation {
 
     @Override
     public void callActivityOnPause(Activity activity) {
+        ResumeProbe.cancel(activity);
         DualWatch.paused(activity);
         ShareLaunch.lifecycle(activity,false);
         mBaseInstrumentation.callActivityOnPause(activity);

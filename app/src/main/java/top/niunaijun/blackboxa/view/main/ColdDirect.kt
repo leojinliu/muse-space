@@ -49,6 +49,12 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
         private val token = Binder()
         var observedRetry: SessionRecovery.ObservedRetry? = null
             private set
+        // Elapsed-time markers are observations only. Neither is a grant.
+        var cautious = false
+        var selectedAt = -1L
+            private set
+        var postCheck = 0
+            private set
         var seenBeforeInput = false
             private set
         var outcome = "begin_setup"
@@ -102,7 +108,10 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                                     outcome = "scan_pending"
                                 if (grant.extra != null && challenge != null &&
                                     r.getBinder("challenge") === challenge) {
-                                    outcome = when (r.getInt("commitPhase",0)) {
+                                    val phase = r.getInt("commitPhase",0)
+                                    if (phase == 4 && selectedAt < 0) selectedAt = SystemClock.elapsedRealtime()
+                                    if (phase in 12..15 && selectedAt >= 0) postCheck = phase
+                                    outcome = when (phase) {
                                         1 -> "cold_settling"
                                         2 -> "cold_recheck"
                                         3 -> "selection_pending"
@@ -286,6 +295,7 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
             try {
                 destination.send(envelope(DualWatch.COLD_BEGIN).apply {
                     data.putBinder("endpoint",top.niunaijun.blackbox.ColdWindowService.ENDPOINT)
+                    if (cautious && grant.extra != null) data.putInt("settleSelection",1)
                     data.putLong("timingOrigin",timeline.origin)
                     replyTo = Messenger(handler)
                     data.putBinder("observer",observer)

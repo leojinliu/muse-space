@@ -19,24 +19,36 @@ final class ExitDiagnostics {
     private static final ScheduledExecutorService worker =
             Executors.newSingleThreadScheduledExecutor(r -> new Thread(r,"MuseExitCheck"));
 
-    static void ended(ProcessRecord p) {
+    static void ended(ProcessRecord p) { ended(p,false); }
+    static void providerEnded(ProcessRecord p) { ended(p,true); }
+
+    private static void ended(ProcessRecord p,boolean provider) {
         final long end = System.currentTimeMillis();
         final long start = p.recordCreated;
         final int pid = p.pid, user = p.userId, label = p.diagnosticNumber, slot = p.bpid;
-        NotificationChecks.process(Event.main_ended,user,label);
+        if (!provider) NotificationChecks.process(Event.main_ended,user,label);
         if (Build.VERSION.SDK_INT < 30 || pid <= 0 || slot < 0) {
-            NotificationChecks.process(Event.exit_unknown,user,label);
+            NotificationChecks.process(provider ? Event.gms_exit_unknown : Event.exit_unknown,user,label);
             return;
         }
         try {
             worker.schedule(() -> {
                 try {
-                    publish(BlackBoxCore.getContext(),pid,ProxyManifest.getProcessName(slot),start,end,user,label);
+                    if (provider) publishProvider(BlackBoxCore.getContext(),pid,ProxyManifest.getProcessName(slot),start,end,user,label);
+                    else publish(BlackBoxCore.getContext(),pid,ProxyManifest.getProcessName(slot),start,end,user,label);
                 } catch (RuntimeException | LinkageError unavailable) {
-                    NotificationChecks.process(Event.exit_unknown,user,label);
+                    NotificationChecks.process(provider ? Event.gms_exit_unknown : Event.exit_unknown,user,label);
                 }
             }, 1600, TimeUnit.MILLISECONDS);
         } catch (RuntimeException ignored) {}
+    }
+
+    // Only classify an exact OS exit. No native traces or payloads for Play services.
+    @android.annotation.TargetApi(30)
+    static void publishProvider(Context ctx,int pid,String name,long start,long end,int user,int label) {
+        ApplicationExitInfo row = unique(ctx,pid,name,start,end);
+        Event reason = row == null ? Event.exit_unknown : classify(row.getReason());
+        NotificationChecks.process(Event.valueOf("gms_"+reason.name()),user,label);
     }
 
     @android.annotation.TargetApi(30)
@@ -49,6 +61,28 @@ final class ExitDiagnostics {
             int signal = 0;
             try { signal = row.getStatus(); } catch (RuntimeException | LinkageError ignored) {}
             NotificationChecks.signal(user,label,signal);
+            if (signal == 9) {
+                // Coarse snapshots only. Neither value identifies who sent the signal.
+                // Some devices report low-memory kills only as SIGKILL.
+                // This is a platform capability, never a verdict on this exit.
+                Event capability = Event.lmk_report_unknown;
+                try {
+                    capability = ActivityManager.isLowMemoryKillReportSupported()
+                            ? Event.lmk_report_supported : Event.lmk_report_unsupported;
+                } catch (RuntimeException | LinkageError ignored) {}
+                NotificationChecks.process(capability,user,label);
+                int importance = 0;
+                long rss = 0;
+                try { importance = row.getImportance(); } catch (RuntimeException | LinkageError ignored) {}
+                try { rss = row.getRss(); } catch (RuntimeException | LinkageError ignored) {}
+                Event state = importance <= 0 || importance >= 1000 ? Event.kill_state_unknown :
+                        importance <= 100 ? Event.kill_foreground : importance <= 200 ? Event.kill_visible :
+                        importance < 400 ? Event.kill_background : Event.kill_cached;
+                NotificationChecks.process(state,user,label);
+                NotificationChecks.process(rss <= 0 ? Event.kill_rss_unknown :
+                        rss < 256L*1024 ? Event.kill_rss_small :
+                        rss < 512L*1024 ? Event.kill_rss_medium : Event.kill_rss_large,user,label);
+            }
         } else {
             NotificationChecks.process(event,user,label);
             if (event == Event.exit_native && Build.VERSION.SDK_INT >= 31 && row != null) {

@@ -368,6 +368,10 @@ public class IActivityManagerProxy extends ClassInvocationStub {
 
     public static Object BindServiceCommon(Object who, Method method, Object[] args,int callingPackageIndex) throws Throwable {
         boolean registration = false;
+        boolean tracked = false, committed = false, fresh = false;
+        IBinder original = null;
+        ServiceConnectionDelegate scoped = null;
+        int profile = -1;
         try {
             Intent intent = (Intent) args[2];
             String resolvedType = (String) args[3];
@@ -395,19 +399,36 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 Slog.d(TAG, "Skipping bind to non-essential GMS service: " + resolveInfo.serviceInfo.name);
                 return 0;
             }
+            tracked = registration && connection != null &&
+                    "com.facebook.aura".equals(BActivityThread.getAppPackageName()) &&
+                    resolveInfo != null && resolveInfo.serviceInfo != null &&
+                    "com.google.android.gms".equals(resolveInfo.serviceInfo.packageName);
+            if (tracked) {
+                original = connection.asBinder();
+                fresh = ServiceConnectionDelegate.getDelegate(original) == null;
+                profile = userId;
+                intent = new Intent(intent);
+            }
             if (resolveInfo != null || AppSystemEnv.isOpenPackage(intent.getComponent())) {
                 Intent proxyIntent = BlackBoxCore.getBActivityManager().bindService(intent,
                         connection == null ? null : connection.asBinder(),
                         resolvedType,
                         userId);
+                if (tracked && (proxyIntent == null || proxyIntent.getComponent() == null ||
+                        !BlackBoxCore.getHostPkg().equals(proxyIntent.getComponent().getPackageName()))) {
+                    NotificationChecks.client(Client.registration_route_missing);
+                    return 0;
+                }
                 if (connection != null) {
                     if (intent.getComponent() == null && resolveInfo != null) {
                         intent.setComponent(new ComponentName(resolveInfo.serviceInfo.packageName, resolveInfo.serviceInfo.name));
                     }
-                    IServiceConnection proxy = ServiceConnectionDelegate.createProxy(connection, intent);
+                    ServiceConnectionDelegate proxy = ServiceConnectionDelegate.createProxy(connection, intent, tracked);
+                    if (tracked) scoped = proxy;
                     args[4] = proxy;
 
-                    WeakReference<?> weakReference = BRLoadedApkServiceDispatcherInnerConnection.get(connection).mDispatcher();
+                    // ActiveServices is keyed by the original connection. Keep that same key for unbind.
+                    WeakReference<?> weakReference = tracked ? null : BRLoadedApkServiceDispatcherInnerConnection.get(connection).mDispatcher();
                     if (weakReference != null) {
                         BRLoadedApkServiceDispatcher.get(weakReference.get())._set_mConnection(proxy);
                     }
@@ -418,9 +439,11 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                     proxyIntent.getComponent().getPackageName().equals(BlackBoxCore.getHostPkg())){
                     int flagsIndex = getFlagsIndex(args);
                     if (flagsIndex >= 0) {
-                        int flags = MethodParameterUtils.toInt(args[flagsIndex]);
-                        flags &= ~Context.BIND_EXTERNAL_SERVICE;
-                        args[flagsIndex] = flags;
+                        if (tracked && args[flagsIndex] instanceof Long) {
+                            args[flagsIndex] = (Long)args[flagsIndex] & ~((long)Context.BIND_EXTERNAL_SERVICE & 0xffffffffL);
+                        } else {
+                            args[flagsIndex] = MethodParameterUtils.toInt(args[flagsIndex]) & ~Context.BIND_EXTERNAL_SERVICE;
+                        }
                     }
                 }
                 args[callingPackageIndex] = BlackBoxCore.getHostPkg();
@@ -430,12 +453,24 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 }
             }
             Object result = method.invoke(who, args);
+            committed = result instanceof Number && ((Number)result).intValue() > 0;
             if (registration) NotificationChecks.registrationResult(result);
             return result;
         } catch (Exception e) {
             if (registration) NotificationChecks.client(Client.registration_bind_error);
+            if (tracked) {
+                if (e instanceof java.lang.reflect.InvocationTargetException && e.getCause() != null)
+                    throw e.getCause();
+                throw e;
+            }
             Slog.e(TAG, "BindServiceCommon: Unexpected error", e);
             return method.invoke(who, args);
+        } finally {
+            if (tracked && fresh && !committed) {
+                if (scoped != null) scoped.releaseRegistration();
+                try { BlackBoxCore.getBActivityManager().unbindService(original, profile); }
+                catch (RuntimeException ignored) {}
+            }
         }
     }
 
@@ -507,7 +542,9 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             if (delegate != null) {
                 args[0] = delegate;
             }
-            return method.invoke(who, args);
+            Object result = method.invoke(who, args);
+            if (delegate != null) delegate.releaseRegistration();
+            return result;
         }
     }
 

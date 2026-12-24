@@ -33,7 +33,7 @@ public final class ShareLaunch {
         grants_none, grants_outer, grants_inner, grants_both, grants_unknown,
         denied_caller, denied_attribution, denied_uri, denied_component,
         denied_user, denied_options, denied_other,
-        text_preview_removed, text_grants_removed, share_original
+        text_preview_removed, text_grants_removed, share_original, web_request, web_targeted
     }
 
     private static boolean implicit(Intent intent) {
@@ -142,13 +142,35 @@ public final class ShareLaunch {
         return Stage.launch_error;
     }
 
+    private static boolean web(Intent i) {
+        if (i == null || !Intent.ACTION_VIEW.equals(i.getAction())) return false;
+        try {
+            String data = i.getDataString();
+            if (data == null || data.length() > 8192) return false;
+            java.net.URI uri = new java.net.URI(data);
+            return ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
+                    && uri.getHost() != null && uri.getRawUserInfo() == null;
+        } catch (java.net.URISyntaxException | RuntimeException ignored) { return false; }
+    }
+
+    // Never relax explicit targets, selectors, attachment grants, Custom Tabs or auth extras.
+    public static boolean plainWeb(Intent i) {
+        if (!web(i) || !"com.facebook.aura".equals(BActivityThread.getAppPackageName())) return false;
+        int grants = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION;
+        return i.getPackage() == null && i.getComponent() == null && i.getSelector() == null &&
+                i.getClipData() == null && i.getType() == null && (i.getFlags() & grants) == 0 &&
+                i.getExtras() == null;
+    }
+
     // Every execStartActivity overload puts the original Intent in slot 4.
     public static Instrumentation.ActivityResult invoke(Reflector method, Instrumentation base, Object[] args)
             throws Exception {
         Intent intent = (Intent)args[4];
         String action = intent == null ? null : intent.getAction();
         boolean chooser = Intent.ACTION_CHOOSER.equals(action);
-        if ((!chooser && !Intent.ACTION_SEND.equals(action))
+        boolean link = web(intent);
+        if ((!chooser && !link && !Intent.ACTION_SEND.equals(action))
                 || !"com.facebook.aura".equals(BActivityThread.getAppPackageName())) {
             return method.callByCaller(base,args);
         }
@@ -157,10 +179,11 @@ public final class ShareLaunch {
         current.set(attempt);
         try {
             boolean eligible;
-            try { eligible = chooser ? systemChooser(intent) : text(intent); }
+            try { eligible = link ? plainWeb(intent) : chooser ? systemChooser(intent) : text(intent); }
             catch (RuntimeException malformed) { eligible = false; }
-            attempt.note(!eligible ? Stage.other_share : chooser ? Stage.chooser_request : Stage.send_request);
-            if (eligible) attempt.note(grants(intent));
+            if (link) attempt.note(eligible ? Stage.web_request : Stage.web_targeted);
+            else attempt.note(!eligible ? Stage.other_share : chooser ? Stage.chooser_request : Stage.send_request);
+            if (eligible && !link) attempt.note(grants(intent));
             try {
                 Instrumentation.ActivityResult result = method.callByCaller(base,args);
                 attempt.note(Stage.launch_returned);
@@ -171,12 +194,13 @@ public final class ShareLaunch {
                 return result;
             } catch (Exception wrapped) {
                 Stage reason = failure(wrapped);
-                if (reason == Stage.access_denied) attempt.note(denial(wrapped));
+                if (!link && reason == Stage.access_denied) attempt.note(denial(wrapped));
                 attempt.note(reason);
-                if (!eligible || reason == Stage.launch_error) throw wrapped;
+                if (!eligible || reason == Stage.launch_error ||
+                        (link && reason != Stage.no_handler && reason != Stage.access_denied)) throw wrapped;
                 // No re-dispatch, alternative target, or use of the payload.
                 try {
-                    Toast.makeText(BlackBoxCore.getContext(), "Could not open the share sheet.",
+                    Toast.makeText(BlackBoxCore.getContext(), link ? "Could not open this link." : "Could not open the share sheet.",
                             Toast.LENGTH_SHORT).show();
                 } catch (RuntimeException ignored) {}
                 return new Instrumentation.ActivityResult(Activity.RESULT_CANCELED,null);

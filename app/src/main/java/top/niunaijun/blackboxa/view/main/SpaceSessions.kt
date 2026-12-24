@@ -28,6 +28,21 @@ import top.niunaijun.blackboxa.view.main.DualState.Phase
 internal object SpaceSessions {
     private const val CHANNEL = 2
     private val sessions = mutableMapOf<String, Session>()
+
+    // Main thread, transient, per profile. A dead guest never grants a relaunch.
+    // A second death on another icon counts, a duplicate callback does not.
+    internal class SelectionFailures {
+        private val last = mutableMapOf<Int, Long>()
+        private val paused = mutableMapOf<Int, Long>()
+        fun cautious(user: Int, now: Long) = last[user]?.let { now-it in 0L..300000L } == true
+        fun blocked(user: Int, now: Long) = paused[user]?.let { now-it in 0L until 60000L } == true
+        fun died(user: Int, now: Long) {
+            if (cautious(user,now)) paused[user] = now
+            last[user] = now
+        }
+        fun clear(user: Int) { last.remove(user); paused.remove(user) }
+    }
+    private val failures = SelectionFailures()
     // At most one confirmed departure per shortcut. A normal loss, a dead
     // Binder or an empty recent-tasks list by itself is never a departure.
     private val exits = mutableMapOf<String, SessionRecovery.InProcess>()
@@ -72,7 +87,7 @@ internal object SpaceSessions {
         // cannot safely create a second instance or reset its deadline.
         if (old.source == source && old.user == user && old.state.pending() &&
                 old.state.instance is IBinder && !(old.state.instance as IBinder).isBinderAlive) {
-            old.detail("guest_died")
+            old.guestDeath()
             old.discard()
             return idle()
         }
@@ -137,12 +152,33 @@ internal object SpaceSessions {
             death = GuestWatch.start(endpoint, { main.postDelayed(it,0L) }) {
                 if (pending === this && sessions[source] === this && epoch == attempt &&
                         state.instance === endpoint && state.process === process && !endpoint.isBinderAlive) {
-                    note("guest_died")
+                    guestDeath()
                     finish(false)
                     // Leave saved proof intact. Only a fresh focused tap can authorize recovery.
                     discard()
                 }
             }
+        }
+
+        fun guestDeath() {
+            note("guest_died")
+            val run = runner ?: return
+            if (run.selectedAt < 0 || run.outcome != "selection_returned") return
+            val now = SystemClock.elapsedRealtime()
+            detail(when (run.postCheck) {
+                12 -> "post_query"
+                13 -> "post_walk"
+                14 -> "post_sample"
+                15 -> "post_returned"
+                else -> "post_waiting"
+            })
+            detail(when (now-run.selectedAt) {
+                in 0L..99L -> "selection_lt100"
+                in 100L..499L -> "selection_lt500"
+                in 500L..1799L -> "selection_lt1800"
+                else -> "selection_later"
+            })
+            failures.died(user,now)
         }
 
         fun waitForProof(ms: Long) {
@@ -178,7 +214,10 @@ internal object SpaceSessions {
             runner = null
             prior?.close()
             if (prior?.seenBeforeInput == true) detail("target_seen_before_input")
-            if (success) note("verified")
+            if (success) {
+                if (prior != null) failures.clear(user)
+                note("verified")
+            }
             else if (prior != null) note(prior.outcome)
             grant = null
             enroll = null
@@ -212,6 +251,8 @@ internal object SpaceSessions {
             val prior = requireNotNull(grant)
             // Index 0 is the target. Index 1 is the peer or single-Space proof. No slot is read or assigned.
             val run = ColdDirect.Run(ColdDirect(prior),0,null,ColdDirect.Timeline())
+            run.cautious = failures.cautious(user,SystemClock.elapsedRealtime())
+            if (run.cautious) detail("selection_settle")
             runner = run
             detail("page_check")
             run.begin(app,b,observer.binder,resume,null,::live,{ end ->
@@ -370,6 +411,7 @@ internal object SpaceSessions {
     }
 
     fun clear(user: Int): Boolean {
+        failures.clear(user)
         exits.entries.removeAll { it.value.user == user }
         if (pending?.user == user) pending?.finish(false)
         if (recent?.user == user) recent = null
@@ -447,6 +489,11 @@ internal object SpaceSessions {
         val trace = ShortcutTrace()
         fun note(code: String) = SpaceSessions.note(code,source,user,trace)
         fun detail(code: String) { runCatching { ShortcutHistory.record(code,source,user,trace) } }
+        if (failures.blocked(user,SystemClock.elapsedRealtime())) {
+            note("selection_paused")
+            hint(host,"Muse closed repeatedly. Open the profile manually, or retry the shortcut in a minute.")
+            return true
+        }
         var current = sessions[source]
         if (current != null && !current.live() && !current.state.pending()) {
             detail("dead_session")
@@ -532,12 +579,36 @@ internal object SpaceSessions {
             // A lost STOP report can leave a real stopped task marked
             // visible. Never infer STOP from a tap, timeout or task list.
             // Ask the exact guest, then revalidate the host and task again.
-            if (Build.VERSION.SDK_INT >= 34 && !rejoin && s.retry != null &&
-                    s.state.phase == Phase.VISIBLE && s.user == user && ready() &&
-                    s.task(host,true) != null) {
+            suspend fun reconcile(): Boolean {
+                if (Build.VERSION.SDK_INT < 34 || rejoin || s.state.phase != Phase.VISIBLE ||
+                    s.user != user || !ready() || !idle() || sessions[source] !== s || !s.live()) return false
                 val snapshot = DualBinding.forObservation(CHANNEL,s.state,s.key,s.proxy,null,null)
-                val stopped = withTimeoutOrNull(500) {
-                    DualLab.confirmSession(snapshot,s.observer.binder,null)
+                if (s.task(host,true) == null) {
+                    if (s.taskFailure != "task_missing") { s.detail(s.taskFailure); return false }
+                    // A final STOP can be lost together with the task. Require an
+                    // authenticated finish AND absence by both task id and key.
+                    val exit = finished(host,s,snapshot) ?: return false
+                    if (!ready() || !idle() || sessions[source] !== s || s.state.phase != Phase.VISIBLE ||
+                        !snapshot.confirms(s.state.task,user,s.state.process,s.state.instance) ||
+                        !exit.valid(host) || !ready()) return false
+                    s.discard()
+                    exits[source] = exit
+                    note("exit_confirmed")
+                    createTraced(host,source,user,ready,exit,trace)
+                    return true
+                }
+                val life = when (val prior = s.retry) {
+                    is SessionRecovery.ObservedRetry -> prior.guestLife.takeIf {
+                        prior.accepts(snapshot,it) && prior.valid(host)
+                    }
+                    is SessionRecovery.InProcess -> prior.expectedLife.takeIf {
+                        !prior.ended && prior.accepts(snapshot,it) && prior.valid(host)
+                    }
+                    else -> SessionRecovery.load(host,user,source)?.takeIf { it.matches(snapshot) }?.life
+                }
+                if (s.retry == null && life == null) return false
+                val stopped = withTimeoutOrNull(450) {
+                    DualLab.confirmSession(snapshot,s.observer.binder,null,life)
                 } == true
                 if (!ready() || !idle() || sessions[source] !== s) return true
                 if (stopped && s.state.phase == Phase.VISIBLE && s.task(host,true) != null &&
@@ -546,13 +617,20 @@ internal object SpaceSessions {
                         snapshot.process,snapshot.instance,null) == "stopped")
                     s.remember()
                     note("stop_confirmed")
-                }
+                } else if (!stopped) s.detail("stop_refused")
+                return false
             }
-            s.detail("wait_stop")
+            if (reconcile()) return true
+            if (s.state.phase != Phase.BACKGROUND) s.detail("wait_stop")
             for (pass in 0..30) {
                 if (s.state.phase == Phase.BACKGROUND || s.state.phase == Phase.INVALID) break
+                if (pass == 15 && s.state.phase == Phase.VISIBLE) {
+                    s.detail("stop_retry")
+                    if (reconcile()) return true
+                }
                 delay(32)
             }
+            if (!ready() || !idle() || sessions[source] !== s) return true
         }
         if (s.state.phase != Phase.BACKGROUND) {
             note("not_stopped")
@@ -839,6 +917,9 @@ private object ShortcutHistory {
     // Never pass arbitrary values from a guest to disk, Help or logcat.
     private val vocabulary = setOf(
         "cold_root", "cold_query", "cold_walk", "cold_compare", "cold_refresh_tag", "cold_refresh", "cold_validate",
+        "post_waiting", "post_query", "post_walk", "post_sample", "post_returned",
+        "selection_lt100", "selection_lt500", "selection_lt1800", "selection_later",
+        "selection_settle", "selection_paused", "stop_retry", "stop_refused",
         "cold_settling", "cold_recheck", "selection_pending", "selection_returned",
         "guest_died", "dead_session", "local_session", "relay_session", "stored_record", "first_pin", "observe_begin",
         "prepare_task", "prepare_rejected", "start_activity", "start_failed", "page_check",
