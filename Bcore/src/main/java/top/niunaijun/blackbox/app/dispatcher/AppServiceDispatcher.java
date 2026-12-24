@@ -50,8 +50,12 @@ public class AppServiceDispatcher {
         boolean push = NotificationChecks.isPush(intent.getAction());
         if (push) NotificationChecks.client(NotificationChecks.Client.push_bind);
         boolean accepted = false, returnedNull = false;
+        // Observe elapsed time only. No second bind or main-thread timeout.
+        long setup = provider ? android.os.SystemClock.elapsedRealtime() : 0L;
         try {
             Service service = getOrCreateService(serviceRecord);
+            if (provider && android.os.SystemClock.elapsedRealtime() - setup >= 5000L)
+                NotificationChecks.client(NotificationChecks.Client.gms_bind_setup_slow);
             if (service == null)
                 return null;
             intent.setExtrasClassLoader(service.getClassLoader());
@@ -71,7 +75,14 @@ public class AppServiceDispatcher {
 
             try {
                 if (provider) NotificationChecks.client(NotificationChecks.Client.gms_bind_service);
-                IBinder iBinder = service.onBind(intent);
+                IBinder iBinder;
+                long call = provider ? android.os.SystemClock.elapsedRealtime() : 0L;
+                try {
+                    iBinder = service.onBind(intent);
+                } finally {
+                    if (provider && android.os.SystemClock.elapsedRealtime() - call >= 5000L)
+                        NotificationChecks.client(NotificationChecks.Client.gms_bind_call_slow);
+                }
                 returnedNull = iBinder == null;
                 if (!returnedNull) record.addBinder(intent, iBinder);
                 accepted = iBinder != null;

@@ -2,6 +2,7 @@ package top.niunaijun.blackbox.fake.service;
 
 import top.niunaijun.blackbox.SpaceTrace;
 import top.niunaijun.blackbox.ShareLaunch;
+import top.niunaijun.blackbox.WebRoute;
 import top.niunaijun.blackbox.fake.delegate.SpaceIntentProbe;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -86,11 +87,20 @@ public class ActivityManagerCommonProxy {
                 intent.setData(Uri.parse("package:" + BlackBoxCore.getHostPkg()));
             }
 
+            String resolvedType = StartActivityCompat.getResolvedType(args);
+            int resultIndex = StartActivityCompat.getRequestCodeIndex();
+            boolean article = resultIndex >= 0 && resultIndex < args.length && args[resultIndex] instanceof Integer &&
+                    WebRoute.candidate(intent, resolvedType, (Integer) args[resultIndex]);
+            int resolveFlags = GET_META_DATA | (article ? android.content.pm.PackageManager.GET_RESOLVED_FILTER : 0);
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveActivity(
-                    intent,
-                    GET_META_DATA,
-                    StartActivityCompat.getResolvedType(args),
-                    BActivityThread.getUserId());
+                    intent, resolveFlags, resolvedType, BActivityThread.getUserId());
+            if (article && resolveInfo != null) {
+                boolean external = WebRoute.preferSystem(intent, resolveInfo);
+                ShareLaunch.webDecision(intent, external);
+                // Use the caller's unmodified VIEW, result token and options, once.
+                // Android selects the browser or verified app. Never retry inside the guest.
+                if (external) return ShareLaunch.dispatch(intent, method, who, args);
+            }
             if (resolveInfo == null) {
                 // Already checked all virtual handlers. For an ordinary web link a
                 // second synchronous query forced to the sender cannot add a match.

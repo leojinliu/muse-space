@@ -915,9 +915,16 @@ public final class DualWatch {
                 if (invalidRequest || !g.current(a)) {
                     Log.i("MuseDual","event=begin_rejected");
                     if (a != null && g != null && !g.newRoot && g.entrance != null &&
-                            g.sameWindow(a) && !g.installed())
-                        NotificationChecks.client(g.original.getCallback() == g.delegate ?
-                                Client.resume_delegate_missed : Client.resume_other_callback);
+                            g.sameWindow(a) && !g.installed()) {
+                        boolean original = g.original.getCallback() == g.delegate;
+                        NotificationChecks.client(original ? Client.resume_delegate_missed : Client.resume_other_callback);
+                        // Snapshot the rejected BEGIN. No callback installation, retry or new grant.
+                        if (!original && !invalidRequest) {
+                            NotificationChecks.client(g.restored ? Client.resume_swap_again :
+                                    a.hasWindowFocus() ? Client.resume_swap_focused :
+                                    g.focusTree != null ? Client.resume_swap_pending : Client.resume_swap_unfocused);
+                        }
+                    }
                     if (!invalidRequest && !g.newRoot && g.parkedResume != null &&
                             guardStop == 0 && !interrupted && backOnly == null &&
                             g.sameWindow(a) && g.initialToken != null && !g.installed() &&

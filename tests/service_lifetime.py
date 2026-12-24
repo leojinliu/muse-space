@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 base = Path(__file__).resolve().parents[1]/'Bcore/src/main/java/top/niunaijun/blackbox'
 pkg = 'top.niunaijun.blackbox.'
 stubs = {
+'android.os.SystemClock':'class SystemClock {public static long now,setup,call;public static long elapsedRealtime(){return now;}}',
 'android.os.IBinder':'''class IBinder {
  public interface DeathRecipient {void binderDied();}
  public void linkToDeath(DeathRecipient d,int flags)throws RemoteException {}
@@ -29,9 +30,9 @@ stubs = {
  public static final int START_NOT_STICKY=2;
  public static int creations,binds,rebinds,unbinds,destroys;
  public static boolean rebind,empty;
- public Service(){creations++;}
+ public Service(){creations++;android.os.SystemClock.now+=android.os.SystemClock.setup;}
  public ClassLoader getClassLoader(){return null;}
- public android.os.IBinder onBind(android.content.Intent i){binds++;return empty?null:new android.os.IBinder();}
+ public android.os.IBinder onBind(android.content.Intent i){binds++;android.os.SystemClock.now+=android.os.SystemClock.call;return empty?null:new android.os.IBinder();}
  public void onRebind(android.content.Intent i){rebinds++;}
  public boolean onUnbind(android.content.Intent i){unbinds++;return rebind;}
  public int onStartCommand(android.content.Intent i,int flags,int id){return 0;}
@@ -63,9 +64,10 @@ pkg+'BlackBoxCore':'''class BlackBoxCore {
 }'''.replace('entityPLACE',pkg+'entity'),
 pkg+'core.system.notification.NotificationChecks':'''class NotificationChecks {
  public enum Client {push_bind,push_bound,push_bind_failed,gms_bind_enter,gms_bind_ready,gms_bind_failed,
- gms_bind_service,gms_bind_cached,gms_bind_null,gms_bind_shared,gms_bind_last}
+ gms_bind_service,gms_bind_cached,gms_bind_null,gms_bind_shared,gms_bind_last,gms_bind_setup_slow,gms_bind_call_slow}
  public static Client last;
- public static void client(Client e){last=e;}
+ public static int slowSetup,slowCall;
+ public static void client(Client e){last=e;if(e==Client.gms_bind_setup_slow)slowSetup++;if(e==Client.gms_bind_call_slow)slowCall++;}
  public static boolean registration(String a,String p){return a.equals("register");}
  public static boolean isPush(String a){return false;}
  public static void delivery(String a,boolean s){}
@@ -81,8 +83,11 @@ class Lifetime {
  public static void main(String[] args){
     var d=AppServiceDispatcher.get();
     Intent a=new Intent("register-a"), b=new Intent("register-b");
+    android.os.SystemClock.setup=5000;android.os.SystemClock.call=4999;
     var first=d.onBind(a);
     assert first!=null && first==d.onBind(b) && binds==1;
+    assert NotificationChecks.slowSetup==1 && NotificationChecks.slowCall==0;
+    android.os.SystemClock.setup=4999;android.os.SystemClock.call=5000;
     d.onUnbind(a);
     assert NotificationChecks.last.name().equals("gms_bind_shared");
     assert destroys==0 && unbinds==0 && d.peekService(new Intent("register"))==first;
@@ -96,6 +101,8 @@ class Lifetime {
     d.onUnbind(a);
     assert destroys==2;
     System.out.println("PASS null registration binder without caching or death linkage");
+    assert NotificationChecks.slowSetup==1 && NotificationChecks.slowCall==1;
+    System.out.println("PASS independent registration setup and onBind timing at 4999/5000ms, cached and null");
     empty=false; UnbindRecord.started=1;
     for(boolean requested:new boolean[]{false,true}){
         rebind=requested;

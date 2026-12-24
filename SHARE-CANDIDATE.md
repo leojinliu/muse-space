@@ -1,26 +1,31 @@
-# Muse Space 1.3.32（462）候选版
+# Muse Space 1.3.33（463）候选版
 
-基于 1.3.31（461），正式编译沿用原包名、正式签名和 ARM64 架构。覆盖升级即可，保留分身、快捷方式和诊断文件授权。
+基于 1.3.32（462）。沿用原包名、正式签名和 ARM64 架构覆盖升级。保留分身、快捷方式和诊断文件授权。没有新增权限。
+
+## Space 文章链接
+
+1.3.31 的一次链接点击走了 virtual_route，调用返回约 3.7 秒后原页面停止。现有记录无法确认实际处理程序和退出原因。本版处理能复现的一种分流问题。
+
+- 在 Muse 发起普通 HTTP 或 HTTPS 隐式 VIEW 时，通过现有的分身解析查询取得匹配的过滤器。如果只匹配通用网页处理程序，向 Android 提交一次原始请求。系统选择默认浏览器、已验证的应用或选择器。系统没有可用程序或拒绝打开时提示失败，不重发。
+- 显式目标、指定类型、附加数据、授权标志、需要返回结果的请求、已知站内域名和常见认证或回调地址保留原处理逻辑。按域名或路径匹配的处理程序和无法核实的过滤器也保留原路径。URL 规则不能识别所有自定义登录流程。
+- Share 中 web_request 表示普通网页请求，web_targeted 表示带有额外约束。web_system 表示选择系统处理通用匹配，web_preserved 表示保留已有匹配。没有虚拟匹配时仍可直接出现 system_call。继续按进程及尝试编号对照 system_accepted、sender_paused 和 sender_resumed。launch_returned 只表示调用返回。诊断不记录网址、令牌、网页或聊天内容。
 
 ## 后台通知
 
-- 服务管理端从零记录启动编号，只有启动服务才递增。多个代理连接共享同一服务时，最后一个连接解绑后才调用 onUnbind。仅绑定的服务在此时销毁。已启动的服务按 onUnbind 的返回值决定下次是否调用 onRebind。过期解绑不会重建服务。
-- Push checks 和 Guest checks 分开存放，每组最多 48 条。旧记录可能仍在 Guest checks 中。服务端最多 160 条，整个导出上限 48 KiB。只记录预定义事件、时间和临时进程编号。记录有采样、去重和写入限制。
-- 按服务启动周期核对分身标记及进程。Muse 进程和 Google Play 服务进程编号不同。registration_bind_ok 表示绑定请求被接受。registration_wait_5s 表示延迟检查运行时还未观察到连接回调。registration_released_pending 表示等待期间释放。registration_connected 表示已转发非空回调，还需要注册响应和实际收件证据。
-- Google Play 服务侧记录 gms_bind_enter、gms_bind_service 或 gms_bind_cached，随后可能记录 gms_bind_ready、gms_bind_null 或 gms_bind_failed。解绑可见 gms_bind_shared 或 gms_bind_last。进程迅速终止时异步记录可能未落盘。
-- 从 provider、token_route、registration 继续对照推送接收、notify_called、received、submitted、active 和取消。未见通知调用时，单凭后台采样无法判定服务器发过推送。active 只能确认采样时系统里存在条目。
-- Google Play 服务退出记录只在进程和时间均匹配、系统报告因信号退出时才显示信号编号。gms_container_kill_* 记录容器请求停止的位置，单独一条不能确定实际退出原因。应用无响应与信号退出分开统计。
+在 1.3.32 的 Push checks 基础上，Google Play 服务处理注册请求时，如果准备服务或执行 onBind 耗时达到 5 秒，分别记录 gms_bind_setup_slow 和 gms_bind_call_slow。事件依赖该步骤返回或结束，进程提前退出可能来不及记录。计时使用单调时钟，没有额外唤醒、重新绑定或重发。
 
-## 快捷方式
+按服务启动周期、分身及进程核对 registration_wait_5s、registration_released_pending、registration_connected、注册响应、推送入口和通知链。绑定受理、回调成功与注册成功需分别核实。遇到 gms_exit_anr 或信号退出时，区分服务进程与分身主进程。active 只证明系统采样时条目存在。
 
-在已核对的同一窗口首次获得焦点时，若应用替换了回调，允许在有效遮罩下重新安装一次输入保护。保留原验证期限，不延长遮罩。用户输入、失焦、窗口或会话变化会使自动选择失效。resume_first_focus 仅代表输入保护已恢复。仍需查看页面核实最终落点。
+## 桌面快捷方式
+
+沿用 1.3.32 的首次焦点保护。在有效恢复请求因窗口回调变化而被拒时记录额外状态。resume_swap_pending 表示仍在等待首次焦点，resume_swap_focused 表示窗口已有焦点，resume_swap_unfocused 表示当前无焦点且未监听，resume_swap_again 表示恢复过回调后再次变化。只记录当时状态，不会重新授权自动点击。resume_responsive 不能证明进入了目标 Space。
 
 ## 真机复核
 
-1. 同一分身依次打开不同 Space，回桌面后再打开原图标。对照冷启动、快速重进、闲置后重进，确认目标页和一次右滑返回。不要清数据。
-2. 对有、无桌面 Space 的分身分别提问，随即回桌面，等 5 分钟再打开。记录退出、看到通知和再次进入的时间，以及是否已经有回复。保持省电和网络条件一致。
-3. 通过 Help 中的版本号查看诊断。先核对生成时间，再比对 15、90、300 秒采样。快速重进可能取消上一次采样。本地读回一致不代表云端同步完成。无需分享聊天内容、网址或令牌。
+1. 在机器人 Space 打开一条普通公开网页，返回后核对原聊天是否仍可操作。遇到退出请保留时间和诊断，无需重复触发或提供网址。
+2. 同一分身交替打开不同 Space，回桌面后重进。对照冷启动、快速重进和闲置后首次点击，确认最终落点和一次右滑返回。
+3. 记录提问、离开、看到通知及重进时间。尽量留出 5 分钟，再对照 15、90、300 秒采样。快速重进可能取消上轮采样。保留原省电和网络设置。
 
 ## 工程检查
 
-使用 JDK 21 和 Android SDK 35 运行 Gradle 的 :app:assembleRelease 和 :app:lintVitalRelease。构建后执行 python3 tests/check_candidate.py。可用 Python 3 分别运行 tests/service_records.py、tests/service_lifetime.py、tests/registration_connection.py、tests/notifications.py 和 tests/exit_signals.py。设置 SOURCE_ONLY=1 后执行 python3 tests/dual_pins.py 可检查快捷方式和手势。云端替代服务无法验证真实账号的注册与投递。
+用 JDK 21 和 Android SDK 35 运行 Gradle 的 :app:assembleRelease 和 :app:lintVitalRelease。构建后执行 python3 tests/check_candidate.py。网页回归执行 python3 tests/web_routing.py 和 python3 tests/share_launch.py。绑定与通知执行 tests/service_lifetime.py、tests/service_records.py、tests/registration_connection.py、tests/notifications.py 和 tests/push_process.py。快捷方式执行 SOURCE_ONLY=1 python3 tests/dual_pins.py。替代服务无法验证真实账号推送。

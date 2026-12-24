@@ -236,7 +236,9 @@ public final class NotificationChecks {
         resume_recovered, resume_stack_slow, resume_before_focus,
         resume_first_focus, registration_wait_5s, registration_released_pending,
         gms_bind_enter, gms_bind_service, gms_bind_cached, gms_bind_ready,
-        gms_bind_null, gms_bind_failed, gms_bind_shared, gms_bind_last
+        gms_bind_null, gms_bind_failed, gms_bind_shared, gms_bind_last,
+        gms_bind_setup_slow, gms_bind_call_slow,
+        resume_swap_pending, resume_swap_focused, resume_swap_again, resume_swap_unfocused
     }
     private static volatile int clientProcess, providerProcess;
     private static final int CAP = 48;

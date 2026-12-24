@@ -33,7 +33,7 @@ public final class ShareLaunch {
         grants_none, grants_outer, grants_inner, grants_both, grants_unknown,
         denied_caller, denied_attribution, denied_uri, denied_component,
         denied_user, denied_options, denied_other,
-        text_preview_removed, text_grants_removed, share_original, web_request, web_targeted
+        text_preview_removed, text_grants_removed, share_original, web_request, web_targeted, web_system, web_preserved
     }
 
     private static boolean implicit(Intent intent) {
@@ -181,6 +181,7 @@ public final class ShareLaunch {
             boolean eligible;
             try { eligible = link ? plainWeb(intent) : chooser ? systemChooser(intent) : text(intent); }
             catch (RuntimeException malformed) { eligible = false; }
+            attempt.plainLink = link && eligible;
             if (link) attempt.note(eligible ? Stage.web_request : Stage.web_targeted);
             else attempt.note(!eligible ? Stage.other_share : chooser ? Stage.chooser_request : Stage.send_request);
             if (eligible && !link) attempt.note(grants(intent));
@@ -240,6 +241,15 @@ public final class ShareLaunch {
         }
     }
 
+    static boolean currentWeb(Intent intent) {
+        Attempt a = current.get();
+        return a != null && a.intent == intent && a.plainLink;
+    }
+
+    public static void webDecision(Intent intent, boolean external) {
+        if (currentWeb(intent)) current.get().note(external ? Stage.web_system : Stage.web_preserved);
+    }
+
     public static void virtualRoute(Intent intent) {
         Attempt a = current.get();
         if (a != null && a.intent == intent) a.note(Stage.virtual_route);
@@ -258,7 +268,7 @@ public final class ShareLaunch {
         final int number = 1 + (sequence.getAndIncrement() & 0x7fffffff) % 999999;
         final int owner = process;
         final Intent intent;
-        boolean accepted, attributed;
+        boolean accepted, attributed, plainLink;
         Attempt(Intent intent) { this.intent = intent; }
         void note(Stage stage) { record(stage,owner,number); }
     }
