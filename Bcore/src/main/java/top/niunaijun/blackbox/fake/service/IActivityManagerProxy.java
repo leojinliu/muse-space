@@ -455,6 +455,7 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             Object result = method.invoke(who, args);
             committed = result instanceof Number && ((Number)result).intValue() > 0;
             if (registration) NotificationChecks.registrationResult(result);
+            if (committed && fresh && scoped != null) scoped.watchRegistration();
             return result;
         } catch (Exception e) {
             if (registration) NotificationChecks.client(Client.registration_bind_error);

@@ -51,11 +51,13 @@ public class ActiveServices {
         if (processRecord == null) {
             throw new RuntimeException("Unable to create " + serviceInfo.name);
         }
-        RunningServiceRecord runningServiceRecord = getOrCreateRunningServiceRecord(intent);
-        runningServiceRecord.mServiceInfo = serviceInfo;
-
-        runningServiceRecord.getAndIncrementStartId();
-        final Intent stubServiceIntent = createStubServiceIntent(intent, serviceInfo, processRecord, runningServiceRecord);
+        final Intent stubServiceIntent;
+        synchronized (mRunningServiceRecords) {
+            RunningServiceRecord runningServiceRecord = getOrCreateRunningServiceRecord(intent);
+            runningServiceRecord.mServiceInfo = serviceInfo;
+            runningServiceRecord.getAndIncrementStartId();
+            stubServiceIntent = createStubServiceIntent(intent, serviceInfo, processRecord, runningServiceRecord);
+        }
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -128,7 +130,7 @@ public class ActiveServices {
                             @Override
                             public void binderDied() {
                                 binder.unlinkToDeath(this, 0);
-                                mConnectedServices.remove(binder);
+                                unbindService(binder, userId);
                             }
                         }, 0);
                     } catch (RemoteException e) {
@@ -149,14 +151,14 @@ public class ActiveServices {
     }
 
     public void unbindService(IBinder binder, int userId) {
-        ConnectedServiceRecord connectedService = mConnectedServices.get(binder);
-        if (connectedService == null) {
-            return;
+        synchronized (mRunningServiceRecords) {
+            ConnectedServiceRecord connectedService = mConnectedServices.remove(binder);
+            if (connectedService == null) return;
+            RunningServiceRecord running = findRunningServiceRecord(connectedService.mIntent);
+            if (running == null) return;
+            if (running.mConnectedServiceRecord == connectedService) running.mConnectedServiceRecord = null;
+            running.decrementBindCountAndGet();
         }
-        RunningServiceRecord runningServiceRecord = getOrCreateRunningServiceRecord(connectedService.mIntent);
-        runningServiceRecord.mConnectedServiceRecord = null;
-        runningServiceRecord.mBindCount.decrementAndGet();
-        mConnectedServices.remove(binder);
     }
 
     public void stopServiceToken(ComponentName className, IBinder token, int userId) {
@@ -176,9 +178,12 @@ public class ActiveServices {
         if (proxyServiceRecord.mServiceIntent != null) {
             proxyIntent = proxyServiceRecord.mServiceIntent;
         }
-        RunningServiceRecord remove = mRunningServiceRecords.remove(new Intent.FilterComparison(proxyIntent));
-        if (remove != null) {
-            mRunningTokens.remove(remove);
+        synchronized (mRunningServiceRecords) {
+            RunningServiceRecord current = findRunningServiceRecord(proxyIntent);
+            if (current == null || current.mBindCount.get() > 0 || current.mStartId.get() > 0) return;
+            if (proxyServiceRecord.mToken != null && proxyServiceRecord.mToken != current) return;
+            mRunningServiceRecords.remove(new Intent.FilterComparison(proxyIntent));
+            mRunningTokens.remove(current);
         }
     }
 
@@ -186,16 +191,16 @@ public class ActiveServices {
         if (proxyIntent == null)
             return null;
         ProxyServiceRecord proxyServiceRecord = ProxyServiceRecord.create(proxyIntent);
-        ComponentName component = proxyServiceRecord.mServiceIntent.getComponent();
-
-        RunningServiceRecord runningServiceRecord = findRunningServiceRecord(proxyServiceRecord.mServiceIntent);
-        if (runningServiceRecord == null)
-            return null;
-        UnbindRecord record = new UnbindRecord();
-        record.setComponentName(component);
-        record.setBindCount(runningServiceRecord.mBindCount.get());
-        record.setStartId(runningServiceRecord.mStartId.get());
-        return record;
+        if (proxyServiceRecord.mServiceIntent == null) return null;
+        synchronized (mRunningServiceRecords) {
+            RunningServiceRecord running = findRunningServiceRecord(proxyServiceRecord.mServiceIntent);
+            if (running == null || proxyServiceRecord.mToken != running) return null;
+            UnbindRecord record = new UnbindRecord();
+            record.setComponentName(proxyServiceRecord.mServiceIntent.getComponent());
+            record.setBindCount(running.mBindCount.get());
+            record.setStartId(running.mStartId.get());
+            return record;
+        }
     }
 
     private Intent createStubServiceIntent(Intent targetIntent, ServiceInfo serviceInfo, ProcessRecord processRecord, RunningServiceRecord runningServiceRecord) {
@@ -273,7 +278,8 @@ public class ActiveServices {
 
     public static class RunningServiceRecord extends IEmpty.Stub {
         
-        private final AtomicInteger mStartId = new AtomicInteger(1);
+        // Zero means bound-only. startService increments before creating its stub.
+        private final AtomicInteger mStartId = new AtomicInteger(0);
         private final AtomicInteger mBindCount = new AtomicInteger(0);
         
         private ConnectedServiceRecord mConnectedServiceRecord;

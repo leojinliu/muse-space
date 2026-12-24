@@ -45,7 +45,8 @@ stubs={
 'top.niunaijun.blackbox.utils.compat.BuildCompat':'class BuildCompat {public static boolean isOreo(){return true;}}',
 'top.niunaijun.blackbox.core.GmsCore':'class GmsCore {public static boolean isBlockedGmsBloatService(String p,String n){return false;}}',
 'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'''class NotificationChecks{
- public enum Client {registration_bind,registration_resolved,registration_unresolved,registration_filtered,registration_route_missing,registration_bind_error,registration_unbound,registration_callback_error,registration_dead,registration_null,registration_connected}
+ public enum Client {registration_bind,registration_resolved,registration_unresolved,registration_filtered,registration_route_missing,registration_bind_error,registration_unbound,registration_callback_error,registration_dead,registration_null,registration_connected,registration_wait_5s,registration_released_pending}
+ public static Runnable pending; public static void afterBind(Runnable sample){pending=sample;}
  public static Client last;
  public static void client(Client c){last=c;}
  public static boolean registration(String a,String p){return p.equals("com.google.android.gms");}
@@ -120,9 +121,12 @@ public class ServiceTest {
        assert i.component==null && calls==prior+(result==2?0:1);
        if(result==1){
           assert systemKey!=original && BlackBoxCore.key==original;
+          NotificationChecks.pending.run();
+          assert NotificationChecks.last==Client.registration_wait_5s;
           var session=new IBinderSession();
           var service=new IBinder();
           systemKey.connected(null,service,session,false);
+          NotificationChecks.pending.run();
           assert original.session==session && NotificationChecks.last==Client.registration_connected;
           systemKey.connected(null,null,null,false);assert NotificationChecks.last==Client.registration_null;
           systemKey.connected(null,null,null,true);assert NotificationChecks.last==Client.registration_dead;
@@ -131,6 +135,7 @@ public class ServiceTest {
           assert original.calls==n+1 && NotificationChecks.last==Client.registration_callback_error;
           assert (boolean)new UnbindService().hook(null,unbind,new Object[]{original});
           systemKey.connected(null,service,null,false);
+          NotificationChecks.pending.run();
           assert original.calls==n+1 && NotificationChecks.last==Client.registration_unbound;
        }
        assert original.recipient==null && BlackBoxCore.key==null && ServiceConnectionDelegate.getDelegate(original)==null;

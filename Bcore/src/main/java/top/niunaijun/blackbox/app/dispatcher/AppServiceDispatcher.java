@@ -45,9 +45,11 @@ public class AppServiceDispatcher {
 
 
 
+        boolean provider = NotificationChecks.registration(intent.getAction(), serviceInfo.packageName);
+        if (provider) NotificationChecks.client(NotificationChecks.Client.gms_bind_enter);
         boolean push = NotificationChecks.isPush(intent.getAction());
         if (push) NotificationChecks.client(NotificationChecks.Client.push_bind);
-        boolean accepted = false;
+        boolean accepted = false, returnedNull = false;
         try {
             Service service = getOrCreateService(serviceRecord);
             if (service == null)
@@ -61,21 +63,26 @@ public class AppServiceDispatcher {
                     service.onRebind(intent);
                     record.setRebind(false);
                 }
+                if (provider) NotificationChecks.client(NotificationChecks.Client.gms_bind_cached);
                 IBinder cached = record.getBinder(intent);
                 accepted = cached != null;
                 return cached;
             }
 
             try {
+                if (provider) NotificationChecks.client(NotificationChecks.Client.gms_bind_service);
                 IBinder iBinder = service.onBind(intent);
-                record.addBinder(intent, iBinder);
+                returnedNull = iBinder == null;
+                if (!returnedNull) record.addBinder(intent, iBinder);
                 accepted = iBinder != null;
                 return iBinder;
             } catch (Throwable e) {
-                if (!push) e.printStackTrace();
+                if (!push && !provider) e.printStackTrace();
             }
             return null;
         } finally {
+            if (provider) NotificationChecks.client(accepted ? NotificationChecks.Client.gms_bind_ready :
+                    returnedNull ? NotificationChecks.Client.gms_bind_null : NotificationChecks.Client.gms_bind_failed);
             if (push) NotificationChecks.client(accepted ? NotificationChecks.Client.push_bound :
                     NotificationChecks.Client.push_bind_failed);
         }
@@ -170,24 +177,25 @@ public class AppServiceDispatcher {
             if (unbindRecord == null)
                 return false;
 
-            Service service = getOrCreateService(stubRecord);
-            if (service == null)
-                return false;
-
-            stubRecord.mServiceIntent.setExtrasClassLoader(service.getClassLoader());
-
+            // Distinct proxy actions can share one guest binder. A start ID
+            // of zero only says "bound-only", not "last connection".
             ServiceRecord record = findRecord(intent);
+            if (record == null || record.getService() == null) return false;
+            boolean last = record.decreaseConnectionCount(intent);
+            if (NotificationChecks.registration(intent.getAction(), stubRecord.mServiceInfo.packageName))
+                NotificationChecks.client(last ? NotificationChecks.Client.gms_bind_last :
+                        NotificationChecks.Client.gms_bind_shared);
+            if (!last) return false;
 
-            boolean destroy = unbindRecord.getStartId() == 0;
-            if (destroy || record.decreaseConnectionCount(intent)) {
-                boolean b = service.onUnbind(intent);
-                if (destroy) {
-                    service.onDestroy();
-                    BlackBoxCore.getBActivityManager().onServiceDestroy(proxyIntent, BlackBoxCore.getUserId());
-                    mService.remove(new Intent.FilterComparison(intent));
-                }
-                record.setRebind(true);
-
+            Service service = record.getService();
+            intent.setExtrasClassLoader(service.getClassLoader());
+            boolean rebind = service.onUnbind(intent);
+            if (unbindRecord.getStartId() == 0) {
+                mService.remove(new Intent.FilterComparison(intent));
+                service.onDestroy();
+                BlackBoxCore.getBActivityManager().onServiceDestroy(proxyIntent, BlackBoxCore.getUserId());
+            } else {
+                record.setRebind(rebind);
             }
         } catch (Throwable e) {
             e.printStackTrace();

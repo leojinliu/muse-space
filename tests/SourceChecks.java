@@ -1845,7 +1845,8 @@ public final class SourceChecks {
             if(chat)TabChecks.tree(g.window.decor,current);
             android.os.Messenger.beginDelay=25;
             boolean installed=mode.contains("Installed");
-            boolean onFocus=mode.contains("OnFocus") || installed;
+            boolean queued=mode.contains("Queued");
+            boolean onFocus=mode.contains("OnFocus") || installed || queued;
             if(onFocus || mode.endsWith("Delayed") || mode.endsWith("Expiry"))g.window.decor.focus(false);
             DualWatch.event(g,2);
             if(mode.contains("Early"))g.window.setCallback(g.window.base);
@@ -1853,11 +1854,12 @@ public final class SourceChecks {
             if(installed)g.window.setCallback(finalCallback);
             DualWatch.afterResume(g);
             var foreign=new android.view.Window.Callback(){};
-            if(onFocus)android.os.Handler.advance(10);
+            if(onFocus&&!queued)android.os.Handler.advance(10);
             if(mode.contains("Input"))g.window.callback.dispatchKeyEvent(new android.view.KeyEvent());
             if(mode.contains("FocusLoss"))g.window.callback.onWindowFocusChanged(false);
             if(mode.contains("Foreign"))g.window.setCallback(foreign);
             else if(mode.contains("Late"))g.window.setCallback(g.window.base);
+            if(queued)android.os.Handler.advance(10);
             if(onFocus){
                 g.window.decor.focus(true);
                 assert g.window.decor.getViewTreeObserver().listener==null;
@@ -1868,7 +1870,7 @@ public final class SourceChecks {
                 g.window.decor.focus(true);
             }
             android.os.Handler.advance(1200);
-            if(mode.contains("ForeignRobot")){
+            if(mode.contains("ForeignRobot") && !onFocus){
                 assert g.window.getCallback()==foreign && current.clicks==0;
                 assert extra.recentChecks().endsWith("callback_changed"):extra.recentChecks();
                 if(mode.endsWith("Expiry")){
@@ -1902,15 +1904,15 @@ public final class SourceChecks {
             }
             if(current.clicks==1)TabChecks.tree(g.window.decor,MarkChecks.page(),MarkChecks.item(tags[0],true));
             android.os.Handler.advance(9000);
-            boolean blocked=mode.contains("Foreign")||mode.contains("Input")||mode.contains("FocusLoss");
+            boolean blocked=(mode.contains("Foreign")&&!onFocus)||mode.contains("Input")||mode.contains("FocusLoss");
             assert current.clicks==((chat&&!blocked)?1:0):extra.recentChecks();
-            if(mode.contains("Foreign"))assert g.window.callback==foreign;
             assert (g.backs.pending!=null)==!blocked:extra.recentChecks();
             if(!blocked){
                 g.backs.pending.onBackInvoked();
                 if(installed)assert g.window.callback==finalCallback;
                 assert g.parked==2 && g.backs.pending==null;
             }
+            if(mode.contains("Foreign"))assert g.window.callback==foreign;
             assert card.removals==0 && Activity.launched.size()==1;
             System.out.println("PASS robot re-open "+mode);return;
         }

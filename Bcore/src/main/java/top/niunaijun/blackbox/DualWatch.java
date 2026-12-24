@@ -231,6 +231,9 @@ public final class DualWatch {
 
         boolean newRoot;
         void document(Activity a, boolean firstResume) {
+            document(a,firstResume,installedAt);
+        }
+        void document(Activity a, boolean firstResume, long originalStart) {
             if (DualWatch.this.document == null || !DualWatch.this.document.startsWith("ms-space-")) return;
             // Only a newly claimed, guarded document can supply this fact.
             // Never derive it from the selected tab, a retry or a saved task ID.
@@ -249,7 +252,7 @@ public final class DualWatch {
                         disarm();
                         interrupt();
                     });
-            entrance.show();
+            entrance.show(1600L - (android.os.SystemClock.elapsedRealtime() - originalStart));
         }
 
         void disarm() {
@@ -310,8 +313,12 @@ public final class DualWatch {
                 return;
             }
             Activity a = owner == null ? null : owner.get();
-            if (a != null && a.hasWindowFocus() && initialDecor.hasWindowFocus())
+            if (a != null && a.hasWindowFocus() && initialDecor.hasWindowFocus()) {
                 restoreDelegate(a,true);
+                // This one-shot listener was armed while the original veto
+                // was installed and both views were still unfocused.
+                wrapReplacement(a,true);
+            }
         }
         void watchFocus(Activity a) {
             if (guard != this || newRoot || consumed || restored || entrance == null ||
@@ -330,15 +337,15 @@ public final class DualWatch {
         private final long installedAt = android.os.SystemClock.elapsedRealtime();
         private boolean unfocusedAtInstall;
         // The app may install its real callback at the end of onResume.
-        // Only while still unfocused, before any input and within the same
-        // resume turn, put our veto OUTSIDE that callback. Do not trust a
+        // During the resume turn or at the first focus boundary, put
+        // our veto OUTSIDE that callback before dispatching input. Do not trust a
         // foreign wrapper to forward events. Never do this from a BEGIN.
-        void beforeFocus(Activity a) {
+        void wrapReplacement(Activity a, boolean first) {
             if (!unfocusedAtInstall || guard != this || installed() || restored || consumed ||
                     newRoot || !resumed || interrupted || guardStop != 0 || resume != ticket ||
                     a == null || owner == null || owner.get() != a || !sameWindow(a) ||
                     initialToken == null || !initialDecor.isAttachedToWindow() ||
-                    a.hasWindowFocus() || initialDecor.hasWindowFocus() ||
+                    a.hasWindowFocus() != first || initialDecor.hasWindowFocus() != first ||
                     entrance == null || !entrance.covered() || original.getCallback() == null ||
                     original.getCallback() == delegate || original.getCallback() instanceof InputGuard ||
                     a.isFinishing() || a.isDestroyed() || a.isChangingConfigurations() ||
@@ -354,10 +361,10 @@ public final class DualWatch {
                 guard = fresh;
                 original.setCallback(fresh);
                 if (!probe.postDelayed(fresh.expire,left)) { releaseGuard(); return; }
-                fresh.document(a,false);
+                fresh.document(a,false,installedAt);
                 fresh.parkedResume = parkedResume;
                 if (!fresh.entrance.covered()) { releaseGuard(); return; }
-                NotificationChecks.client(Client.resume_before_focus);
+                NotificationChecks.client(first ? Client.resume_first_focus : Client.resume_before_focus);
             } catch (RuntimeException | LinkageError problem) { releaseGuard(); }
         }
         boolean turnQueued, restored;
@@ -627,7 +634,7 @@ public final class DualWatch {
                     w.owner.get() == a && !g.turnQueued) {
                 g.turnQueued = true;
                 g.restoreDelegate(a, false);
-                g.beforeFocus(a);
+                g.wrapReplacement(a,false);
                 g.watchFocus(a);
                 // Also cover the rest of ActivityThread's resume transaction.
                 // One queue-front check only. Never repair on a timer or on

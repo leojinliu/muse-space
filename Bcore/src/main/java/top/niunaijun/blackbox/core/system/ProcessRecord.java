@@ -75,7 +75,9 @@ public class ProcessRecord extends Binder {
         if (pid > 0) {
             try {
                 try {
-                    if (MuseProcesses.isMain(this,userId)) NotificationChecks.process(request,userId,diagnosticNumber);
+                    if (info != null && "com.google.android.gms".equals(info.packageName))
+                        NotificationChecks.process(Event.valueOf("gms_" + request.name()),userId,diagnosticNumber);
+                    else if (MuseProcesses.isMain(this,userId)) NotificationChecks.process(request,userId,diagnosticNumber);
                 } catch (RuntimeException | LinkageError ignored) {}
                 Process.killProcess(pid);
             } catch (Throwable e) {

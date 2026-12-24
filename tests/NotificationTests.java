@@ -233,6 +233,7 @@ public final class NotificationTests {
         assert block.lines().filter(l->l.contains("  not_active · ")).count()==1 :snapshot;
         assert block.contains("  snapshot_unavailable · ") && !block.contains(key) :snapshot;
         NotificationChecks.process(NotificationChecks.Event.container_kill_profile,1,9);
+        NotificationChecks.signal(NotificationChecks.Event.gms_exit_signal,1,12,9);
         NotificationChecks.signal(1,9,9);
         NotificationChecks.signal(1,10,6);
         NotificationChecks.signal(1,11,255);
@@ -242,12 +243,16 @@ public final class NotificationTests {
             if(snapshot.contains("P11"))break;
         }
         assert snapshot.contains("container_kill_profile") && snapshot.contains("P9 SIGKILL(9)") &&
-            snapshot.contains("P10 SIGABRT(6)") && snapshot.contains("P11") && !snapshot.contains("signal(255)"):snapshot;
+            snapshot.contains("P12 SIGKILL(9)") && snapshot.contains("P10 SIGABRT(6)") && snapshot.contains("P11") && !snapshot.contains("signal(255)"):snapshot;
         pass("host request and bounded signal names with distinct process labels");
         pass("Android active check matches tag and id, coalesces updates, skips cancels and distinguishes unavailable");
         NotificationChecks.identify("other",51);
         NotificationChecks.client(NotificationChecks.Client.app_check_off);
+        NotificationChecks.identify("com.google.android.gms",53);
+        NotificationChecks.client(NotificationChecks.Client.push_receiver);
+        NotificationChecks.client(NotificationChecks.Client.gms_bind_enter);
         NotificationChecks.identify("com.facebook.aura",52);
+        NotificationChecks.client(NotificationChecks.Client.gms_bind_ready);
         NotificationChecks.delivery("secret action",true);
         NotificationChecks.delivery("com.google.android.c2dm.intent.RECEIVE",false);
         NotificationChecks.delivery("com.google.firebase.MESSAGING_EVENT",true);
@@ -263,6 +268,8 @@ public final class NotificationTests {
             snapshot=NotificationChecks.diagnostics(ctx);
             if(snapshot.contains("P52 notify_ipc_error"))break;
         }
+        assert snapshot.contains("Push checks") && snapshot.contains("P53 gms_bind_enter") &&
+                !snapshot.contains("P53 push_receiver") && !snapshot.contains("P52 gms_bind_ready"):snapshot;
         assert snapshot.contains("P52 push_dynamic") && snapshot.contains("P52 push_bind") && snapshot.contains("P52 push_bound");
         assert snapshot.contains("P52 push_receiver") && snapshot.contains("P52 push_service") &&
                 snapshot.contains("P52 activity_stopped") && snapshot.contains("P52 app_check_on") &&

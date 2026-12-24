@@ -48,7 +48,13 @@ final class ExitDiagnostics {
     static void publishProvider(Context ctx,int pid,String name,long start,long end,int user,int label) {
         ApplicationExitInfo row = unique(ctx,pid,name,start,end);
         Event reason = row == null ? Event.exit_unknown : classify(row.getReason());
-        NotificationChecks.process(Event.valueOf("gms_"+reason.name()),user,label);
+        if (reason == Event.exit_signal) {
+            int signal = 0;
+            try { signal = row.getStatus(); } catch (RuntimeException | LinkageError ignored) {}
+            NotificationChecks.signal(Event.gms_exit_signal,user,label,signal);
+        } else {
+            NotificationChecks.process(Event.valueOf("gms_"+reason.name()),user,label);
+        }
     }
 
     @android.annotation.TargetApi(30)

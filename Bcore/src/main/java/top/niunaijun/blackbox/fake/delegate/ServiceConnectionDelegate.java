@@ -52,9 +52,24 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
         try { key.unlinkToDeath(death, 0); } catch (RuntimeException ignored) {}
     }
 
+    private volatile boolean accepted, callbackSeen;
+    public void watchRegistration() {
+        if (!registration || accepted) return;
+        accepted = true;
+        if (callbackSeen) return;
+        // Observe only. Never reconnect, replay an IPC or retain a released client.
+        java.lang.ref.WeakReference<ServiceConnectionDelegate> weak = new java.lang.ref.WeakReference<>(this);
+        NotificationChecks.afterBind(() -> {
+            ServiceConnectionDelegate d = weak.get();
+            if (d != null && getDelegate(d.mConn.asBinder()) == d && !d.callbackSeen)
+                NotificationChecks.client(Client.registration_wait_5s);
+        });
+    }
+
     public void releaseRegistration() {
         if (!registration) return;
         release();
+        if (accepted && !callbackSeen) NotificationChecks.client(Client.registration_released_pending);
         NotificationChecks.client(Client.registration_unbound);
     }
 
@@ -62,6 +77,7 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     // can be private. Never retry a callback after invoking its target.
     private void forwardRegistration(IBinder service, IBinderSession session, boolean dead) throws RemoteException {
         if (getDelegate(mConn.asBinder()) != this) return;
+        callbackSeen = true;
         try {
             if (BuildCompat.isOreo()) {
                 try {

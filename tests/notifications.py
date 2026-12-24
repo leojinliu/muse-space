@@ -15,6 +15,8 @@ assert m.count('onNotificationProcessExit(record);')==1
 death=m[m.index('    private void onNotificationProcessExit'):m.index('    public void onProcessDie')]
 assert 'cancelAllNotifications' in (base/'fake/service/INotificationManagerProxy.java').read_text()
 stubs={
+'android.os.Looper':'class Looper { public static Looper getMainLooper(){return null;} }',
+'android.os.Handler':'class Handler { public Handler(Looper l){} public boolean postDelayed(Runnable r,long delay){return true;} }',
 'android.annotation.SuppressLint':'@interface SuppressLint {String value();}',
 'android.annotation.TargetApi':'@interface TargetApi {int value();}',
 'android.os.Build':'class Build {public static class VERSION {public static int SDK_INT=37;} public static class VERSION_CODES{public static final int O=26,M=23;}}',

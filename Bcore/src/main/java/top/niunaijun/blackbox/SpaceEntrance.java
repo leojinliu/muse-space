@@ -64,14 +64,17 @@ final class SpaceEntrance {
         decor = activity.getWindow().getDecorView();
     }
 
-    void show() {
+    void show() { show(1600L); }
+
+    void show(long remaining) {
+        if (remaining <= 0 || remaining > 1600L) return;
         try {
             if (closed || activity.isInMultiWindowMode() || activity.isInPictureInPictureMode()) return;
             cover = new Cover();
             cover.resize(decor);
             decor.addOnLayoutChangeListener(cover);
             decor.getOverlay().add(cover);
-            if (!handler.postDelayed(timeout, 1600)) reveal();
+            if (!handler.postDelayed(timeout, remaining)) reveal();
         } catch (RuntimeException | LinkageError ignored) { reveal(); }
     }
 

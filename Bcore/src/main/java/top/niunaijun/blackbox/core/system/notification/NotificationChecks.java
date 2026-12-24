@@ -36,7 +36,8 @@ public final class NotificationChecks {
         kill_foreground, kill_visible, kill_background, kill_cached, kill_state_unknown,
         kill_rss_small, kill_rss_medium, kill_rss_large, kill_rss_unknown,
         gms_cleanup, notify_caller_missing, notify_profile_mismatch, caller_profile_mismatch,
-        lmk_report_supported, lmk_report_unsupported, lmk_report_unknown
+        lmk_report_supported, lmk_report_unsupported, lmk_report_unknown,
+        gms_container_kill_attach, gms_container_kill_profile, gms_container_kill_package
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -102,11 +103,15 @@ public final class NotificationChecks {
     }
 
     public static void signal(int user, int number, int signal) {
+        signal(Event.exit_signal,user,number,signal);
+    }
+    public static void signal(Event kind, int user, int number, int signal) {
+        if (kind != Event.exit_signal && kind != Event.gms_exit_signal) return;
         if (signal < 1 || signal > 64 || number < 1 || number > 999999) {
-            process(Event.exit_signal,user,number);
+            process(kind,user,number);
             return;
         }
-        record(Event.exit_signal,user,"P"+number+" S"+signal);
+        record(kind,user,"P"+number+" S"+signal);
     }
 
     private static String signalDetail(String detail) {
@@ -185,7 +190,7 @@ public final class NotificationChecks {
                 String[] parts = in.readUTF().split("/",-1);
                 if (parts.length > 3 || (parts.length >= 2 && !parts[1].matches("[a-f0-9]{6}"))) continue;
                 String detail = parts.length == 3 ? parts[2] : "";
-                boolean signal = parts[0].equals("exit_signal") &&
+                boolean signal = (parts[0].equals("exit_signal") || parts[0].equals("gms_exit_signal")) &&
                         detail.matches("P[1-9][0-9]{0,5} S([1-9]|[1-5][0-9]|6[0-4])");
                 if (!signal && !detail.isEmpty() && !detail.matches("P[1-9][0-9]{0,5}") && !detail.matches("N[1-9][0-9]{0,5}( [+][0-9]{1,8}ms| delay_unknown)?( level[0-5])?")) continue;
                 Event event = Event.valueOf(parts[0]);
@@ -228,12 +233,16 @@ public final class NotificationChecks {
         registration_connected, registration_null, registration_dead, registration_callback_error,
         registration_unbound, registration_route_missing,
         restart_begin, restart_main_slow, resume_main_slow, resume_queue_slow, resume_responsive,
-        resume_recovered, resume_stack_slow, resume_before_focus
+        resume_recovered, resume_stack_slow, resume_before_focus,
+        resume_first_focus, registration_wait_5s, registration_released_pending,
+        gms_bind_enter, gms_bind_service, gms_bind_cached, gms_bind_ready,
+        gms_bind_null, gms_bind_failed, gms_bind_shared, gms_bind_last
     }
-    private static volatile int clientProcess;
+    private static volatile int clientProcess, providerProcess;
     private static final int CAP = 48;
     private static final long[] lastClient = new long[Client.values().length];
     public static void identify(String pkg, int process) {
+        providerProcess = "com.google.android.gms".equals(pkg) && process > 0 && process <= 999999 ? process : 0;
         clientProcess = "com.facebook.aura".equals(pkg) && process > 0 && process <= 999999 ? process : 0;
     }
     // Classify only known API actions. A service bind is not proof of registration.
@@ -242,6 +251,11 @@ public final class NotificationChecks {
             ("com.google.android.c2dm.intent.REGISTER".equals(action) ||
              "com.google.iid.TOKEN_REQUEST".equals(action) ||
              "com.google.android.gms.iid.MessengerCompat".equals(action));
+    }
+    public static void afterBind(Runnable sample) {
+        try {
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(sample,5000L);
+        } catch (RuntimeException | LinkageError ignored) {}
     }
     public static void registrationResult(Object result) {
         client(result instanceof Number && ((Number)result).intValue() > 0 ?
@@ -264,7 +278,9 @@ public final class NotificationChecks {
             client(service ? Client.push_service : Client.push_receiver);
     }
     public static void client(Client event) {
-        int number = clientProcess;
+        String tag = event.name();
+        boolean provider = tag.startsWith("gms_bind_");
+        int number = provider ? providerProcess : clientProcess;
         if (number == 0) return;
         try {
             long time = System.currentTimeMillis();
@@ -274,8 +290,11 @@ public final class NotificationChecks {
                 if (elapsed >= 0 && elapsed < 1000) return;
                 lastClient[code] = time;
             }
+            // Keep registration retries from evicting background and navigation evidence.
+            boolean push = provider || tag.startsWith("registration_") || tag.startsWith("push_") ||
+                    tag.startsWith("notify_") || event == Client.token_event;
             WRITER.execute(() -> {
-                try (RandomAccessFile data = new RandomAccessFile(clientFile(BlackBoxCore.getContext()),"rw");
+                try (RandomAccessFile data = new RandomAccessFile(clientFile(BlackBoxCore.getContext(),push),"rw");
                      java.nio.channels.FileLock lock = data.getChannel().tryLock()) {
                     if (lock == null) return;
                     int at = data.length() >= 4 ? data.readInt() : 0;
@@ -290,12 +309,15 @@ public final class NotificationChecks {
             });
         } catch (RuntimeException | LinkageError ignored) {}
     }
-    private static File clientFile(Context ctx) {
-        return new File(ctx.getNoBackupFilesDir(),"notification-guest-v1");
+    private static File clientFile(Context ctx, boolean push) {
+        return new File(ctx.getNoBackupFilesDir(),push ? "notification-push-v1" : "notification-guest-v1");
     }
     private static String guestReport(Context ctx) {
+        return readRing(ctx,false) + readRing(ctx,true);
+    }
+    private static String readRing(Context ctx, boolean push) {
         long now = System.currentTimeMillis();
-        try (RandomAccessFile data = new RandomAccessFile(clientFile(ctx),"r");
+        try (RandomAccessFile data = new RandomAccessFile(clientFile(ctx,push),"r");
              java.nio.channels.FileLock lock = data.getChannel().tryLock(0,Long.MAX_VALUE,true)) {
             if (lock == null) return "";
             int at = data.readInt();
@@ -311,7 +333,7 @@ public final class NotificationChecks {
                 int number = data.readInt(), code = data.readInt();
                 if (time <= now-86400000L || time>now || number<1 || number>999999 ||
                         code<0 || code>=events.length) continue;
-                if (count++ == 0) result.append("\n\nGuest checks · newest recorded first");
+                if (count++ == 0) result.append(push ? "\n\nPush checks · newest recorded first" : "\n\nGuest checks · newest recorded first");
                 result.append("\n").append(stamp(now,time,true)).append("  P")
                         .append(number).append(" ").append(events[code].name());
             }
@@ -369,7 +391,7 @@ public final class NotificationChecks {
                     e.event == Event.cancelled ? "cancel_requested" :
                     e.event == Event.cleared ? "clear_requested" : e.event.name());
             if (!e.alias.isEmpty()) text.append(" · ").append(e.alias);
-            if (precise && !e.detail.isEmpty()) text.append(" ").append(e.event == Event.exit_signal ? signalDetail(e.detail) : e.detail);
+            if (precise && !e.detail.isEmpty()) text.append(" ").append((e.event == Event.exit_signal || e.event == Event.gms_exit_signal) ? signalDetail(e.detail) : e.detail);
         }
         long setup = setupFile(context).lastModified();
         if (setup > 0 && setup <= now && setup >= now-86400000L)
