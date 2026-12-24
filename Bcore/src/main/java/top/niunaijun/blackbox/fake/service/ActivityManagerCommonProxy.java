@@ -128,7 +128,7 @@ public class ActivityManagerCommonProxy {
             SpaceTrace.event(BActivityThread.getAppPackageName(), BActivityThread.getUserId(), "start.resolved", intent);
             ShareLaunch.virtualRoute(intent);
             SpaceIntentProbe.sending(intent);
-            BlackBoxCore.getBActivityManager().startActivityAms(BActivityThread.getUserId(),
+            int startResult = BlackBoxCore.getBActivityManager().startActivityAms(BActivityThread.getUserId(),
                     StartActivityCompat.getIntent(args),
                     StartActivityCompat.getResolvedType(args),
                     StartActivityCompat.getResultTo(args),
@@ -136,6 +136,7 @@ public class ActivityManagerCommonProxy {
                     StartActivityCompat.getRequestCode(args),
                     StartActivityCompat.getFlags(args),
                     StartActivityCompat.getOptions(args));
+            ShareLaunch.virtualResult(intent, startResult);
             return 0;
         }
 

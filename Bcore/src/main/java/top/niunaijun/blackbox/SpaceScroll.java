@@ -70,6 +70,7 @@ final class SpaceScroll extends GestureDetector.SimpleOnGestureListener {
         try {
             int action = e.getActionMasked();
             if (action == MotionEvent.ACTION_CANCEL) {
+                if (inGestureStrip) outcome = Client.back_edge_cancel;
                 reset();
                 return true;
             }

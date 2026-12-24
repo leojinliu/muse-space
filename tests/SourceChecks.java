@@ -765,7 +765,9 @@ public final class SourceChecks {
                             DualWatch.paused(g);DualWatch.event(g,3);
                             assert start(pin).finished && am.moved.equals(List.of(g.task));
                             DualWatch.event(g,2);android.os.Handler.advance(9000);
-                            assert g.backs.pending==null && nodes[i].clicks==0;
+                            assert g.backs.pending!=null && nodes[i].clicks==0;
+                            g.backs.pending.onBackInvoked();
+                            assert g.parked==1;
                         }else{
                             if(mode.endsWith("Drift"))tabs(g,0,5);
                             g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
@@ -834,7 +836,7 @@ public final class SourceChecks {
                             android.os.Handler.advance(1800);
                             assert g.window.getCallback()==replacement && v.overlay.cover==null;
                             assert extra.recentChecks().endsWith("callback_changed"):extra.recentChecks();
-                            boolean expected=mode.contains("Park") && current==null;
+                            boolean expected=current==null;
                             assert (g.backs.pending!=null)==expected:mode;
                             if(current!=null)assert current[i].clicks==0;
                             if(expected){
@@ -853,7 +855,7 @@ public final class SourceChecks {
                                 if(mode.endsWith("Token"))v.token=new android.os.Binder();
                                 savedBack.onBackInvoked();
                                 savedBack.onBackInvoked();
-                                assert g.parked==((mode.endsWith("Replace")||mode.endsWith("Redraw"))?2:1);
+                                assert g.parked==(mode.contains("Park")?1:0)+((mode.endsWith("Replace")||mode.endsWith("Redraw"))?1:0);
                                 assert g.backs.pending==null && g.window.getCallback()==replacement;
                             }
                             assert Activity.launched.size()==1;
@@ -867,7 +869,7 @@ public final class SourceChecks {
                         android.os.Handler.advance(9000);
                         assert extra.recentChecks().endsWith("verified"):extra.recentChecks();
                         assert current==null || current[i].clicks==1;
-                        assert (g.backs.pending!=null)==(current!=null || mode.contains("Park"));
+                        assert g.backs.pending!=null:mode;
                         if(mode.endsWith("Late")){
                             int priorParks=g.parked;
                             g.backs.pending.onBackInvoked();
@@ -891,12 +893,16 @@ public final class SourceChecks {
                         assert nodes[i].clicks==1 && g.window.forwarded==3;
                         System.out.println("PASS Back after "+mode);return;
                     }
-                    if(mode.endsWith("Tap")){
+                    if(mode.equals("extraDoorTap")){
                         g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
                         g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(1));
                         assert g.window.forwarded==2 && g.backs.pending==null;
                         originalBack.onBackInvoked();
                         assert g.parked==0 && g.nativeBack==0;
+                        android.os.Handler.advance(200);
+                        assert g.backs.pending!=null && g.backs.pending!=originalBack;
+                        g.backs.pending.onBackInvoked();
+                        assert g.parked==1 && g.nativeBack==0;
                     }else if(mode.endsWith("Pause") || mode.endsWith("Lost")){
                         if(mode.endsWith("Pause"))DualWatch.paused(g);
                         else g.window.callback.onWindowFocusChanged(false);
@@ -977,6 +983,10 @@ public final class SourceChecks {
                                 g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(1));
                                 quick.onBackInvoked();
                                 assert g.parked==1 && g.backs.pending==null && g.nativeBack==0;
+                                android.os.Handler.advance(200);
+                                assert g.backs.pending!=null && g.backs.pending!=quick;
+                                g.backs.pending.onBackInvoked();
+                                assert g.parked==2 && g.nativeBack==0;
                             }else{
                                 g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
                                 g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(3));
@@ -1838,6 +1848,45 @@ public final class SourceChecks {
         }
         android.os.Handler.advance(12000);
         assert extra.idle() && records.load(host,7,p.target.action)!=null:android.util.Log.events;
+        if(mode.startsWith("singleTap")){
+            int actions=android.view.accessibility.AccessibilityNodeInfo.total;
+            var stale=g.backs.pending;
+            assert stale!=null;
+            var cb=g.window.getCallback();
+            cb.dispatchTouchEvent(new android.view.MotionEvent(0));
+            cb.dispatchTouchEvent(new android.view.MotionEvent(1));
+            assert g.backs.pending==null;
+            if(mode.endsWith("Changed"))TabChecks.tree(g.window.decor,MarkChecks.item(tags[0],false));
+            if(mode.endsWith("Ime"))android.view.WindowInsets.ime=true;
+            if(mode.endsWith("Token"))g.window.decor.token=new android.os.Binder();
+            if(mode.contains("Rapid")){
+                cb.dispatchTouchEvent(new android.view.MotionEvent(0));
+                cb.dispatchTouchEvent(new android.view.MotionEvent(1));
+            }
+            if(mode.contains("Focus"))cb.onWindowFocusChanged(false);
+            if(mode.endsWith("Pause")||mode.endsWith("Resume")){
+                DualWatch.paused(g);DualWatch.event(g,3);
+                android.os.Handler.advance(500);
+                assert g.backs.pending==null;
+                if(mode.endsWith("Resume")){DualWatch.event(g,2);DualWatch.afterResume(g);}
+            }
+            android.os.Handler.advance(550);
+            boolean restored=mode.endsWith("Same")||mode.endsWith("Resume");
+            assert (g.backs.pending!=null)==restored:mode;
+            stale.onBackInvoked();
+            assert g.parked==0 && g.nativeBack==0;
+            if(restored){
+                var fresh=(android.window.OnBackAnimationCallback)g.backs.pending;
+                fresh.onBackStarted(new android.window.BackEvent());
+                fresh.onBackCancelled();
+                assert g.parked==0 && g.backs.pending==fresh;
+                fresh.onBackInvoked();fresh.onBackInvoked();
+                assert g.parked==1 && g.backs.pending==null;
+            }
+            assert actions==android.view.accessibility.AccessibilityNodeInfo.total;
+            assert am.moved.isEmpty() && Activity.launched.size()==1;
+            System.out.println("PASS article Back "+mode);return;
+        }
         if(mode.startsWith("singleStop")){
             g.backs.pending.onBackInvoked();
             DualWatch.paused(g);

@@ -23,12 +23,25 @@ public final class WebRoute {
             "code_verifier|nonce|state|session|token|id_token|access_token|refresh_token|ticket|" +
             "password|magic[-_]?link|verify|samlrequest|samlresponse)(?:$|[^a-z0-9])");
 
-    // These presentation/task flags do not grant access or constrain
-    // resolution to a non-browser. Pass the original flags through unchanged.
+    // Keep caller restrictions intact. Only Android can enforce REQUIRE_DEFAULT
+    // and REQUIRE_NON_BROWSER correctly for an implicit external VIEW.
     private static final int VIEW_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK |
             Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP |
             Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_NO_HISTORY |
-            Intent.FLAG_ACTIVITY_NO_ANIMATION;
+            Intent.FLAG_ACTIVITY_NO_ANIMATION | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS |
+            Intent.FLAG_ACTIVITY_REQUIRE_DEFAULT | Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER;
+
+    private static final Pattern STATUS = Pattern.compile("/[A-Za-z0-9_]{1,15}/status/[0-9]{1,20}/?");
+
+    // Only after exclude(): no component, extras, grants, result, login or local URL.
+    private static boolean publicPost(URI uri) {
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        return "https".equalsIgnoreCase(uri.getScheme()) && uri.getPort() == -1 &&
+                (host.equals("x.com") || host.equals("www.x.com") ||
+                 host.equals("twitter.com") || host.equals("www.twitter.com")) &&
+                uri.getRawQuery() == null && uri.getRawFragment() == null &&
+                STATUS.matcher(uri.getRawPath()).matches();
+    }
 
     // A hyphenated article title can contain "code" or "state". Apply
     // this exception only in a public article slug, never in query, host,
@@ -86,10 +99,15 @@ public final class WebRoute {
     }
 
     public static boolean preferSystem(Intent intent, ResolveInfo match) {
-        if (match == null || match.activityInfo == null || match.filter == null) return false;
         try {
+            URI uri = URI.create(intent.getDataString());
+            if (publicPost(uri)) {
+                ShareLaunch.webReason(intent,Stage.web_public_post);
+                return true;
+            }
+            if (match == null || match.activityInfo == null || match.filter == null) return false;
             IntentFilter f = match.filter;
-            if (!f.hasDataScheme(URI.create(intent.getDataString()).getScheme()) ||
+            if (!f.hasDataScheme(uri.getScheme()) ||
                     f.countDataPaths() != 0 || f.countDataSchemeSpecificParts() != 0) return false;
             // A domain-specific match might be a deep link, even from another guest.
             return f.countDataAuthorities() == 0 || (f.countDataAuthorities() == 1 &&

@@ -661,6 +661,11 @@ stubs = {
  public void add(android.graphics.drawable.ColorDrawable d){assert cover==null;cover=d;}
  public void remove(android.graphics.drawable.ColorDrawable d){assert cover==d;cover=null;}
 }""",
+"android.window.BackEvent":"class BackEvent {}",
+"android.window.OnBackAnimationCallback":"""interface OnBackAnimationCallback extends OnBackInvokedCallback {
+ void onBackStarted(BackEvent event);
+ void onBackCancelled();
+}""",
 "android.window.OnBackInvokedCallback":"interface OnBackInvokedCallback {void onBackInvoked();}",
 "android.window.OnBackInvokedDispatcher":"""class OnBackInvokedDispatcher {
  public static final int PRIORITY_DEFAULT=0;
@@ -1705,7 +1710,7 @@ class Rewrite {
         for case in ("Local","Relay","Single","Other","Revoke","Input"):
             folder=t/("tracked"+case);folder.mkdir()
             run_source(folder,"rejoinFlipTracked"+case,"SourceChecks")
-        for mode in ("singlePassiveRecent","singlePassiveIntent","singlePassiveForeign","singlePassiveDrift","singlePassiveChanged","singlePassiveReplace","singlePassiveStop","singleLabForeignChatWait","singleLabForeignChatWaitStop","singleStopDetach","singleStopLost","singleLabInstalledChat","singleLabForeignRobotRedraw","singleLabForeignRobotPageChange","singleStripNoMove","singleStripReversed","singleStripRefused","singleStripNormal","singleStripOutside","singleStripIme","singleStripChanged","singleStripCancel","singleStripSlow","singleStripRepeated","singleEdgeRepeat","singleEdgeTap","singleEdgeReverse","singleEdgeDrift","singleEdgeAxis","singleEdgeScroll","singleLabForeignRobot","singleLabOnFocusForeignRobot","singleLabForeignRobotDelayed","singleLabForeignRobotBlur","singleLabForeignRobotExpiry",'singleLabOnFocusLateChat','singleLabOnFocusLate','singleLabQueuedForeignChat','singleLabQueuedForeignRobot','singleLabOnFocusForeignChat','singleLabOnFocusForeignInputChat','singleLabOnFocusLateInputChat','singleLabNormalChat','singleLabEarlyChat','singleLabLateChat','singleLabNormal','singleLabEarly','singleLabLate','singleLabLateInputChat','singleLabLateFocusLossChat','singleLabForeignChat',
+        for mode in ("singleTapRapidSame","singleTapFocusResume","singleTapSame","singleTapChanged","singleTapIme","singleTapToken","singleTapPause","singleTapResume","singlePassiveRecent","singlePassiveIntent","singlePassiveForeign","singlePassiveDrift","singlePassiveChanged","singlePassiveReplace","singlePassiveStop","singleLabForeignChatWait","singleLabForeignChatWaitStop","singleStopDetach","singleStopLost","singleLabInstalledChat","singleLabForeignRobotRedraw","singleLabForeignRobotPageChange","singleStripNoMove","singleStripReversed","singleStripRefused","singleStripNormal","singleStripOutside","singleStripIme","singleStripChanged","singleStripCancel","singleStripSlow","singleStripRepeated","singleEdgeRepeat","singleEdgeTap","singleEdgeReverse","singleEdgeDrift","singleEdgeAxis","singleEdgeScroll","singleLabForeignRobot","singleLabOnFocusForeignRobot","singleLabForeignRobotDelayed","singleLabForeignRobotBlur","singleLabForeignRobotExpiry",'singleLabOnFocusLateChat','singleLabOnFocusLate','singleLabQueuedForeignChat','singleLabQueuedForeignRobot','singleLabOnFocusForeignChat','singleLabOnFocusForeignInputChat','singleLabOnFocusLateInputChat','singleLabNormalChat','singleLabEarlyChat','singleLabLateChat','singleLabNormal','singleLabEarly','singleLabLate','singleLabLateInputChat','singleLabLateFocusLossChat','singleLabForeignChat',
                      "singleScroll","singleSeed","singleGuestDeath","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","lostProfile","repin","emptyReset","limits"):
             folder=t/mode;folder.mkdir()
             run_source(folder,mode,"SourceChecks")

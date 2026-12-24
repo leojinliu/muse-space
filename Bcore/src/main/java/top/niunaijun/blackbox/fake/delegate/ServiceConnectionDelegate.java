@@ -78,6 +78,7 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     private void forwardRegistration(IBinder service, IBinderSession session, boolean dead) throws RemoteException {
         if (getDelegate(mConn.asBinder()) != this) return;
         callbackSeen = true;
+        NotificationChecks.client(Client.registration_callback_enter);
         try {
             if (BuildCompat.isOreo()) {
                 try {

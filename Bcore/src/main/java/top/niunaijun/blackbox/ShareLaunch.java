@@ -35,7 +35,7 @@ public final class ShareLaunch {
         denied_user, denied_options, denied_other,
         text_preview_removed, text_grants_removed, share_original, web_request, web_targeted, web_system, web_preserved,
         web_result, web_type, web_flags, web_identifier, web_category, web_local,
-        web_internal, web_auth, web_encoding, web_changed, web_unknown, web_compat_flags
+        web_internal, web_auth, web_encoding, web_changed, web_unknown, web_compat_flags, web_public_post, web_virtual_rejected
     }
 
     private static boolean implicit(Intent intent) {
@@ -254,6 +254,14 @@ public final class ShareLaunch {
 
     public static void webDecision(Intent intent, boolean external) {
         if (currentWeb(intent)) current.get().note(external ? Stage.web_system : Stage.web_preserved);
+    }
+
+    // A negative AMS result must not be reported to the sender as a successful launch.
+    public static void virtualResult(Intent intent, int result) {
+        if (result < 0 && currentWeb(intent)) {
+            current.get().note(Stage.web_virtual_rejected);
+            throw new ActivityNotFoundException();
+        }
     }
 
     public static void virtualRoute(Intent intent) {

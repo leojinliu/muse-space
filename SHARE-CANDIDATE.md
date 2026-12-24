@@ -1,25 +1,31 @@
-# Muse Space 1.3.34（464）候选版
+# Muse Space 1.3.35（465）候选版
 
-基于 1.3.33（463）。包名、ARM64 架构、权限和快捷方式记录格式保持不变。覆盖安装需要沿用原正式签名。源码包不含签名密钥。
+基于 1.3.34（464）。沿用包名、ARM64 架构、权限和快捷方式记录格式。覆盖安装需沿用原正式签名。源码包不含签名密钥。
 
 ## Space 恢复和返回
 
-- 从桌面唤起旧任务时，如果窗口正在替换回调且还没有首次焦点，暂存一次已核验的请求，最多等待 360 毫秒，且不能超过原授权期限。首次聚焦后重新核对任务、窗口、分身、授权和目标。遇到输入、失焦、停止、超时或授权失效就放弃。通过 resume_focus_wait、resume_focus_ready 和 resume_focus_cancelled 区分这些阶段。
-- 先前已核实并通过返回手势放到后台的 Space，在没有新快捷方式请求的情况下恢复，也能单独恢复系统返回处理。要求同一个窗口、任务、页面标记顺序和选中项，执行返回前再次核对。此路径不点击标签，不授予新导航权限。back_resume_check、back_resume_ready、back_resume_mismatch 分别表示开始核验、已挂接和未通过。back_parked 表示移到后台的请求成功。
-- 若窗口已经变化或页面无法确认，保留应用原有返回行为。恢复时主线程有响应并不代表已经进入目标 Space。没有逐次手势记录时，不能从停留时间反推手势数量。
+从已验证的 Space 根页面切到后台或离开窗口时，保留本次任务的页面指纹。重新进入时核对原窗口、任务、分身、标签顺序和选中项。单独恢复返回回调不能执行页面选择。返回前再次核验，遇到不匹配、键盘打开或窗口变化就交还应用处理。
 
-## 普通网页链接
+点文章时先让页面接收点击，撤下旧回调。150 毫秒后复核原根页面，若更早开始下一次触摸，就在新触摸开始时复核。只有仍匹配的页面才重新挂接。失效的回调不能操作新页面。若文章另开页面，保留应用的页面内返回。
 
-通用网页处理程序匹配到携带 CLEAR_TOP、SINGLE_TOP、NEW_DOCUMENT、NO_HISTORY 或 NO_ANIMATION 的普通隐式网页请求时，允许 Android 处理一次原始请求。识别部分公开文章标题中的 code 和 state，保留查询、片段和认证回调的限制。指定目标、权限授予、需要返回结果、站内地址和专用深链继续保留原路径。URL 规则无法覆盖全部自定义认证流程。
+| 诊断事件 | 含义 |
+| --- | --- |
+| back_attached、back_focus_lost、back_resume_saved | 已注册返回处理、失焦、已保留恢复用指纹 |
+| back_tap_restored、back_tap_mismatch | 点击后重新挂接成功，或未通过复核 |
+| back_system_started、back_system_cancelled、back_system_invoked | Android 发出开始、取消、提交回调，部分输入方式只有提交 |
+| back_edge_cancel、back_edge_attempt | 窗口边缘触摸收到取消，或应用尝试处理系统未接管的完整右划 |
+| back_parked、back_refused、back_changed | 移到后台请求成功、被拒绝、执行前核验未通过 |
 
-对照 Share 中的 web_compat_flags、web_system、system_accepted、sender_paused、sender_resumed。web_result、web_flags、web_auth 等说明保留原路径的原因。launch_returned 仅表示调用返回。诊断不记录网址或聊天内容。
+不记录坐标、页面文字和手势轨迹。系统取消窗口触摸后，仍可能另行提交返回，不能把两条记录算成两次右划。未挂接期间及日志滚动后不能据此还原手势总数。
+
+## 文章外链
+
+对符合普通隐式网页条件的公开帖子和通用网页处理器，交由 Android 解析一次。保留原链接和调用方指定的 REQUIRE_DEFAULT、REQUIRE_NON_BROWSER 等限制。公开帖子例外只匹配指定域名的 HTTPS 状态页，要求数字编号，无查询、片段或端口。保留显式目标、授权、认证、结果请求等原有边界。web_public_post 表示命中公开帖子规则。虚拟启动返回负值时，普通网页请求报告 web_virtual_rejected 并通过原失败路径提示。系统接收请求不保证网页已显示，需对照 sender_paused 和 sender_resumed。
 
 ## 通知和 Google Play 服务
 
-在 Push checks 中按同一轮服务和提供方进程追踪 gms_bind_last、gms_bind_unbound、gms_bind_destroying、gms_bind_destroyed、gms_bind_detached。服务仍处于启动状态时可见 gms_bind_retained。失败或耗时达到 5 秒时分别记录 gms_bind_release_failed 和 gms_bind_release_slow。进程突然结束时，异步记录可能不完整。对于系统唯一匹配的 SIGKILL，gms_kill_* 补充退出时的进程重要性分组，不能识别信号来源。没有新增后台唤醒、轮询、保活或自动重发。
+registration_callback_enter 表示进入注册服务连接回调，registration_connected 表示转发返回。分别核对解绑、服务销毁、服务进程退出、推送接收、通知提交、系统活跃和取消。绑定回调不能证明已拿到令牌或收到推送。诊断写入遇到锁竞争时只在后台写线程短暂重试，仍可能丢失记录。未增加保活、自动重发或网络请求。
 
-registration_connected 表示绑定回调到达。推送注册结果、消息接收、通知调用、宿主提交、系统采样和取消需分开核对。一次 active 只能说明该次采样存在通知条目。
+## 验收
 
-## 复核范围
-
-分别覆盖冷启动、多个 Space 交替打开、停留在 Main Chat 后从桌面启动、从最近任务恢复、键盘和弹窗、右滑返回、打开文章后回到原页面。通知测试需要真实登录环境，分别记录退后台和预期提醒的时间，对照 15、90 和 300 秒的采样。快速重进可能结束上一轮采样。云端测试使用模拟页面和本地接收程序，不能替代真实分身、原始链接及远端推送验证。
+交替从桌面与最近任务恢复多个 Space，点文章、返回、打开外链后回到原页面，并确认键盘、弹窗和页面内导航优先。通知测试需真实登录环境，分别对照退后台后 15、90 和 300 秒的采样。快速重进可能结束上一轮采样。云端测试用模拟页面和本地接收程序，真实分身、原始链接与远端推送需另行验证。

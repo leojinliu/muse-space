@@ -406,6 +406,7 @@ public final class DualWatch {
         }
         @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
             if (entrance != null && e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                entrance.beforeDown();
                 if (dismissGesture) disarm(); // missing UP or CANCEL
                 if (entrance.covered()) {
                     dismissGesture = true;
@@ -428,7 +429,7 @@ public final class DualWatch {
                     if (scroll.outcome() != null) NotificationChecks.client(scroll.outcome());
                     if (!keep) {
                         NotificationChecks.client(Client.back_yielded);
-                        disarm();
+                        if (scroll.outcome() != Client.back_yield_tap || !entrance.suspendTap()) disarm();
                     } else if (scroll.completedEdge()) {
                         // End all selection work before rechecking the root.
                         // If parking fails the original UP belongs to Muse.
@@ -465,7 +466,13 @@ public final class DualWatch {
         }
         @Override public void onWindowFocusChanged(boolean focus) {
             if (focus && guard == this && claimedAt != 0L) age("window_focus");
-            if (!focus) disarm();
+            if (!focus) {
+                if (entrance != null && entrance.snapshot() != null) {
+                    NotificationChecks.client(Client.back_focus_lost);
+                    rememberRoot();
+                }
+                disarm();
+            }
             if (!focus && guard == this) {
                 if (coldRun != null) coldRun.fail("focus_lost");
                 else { guardStop = 8; if (link != null) Log.i("MuseDual","event=guard_focus"); }
@@ -521,7 +528,7 @@ public final class DualWatch {
         cancelBegin();
         old.stopWatchingFocus();
         probe.removeCallbacks(old.expire);
-        if (old.entrance != null && (old.dismissGesture || old.entrance.armed()) &&
+        if (old.entrance != null && (old.dismissGesture || old.entrance.armed() || old.entrance.checkingTap()) &&
                 old.installed()) {
             // Keep only the Back callback and the input veto. The IPC guard,
             // all action privileges and the original timeout have ended.
@@ -640,11 +647,24 @@ public final class DualWatch {
     }
     private long epoch;
 
+    // Home, an external reader and Recents need not have invoked Back.
+    // Preserve only a previously verified root, never a task or a navigation ticket.
+    private void rememberRoot() {
+        if (!resumed || parked != null) return;
+        InputGuard g = landingGuard != null ? landingGuard : guard;
+        SpaceEntrance door = backOnly != null ? backOnly.door : g != null ? g.entrance : null;
+        if (door != null && door.snapshot() != null) {
+            parked = door.snapshot();
+            NotificationChecks.client(Client.back_resume_saved);
+        }
+    }
+
     public static void paused(Activity a) {
         if (android.os.Build.VERSION.SDK_INT >= 34) PinCapture.lifecycle(a,STOPPED);
         if (active.isEmpty()) return;
         for (DualWatch watch : active.values()) {
             if (watch.owner != null && watch.owner.get() == a) {
+                watch.rememberRoot();
                 watch.endSeries();
                 watch.resumed = false;
                 watch.epoch++;
@@ -825,6 +845,7 @@ public final class DualWatch {
                 phase = LOST;
             }
             if (a.isFinishing() || a.isDestroyed() || a.isChangingConfigurations()) phase = LOST;
+            if (phase == STOPPED) w.rememberRoot();
             w.endSeries();
             IBinder next = w.pendingDesktop;
             w.pendingDesktop = null;

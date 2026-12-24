@@ -17,7 +17,7 @@ stubs.update({prefix+k:v for k,v in {
  public static android.content.Context context;
  public static android.content.Context getContext(){return context;}
  public static String getHostPkg(){return "real.host";}
- public static int system,virtual,queries;
+ public static int system,virtual,queries,virtualResult;
  public static android.content.pm.ResolveInfo handler;
  public static BlackBoxCore get(){return new BlackBoxCore();}
  public static BlackBoxCore getPackageManager(){return get();}
@@ -32,7 +32,7 @@ stubs.update({prefix+k:v for k,v in {
   }
   return handler;
  }
- public void startActivityAms(Object... args){virtual++;}
+ public int startActivityAms(Object... args){virtual++;return virtualResult;}
  public int startActivities(Object... args){throw new AssertionError();}
  public android.content.pm.PackageInfo getPackageArchiveInfo(Object... a){return null;}
  public boolean requestInstallPackage(Object... a){return false;}
@@ -81,7 +81,8 @@ else:
  public static final String CATEGORY_BROWSABLE="android.intent.category.BROWSABLE",CATEGORY_DEFAULT="android.intent.category.DEFAULT";
  public static final int FLAG_ACTIVITY_NEW_TASK=0x10000000, FLAG_ACTIVITY_CLEAR_TOP=0x04000000,
  FLAG_ACTIVITY_SINGLE_TOP=0x20000000, FLAG_ACTIVITY_NEW_DOCUMENT=0x00080000,
- FLAG_ACTIVITY_NO_HISTORY=0x40000000, FLAG_ACTIVITY_NO_ANIMATION=0x00010000;
+ FLAG_ACTIVITY_NO_HISTORY=0x40000000, FLAG_ACTIVITY_NO_ANIMATION=0x00010000, FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS=0x00800000,
+ FLAG_ACTIVITY_REQUIRE_NON_BROWSER=0x400, FLAG_ACTIVITY_REQUIRE_DEFAULT=0x200;
  java.util.Set<String> cats;public java.util.Set<String> getCategories(){return cats;}
  public String getIdentifier(){return null;}
  public Intent addCategory(String c){cats=java.util.Set.of(c);return this;}

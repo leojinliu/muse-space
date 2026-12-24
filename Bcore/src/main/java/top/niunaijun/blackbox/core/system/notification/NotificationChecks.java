@@ -243,7 +243,10 @@ public final class NotificationChecks {
         resume_focus_wait, resume_focus_ready, resume_focus_cancelled,
         back_resume_check, back_resume_ready, back_resume_mismatch,
         gms_bind_unbound, gms_bind_destroying, gms_bind_destroyed, gms_bind_retained,
-        gms_bind_release_failed, gms_bind_detached, gms_bind_release_slow
+        gms_bind_release_failed, gms_bind_detached, gms_bind_release_slow,
+        back_system_invoked, back_edge_attempt, back_edge_cancel, back_tap_restored,
+        back_tap_mismatch, back_resume_saved, registration_callback_enter,
+        back_system_started, back_system_cancelled, back_attached, back_focus_lost
     }
     private static volatile int clientProcess, providerProcess;
     private static final int CAP = 48;
@@ -294,7 +297,7 @@ public final class NotificationChecks {
             int code = event.ordinal();
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];
-                if (elapsed >= 0 && elapsed < 1000) return;
+                if (elapsed >= 0 && elapsed < 1000 && !tag.startsWith("back_")) return;
                 lastClient[code] = time;
             }
             // Keep registration retries from evicting background and navigation evidence.
@@ -302,7 +305,7 @@ public final class NotificationChecks {
                     tag.startsWith("notify_") || event == Client.token_event;
             WRITER.execute(() -> {
                 try (RandomAccessFile data = new RandomAccessFile(clientFile(BlackBoxCore.getContext(),push),"rw");
-                     java.nio.channels.FileLock lock = data.getChannel().tryLock()) {
+                     java.nio.channels.FileLock lock = writerLock(data)) {
                     if (lock == null) return;
                     int at = data.length() >= 4 ? data.readInt() : 0;
                     if (at < 0 || at >= CAP) at = 0;
@@ -316,6 +319,20 @@ public final class NotificationChecks {
             });
         } catch (RuntimeException | LinkageError ignored) {}
     }
+    // Only on WRITER. A GMS callback and the guest frequently append at the
+    // same instant. Limit contention waits and never block the UI or Binder.
+    private static java.nio.channels.FileLock writerLock(RandomAccessFile data)
+            throws java.io.IOException, InterruptedException {
+        for (int i = 0; i < 4; i++) {
+            if (i != 0) Thread.sleep(i);
+            try {
+                java.nio.channels.FileLock lock = data.getChannel().tryLock();
+                if (lock != null) return lock;
+            } catch (java.nio.channels.OverlappingFileLockException busy) { }
+        }
+        return null;
+    }
+
     private static File clientFile(Context ctx, boolean push) {
         return new File(ctx.getNoBackupFilesDir(),push ? "notification-push-v1" : "notification-guest-v1");
     }

@@ -40,7 +40,7 @@ public class WebRoutingTest extends Instrumentation {
         var result=ShareLaunch.invoke(m,new WebRoutingTest(),new Object[]{null,null,null,null,i});
         if(system!=(external?1:0)||virtual!=(external?0:1)||queries!=1)
             throw new AssertionError(name+" system="+system+" virtual="+virtual+" lookups="+queries);
-        check(flags==i.getFlags() && url.equals(i.getDataString()) && ((missing||denied)==(result!=null)));
+        check(flags==i.getFlags() && url.equals(i.getDataString()) && ((missing||denied||virtualResult<0)==(result!=null)));
         System.out.println("PASS "+name);
     }
     static ResolveInfo handler(String host){
@@ -69,7 +69,26 @@ public class WebRoutingTest extends Instrumentation {
         test("article callback",view("https://example.invalid/blog/learn-to-code?%63ode=abc"),false);
         test("article auth",view("https://example.invalid/news/login-with-code"),false);
         test("article token",view("https://example.invalid/news/oauth2-state"),false);
-        test("require nonbrowser",view(URL).addFlags(0x400),false);
+        test("require nonbrowser",view(URL).addFlags(0x400),true);
+        test("require default",view(URL).addFlags(0x200),true);
+        String post = "https://x.com/example/status/12345";
+        handler=handler("x.com");
+        test("article status",view(post).addFlags(0x600),true);
+        test("article status with recents flag",view(post).addFlags(0x00800000),true);
+        test("protected result",view(post).addFlags(0x02000000),false);
+        test("status auth",view(post+"?state=test"),false);
+        test("status explicit",view(post).setPackage("viewer"),false);
+        test("status grant",view(post).addFlags(1),false);
+        test("status extra",view(post).putExtra("session","test"),false);
+        test("status spoof",view("https://x.com.invalid/example/status/12345"),false);
+        test("status login",view("https://x.com/login/status/12345"),false);
+        test("status path escape",view(post+"/../login"),false);
+        test("status unknown flag",view(post).addFlags(0x8000),false);
+        handler.filter=null;
+        test("article status without resolved filter",view(post),true);
+        virtualResult=-1;test("rejected virtual launch reports failure",view(URL),false);virtualResult=0;
+        missing=true;test("restricted no handler",view(post).addFlags(0x400),true);missing=false;
+        handler=handler(null);
         test("forward result",view(URL).addFlags(0x02000000),false);
         test("clear task",view(URL).addFlags(0x00008000),false);
         test("internal space",view("https://agent.meta.ai/space/room"),false);

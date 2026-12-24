@@ -253,6 +253,11 @@ public final class NotificationTests {
         NotificationChecks.client(NotificationChecks.Client.gms_bind_enter);
         NotificationChecks.identify("com.facebook.aura",52);
         NotificationChecks.client(NotificationChecks.Client.gms_bind_ready);
+        for(int swipe=0;swipe<3;swipe++){
+            NotificationChecks.client(NotificationChecks.Client.back_system_started);
+            NotificationChecks.client(NotificationChecks.Client.back_system_cancelled);
+        }
+        NotificationChecks.client(NotificationChecks.Client.back_system_invoked);
         NotificationChecks.delivery("secret action",true);
         NotificationChecks.delivery("com.google.android.c2dm.intent.RECEIVE",false);
         NotificationChecks.delivery("com.google.firebase.MESSAGING_EVENT",true);
@@ -268,6 +273,10 @@ public final class NotificationTests {
             snapshot=NotificationChecks.diagnostics(ctx);
             if(snapshot.contains("P52 notify_ipc_error"))break;
         }
+        assert snapshot.split("P52 back_system_started",-1).length==4 &&
+                snapshot.split("P52 back_system_cancelled",-1).length==4 &&
+                snapshot.split("P52 back_system_invoked",-1).length==2:snapshot;
+        pass("successive gesture starts, cancels and commit remain distinct");
         assert snapshot.contains("Push checks") && snapshot.contains("P53 gms_bind_enter") &&
                 !snapshot.contains("P53 push_receiver") && !snapshot.contains("P52 gms_bind_ready"):snapshot;
         assert snapshot.contains("P52 push_dynamic") && snapshot.contains("P52 push_bind") && snapshot.contains("P52 push_bound");
