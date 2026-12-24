@@ -5,6 +5,8 @@ import android.content.IntentFilter;
 import android.content.pm.ResolveInfo;
 import android.os.Build;
 
+import top.niunaijun.blackbox.ShareLaunch.Stage;
+
 import java.net.URI;
 import java.util.Locale;
 import java.util.Set;
@@ -21,29 +23,47 @@ public final class WebRoute {
             "code_verifier|nonce|state|session|token|id_token|access_token|refresh_token|ticket|" +
             "password|magic[-_]?link|verify|samlrequest|samlresponse)(?:$|[^a-z0-9])");
 
-    static boolean article(Intent intent) {
-        if (!ShareLaunch.plainWeb(intent)) return false;
-        if ((intent.getFlags() & ~Intent.FLAG_ACTIVITY_NEW_TASK) != 0 ||
-                (Build.VERSION.SDK_INT >= 29 && intent.getIdentifier() != null)) return false;
+    // These presentation/task flags do not grant access or constrain
+    // resolution to a non-browser. Pass the original flags through unchanged.
+    private static final int VIEW_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK |
+            Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP |
+            Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_NO_HISTORY |
+            Intent.FLAG_ACTIVITY_NO_ANIMATION;
+
+    // A hyphenated article title can contain "code" or "state". Apply
+    // this exception only in a public article slug, never in query, host,
+    // fragment, encoded path separators, credentials or callback parameters.
+    private static final Pattern TITLE = Pattern.compile(
+            "^/(?:articles?|news|blog|posts?)/[a-z0-9]+(?:-[a-z0-9]+)+/?$");
+
+    private static Stage exclude(Intent intent, String type, int requestCode) {
+        if (requestCode != -1) return Stage.web_result;
+        if (type != null) return Stage.web_type;
+        if (!ShareLaunch.plainWeb(intent)) return Stage.web_changed;
+        if ((intent.getFlags() & ~VIEW_FLAGS) != 0) return Stage.web_flags;
+        if (Build.VERSION.SDK_INT >= 29 && intent.getIdentifier() != null) return Stage.web_identifier;
         Set<String> categories = intent.getCategories();
         if (categories != null) for (String category : categories) {
             if (!Intent.CATEGORY_DEFAULT.equals(category) && !Intent.CATEGORY_BROWSABLE.equals(category))
-                return false;
+                return Stage.web_category;
         }
-        // Inspect decoded components only for exclusions. Never reconstruct or log the URL.
         URI uri = URI.create(intent.getDataString());
         String host = uri.getHost().toLowerCase(Locale.ROOT);
         if (host.endsWith(".")) host = host.substring(0,host.length()-1);
         if (host.indexOf('.') < 0 || host.endsWith(".local") || host.endsWith(".localhost") ||
                 host.endsWith(".internal") || host.endsWith(".lan") ||
                 host.indexOf(':') >= 0 || Character.isDigit(host.charAt(host.length()-1)) ||
-                uri.getPort() != -1 && uri.getPort() != 443 && uri.getPort() != 80) return false;
+                uri.getPort() != -1 && uri.getPort() != 443 && uri.getPort() != 80) return Stage.web_local;
         for (String domain : INTERNAL) {
-            if (host.equals(domain) || host.endsWith("." + domain)) return false;
+            if (host.equals(domain) || host.endsWith("." + domain)) return Stage.web_internal;
         }
         String decoded = uri.getSchemeSpecificPart() + "#" + uri.getFragment();
-        return decoded.indexOf('%') < 0 && decoded.indexOf('\\') < 0 &&
-                !AUTH.matcher(decoded.toLowerCase(Locale.ROOT)).find();
+        if (decoded.indexOf('%') >= 0 || decoded.indexOf('\\') >= 0) return Stage.web_encoding;
+        String path = uri.getRawPath().toLowerCase(Locale.ROOT);
+        if (TITLE.matcher(path).matches() && uri.getRawQuery() == null && uri.getRawFragment() == null) {
+            decoded = host + path.replaceAll("-(?:code|state)(?=-|/?$)", "-topic");
+        }
+        return AUTH.matcher(decoded.toLowerCase(Locale.ROOT)).find() ? Stage.web_auth : null;
     }
 
     private static final String[] INTERNAL = {
@@ -52,11 +72,17 @@ public final class WebRoute {
     };
 
     public static boolean candidate(Intent intent, String type, int requestCode) {
+        if (!ShareLaunch.currentWeb(intent)) return false;
+        Stage reason;
         try {
-            return requestCode == -1 && type == null && ShareLaunch.currentWeb(intent) && article(intent);
+            reason = exclude(intent,type,requestCode);
         } catch (RuntimeException | LinkageError unavailable) {
-            return false;
+            reason = Stage.web_unknown;
         }
+        if (reason != null) ShareLaunch.webReason(intent,reason);
+        else if ((intent.getFlags() & ~Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+            ShareLaunch.webReason(intent,Stage.web_compat_flags);
+        return reason == null;
     }
 
     public static boolean preferSystem(Intent intent, ResolveInfo match) {

@@ -27,7 +27,7 @@ classes={
 'top.niunaijun.blackbox.BlackBoxCore':'class BlackBoxCore { public static android.content.Context getContext(){return null;} }',
 'top.niunaijun.blackbox.proxy.ProxyManifest':'class ProxyManifest {public static String getProcessName(int i){return null;}}',
 'top.niunaijun.blackbox.core.system.ProcessRecord':'class ProcessRecord { public int pid,userId,diagnosticNumber,bpid;public long recordCreated;}',
-'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'class NotificationChecks{ public static int sig; public static void signal(Event e,int a,int b,int s){assert e==Event.gms_exit_signal;process(e,a,b);signal(a,b,s);} public static void signal(int a,int b,int s){assert a==8 && b==7;sig=s;} public static void process(Event e,int a,int b){before=previous;previous=last;last=e;} public static Event before,previous,last; public enum Event {lmk_report_supported,lmk_report_unsupported,lmk_report_unknown,kill_foreground,kill_visible,kill_background,kill_cached,kill_state_unknown,kill_rss_small,kill_rss_medium,kill_rss_large,kill_rss_unknown,gms_exit_unknown,gms_exit_signal,gms_exit_native,native_app,native_system,native_graphics,native_container,native_runtime,native_unavailable,native_main_thread,native_worker_thread,native_other,exit_other,main_ended,exit_unknown,'+','.join('exit_'+e for e in sorted(set(events)))+'}}',
+'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'class NotificationChecks{ public static int sig; public static void signal(Event e,int a,int b,int s){assert e==Event.gms_exit_signal;process(e,a,b);signal(a,b,s);} public static void signal(int a,int b,int s){assert a==8 && b==7;sig=s;} public static void process(Event e,int a,int b){before=previous;previous=last;last=e;} public static Event before,previous,last; public enum Event {lmk_report_supported,lmk_report_unsupported,lmk_report_unknown,kill_foreground,kill_visible,kill_background,kill_cached,kill_state_unknown,kill_rss_small,kill_rss_medium,kill_rss_large,kill_rss_unknown,gms_kill_foreground, gms_kill_visible, gms_kill_background, gms_kill_cached, gms_kill_state_unknown,gms_exit_unknown,gms_exit_signal,gms_exit_native,native_app,native_system,native_graphics,native_container,native_runtime,native_unavailable,native_main_thread,native_worker_thread,native_other,exit_other,main_ended,exit_unknown,'+','.join('exit_'+e for e in sorted(set(events)))+'}}',
 'top.niunaijun.blackbox.core.system.ExitCases':'''class ExitCases {
  public static void main(String[] ignored){
     var c=new android.content.Context();
@@ -48,6 +48,16 @@ classes={
     row.reason=2;
     ExitDiagnostics.publishProvider(c,3,"host:peer",19000,20000,8,7);
     assert row.reads==1 && row.traces==1 && top.niunaijun.blackbox.core.system.notification.NotificationChecks.sig==9;
+    int i=0;
+    String[] expected={"foreground","visible","background","cached","state_unknown","state_unknown"};
+    for(int importance:new int[]{100,200,300,400,0,1000}){
+        row.importance=importance;
+        ExitDiagnostics.publishProvider(c,3,"host:peer",19000,20000,8,7);
+        assert top.niunaijun.blackbox.core.system.notification.NotificationChecks.previous.name().equals("gms_exit_signal");
+        assert top.niunaijun.blackbox.core.system.notification.NotificationChecks.last.name().equals("gms_kill_"+expected[i++]);
+    }
+    assert row.traces==1;
+    row.importance=100;
     row.reads=0;
     System.out.println("PASS exact GMS signal status without native trace");
     ExitDiagnostics.publish(c,3,"host:peer",19000,20000,8,7);

@@ -35,12 +35,12 @@ public class WebRoutingTest extends Instrumentation {
     static void test(String name,Intent i,boolean external) throws Exception {
         sent=i;
         system=virtual=queries=0;
-        String url=i.getDataString();
+        int flags=i.getFlags(); String url=i.getDataString();
         var m=Reflector.on(WebRoutingTest.class).method("launch",Object.class,Object.class,Object.class,Object.class,Intent.class);
         var result=ShareLaunch.invoke(m,new WebRoutingTest(),new Object[]{null,null,null,null,i});
         if(system!=(external?1:0)||virtual!=(external?0:1)||queries!=1)
             throw new AssertionError(name+" system="+system+" virtual="+virtual+" lookups="+queries);
-        check(url.equals(i.getDataString()) && ((missing||denied)==(result!=null)));
+        check(flags==i.getFlags() && url.equals(i.getDataString()) && ((missing||denied)==(result!=null)));
         System.out.println("PASS "+name);
     }
     static ResolveInfo handler(String host){
@@ -61,6 +61,17 @@ public class WebRoutingTest extends Instrumentation {
         test("generic virtual handler yields to Android",view(URL),true);
         test("browsable article",view(URL).addCategory(Intent.CATEGORY_BROWSABLE),true);
         test("HTTP article",view("http://docs.example.invalid/news"),true);
+        test("clear top article",view(URL).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),true);
+        test("new document article",view(URL).addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT),true);
+        test("single top and no history",view(URL).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_NO_HISTORY),true);
+        test("article title code",view("https://example.invalid/articles/learn-to-code"),true);
+        test("article title state",view("https://example.invalid/news/the-state-of-ai"),true);
+        test("article callback",view("https://example.invalid/blog/learn-to-code?%63ode=abc"),false);
+        test("article auth",view("https://example.invalid/news/login-with-code"),false);
+        test("article token",view("https://example.invalid/news/oauth2-state"),false);
+        test("require nonbrowser",view(URL).addFlags(0x400),false);
+        test("forward result",view(URL).addFlags(0x02000000),false);
+        test("clear task",view(URL).addFlags(0x00008000),false);
         test("internal space",view("https://agent.meta.ai/space/room"),false);
         test("internal case and dot",view("https://Agent.Meta.AI./space/room"),false);
         test("login flow",view("https://id.example.invalid/oauth2/authorize"),false);

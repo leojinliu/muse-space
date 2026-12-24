@@ -37,7 +37,8 @@ public final class NotificationChecks {
         kill_rss_small, kill_rss_medium, kill_rss_large, kill_rss_unknown,
         gms_cleanup, notify_caller_missing, notify_profile_mismatch, caller_profile_mismatch,
         lmk_report_supported, lmk_report_unsupported, lmk_report_unknown,
-        gms_container_kill_attach, gms_container_kill_profile, gms_container_kill_package
+        gms_container_kill_attach, gms_container_kill_profile, gms_container_kill_package,
+        gms_kill_foreground, gms_kill_visible, gms_kill_background, gms_kill_cached, gms_kill_state_unknown
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -238,7 +239,11 @@ public final class NotificationChecks {
         gms_bind_enter, gms_bind_service, gms_bind_cached, gms_bind_ready,
         gms_bind_null, gms_bind_failed, gms_bind_shared, gms_bind_last,
         gms_bind_setup_slow, gms_bind_call_slow,
-        resume_swap_pending, resume_swap_focused, resume_swap_again, resume_swap_unfocused
+        resume_swap_pending, resume_swap_focused, resume_swap_again, resume_swap_unfocused,
+        resume_focus_wait, resume_focus_ready, resume_focus_cancelled,
+        back_resume_check, back_resume_ready, back_resume_mismatch,
+        gms_bind_unbound, gms_bind_destroying, gms_bind_destroyed, gms_bind_retained,
+        gms_bind_release_failed, gms_bind_detached, gms_bind_release_slow
     }
     private static volatile int clientProcess, providerProcess;
     private static final int CAP = 48;

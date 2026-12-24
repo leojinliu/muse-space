@@ -800,6 +800,29 @@ public final class SourceChecks {
                         }
                         assert (g.backs.pending!=null)==mode.contains("Home");
                         DualWatch.paused(g);DualWatch.event(g,3);
+                        if(mode.endsWith("PassiveRepeat")){
+                            int taps=android.view.accessibility.AccessibilityNodeInfo.total;
+                            for(int iteration=0;iteration<9;iteration++){
+                                android.os.Handler.advance(89000);
+                                if(iteration%2==0)DualWatch.event(g,DualWatch.LOST);
+                                v.focus(false);
+                                DualWatch.event(g,2);
+                                DualWatch.afterResume(g);
+                                android.os.Handler.advance(12+25*iteration);
+                                v.focus(true);
+                                android.os.Handler.advance(540);
+                                assert g.backs.pending!=null:iteration;
+                                var back=g.backs.pending;
+                                back.onBackInvoked();
+                                assert g.parked==2+iteration && g.backs.pending==null;
+                                originalBack.onBackInvoked();
+                                assert g.parked==2+iteration && g.nativeBack==0;
+                                DualWatch.paused(g);DualWatch.event(g,3);
+                            }
+                            assert android.view.accessibility.AccessibilityNodeInfo.total==taps;
+                            assert am.moved.isEmpty() && Activity.launched.size()==1;
+                            System.out.println("PASS multi-tab nine passive resumes, one Back each, no replay");return;
+                        }
                         assert start(pin).finished && am.moved.equals(List.of(g.task));
                         var current=mode.contains("Chat")?tabs(g,-1,5):null;
                         android.os.Messenger.beginDelay=1;
@@ -1833,6 +1856,39 @@ public final class SourceChecks {
             if(mode.endsWith("Lost"))assert extra.reportForHelp().contains("stop_confirmed");
             System.out.println("PASS real Stop after long idle "+mode);return;
         }
+        if(mode.startsWith("singlePassive")){
+            g.backs.pending.onBackInvoked();
+            assert g.parked==1;
+            DualWatch.paused(g); DualWatch.event(g,3);
+            android.os.Handler.advance(89000);
+            if(!mode.endsWith("Recent")){
+                DualWatch.event(g,DualWatch.LOST);
+                assert extra.recentChecks().contains("tracking_paused");
+            }
+            if(mode.endsWith("Changed"))TabChecks.tree(g.window.decor,MarkChecks.item(tags[0],false));
+            if(mode.endsWith("Foreign"))g.window.setCallback(new android.view.Window.Callback(){});
+            var previous=g.window.getCallback();
+            g.window.decor.focus(false);
+            DualWatch.event(g,2);
+            DualWatch.afterResume(g);
+            android.os.Handler.advance(80);
+            assert g.backs.pending==null;
+            if(mode.endsWith("Replace"))g.window.setCallback(new android.view.Window.Callback(){});
+            if(mode.endsWith("Stop")){DualWatch.paused(g);DualWatch.event(g,3);}
+            g.window.decor.focus(true);
+            android.os.Handler.advance(550);
+            if(mode.endsWith("Changed")||mode.endsWith("Replace")||mode.endsWith("Stop")){
+                assert g.backs.pending==null && g.parked==1;
+            }else{
+                assert g.backs.pending!=null && g.window.getCallback()==previous;
+                if(mode.endsWith("Drift"))TabChecks.tree(g.window.decor,MarkChecks.item(tags[0],false));
+                var action=g.backs.pending;
+                action.onBackInvoked(); action.onBackInvoked();
+                assert g.parked==(mode.endsWith("Drift")?1:2) && g.backs.pending==null;
+            }
+            assert card.removals==0 && Activity.launched.size()==1 && am.moved.isEmpty();
+            System.out.println("PASS Back-only resume "+mode);return;
+        }
         if(mode.startsWith("singleLab")){
             assert g.backs.pending!=null;
             g.backs.pending.onBackInvoked();
@@ -1847,7 +1903,7 @@ public final class SourceChecks {
             boolean installed=mode.contains("Installed");
             boolean queued=mode.contains("Queued");
             boolean onFocus=mode.contains("OnFocus") || installed || queued;
-            if(onFocus || mode.endsWith("Delayed") || mode.endsWith("Expiry"))g.window.decor.focus(false);
+            if(onFocus || mode.contains("Wait") || mode.endsWith("Delayed") || mode.endsWith("Expiry"))g.window.decor.focus(false);
             DualWatch.event(g,2);
             if(mode.contains("Early"))g.window.setCallback(g.window.base);
             var finalCallback=new android.view.Window.Callback(){};
@@ -1864,10 +1920,17 @@ public final class SourceChecks {
                 g.window.decor.focus(true);
                 assert g.window.decor.getViewTreeObserver().listener==null;
             }
-            if(mode.endsWith("Delayed")){
+            if(mode.contains("Wait") || mode.endsWith("Delayed")){
                 android.os.Handler.advance(120);
                 assert g.backs.pending==null;
+                if(mode.endsWith("WaitStop")){DualWatch.paused(g);DualWatch.event(g,3);}
                 g.window.decor.focus(true);
+                if(mode.endsWith("WaitStop")){
+                    android.os.Handler.advance(2000);
+                    assert g.backs.pending==null && current.clicks==0;
+                    System.out.println("PASS stopped before focus "+mode);return;
+                }
+                onFocus=true;
             }
             android.os.Handler.advance(1200);
             if(mode.contains("ForeignRobot") && !onFocus){

@@ -183,6 +183,8 @@ public class AppServiceDispatcher {
         }
         Intent intent = stubRecord.mServiceIntent;
 
+        boolean trackRelease = false;
+        long releaseStarted = 0L;
         try {
             UnbindRecord unbindRecord = BlackBoxCore.getBActivityManager().onServiceUnbind(proxyIntent, BlackBoxCore.getUserId());
             if (unbindRecord == null)
@@ -193,23 +195,37 @@ public class AppServiceDispatcher {
             ServiceRecord record = findRecord(intent);
             if (record == null || record.getService() == null) return false;
             boolean last = record.decreaseConnectionCount(intent);
-            if (NotificationChecks.registration(intent.getAction(), stubRecord.mServiceInfo.packageName))
+            boolean registration = NotificationChecks.registration(intent.getAction(), stubRecord.mServiceInfo.packageName);
+            if (registration)
                 NotificationChecks.client(last ? NotificationChecks.Client.gms_bind_last :
                         NotificationChecks.Client.gms_bind_shared);
             if (!last) return false;
 
+            // Trace the provider teardown separately from registration and
+            // process exit. A disconnected client does not prove delivery.
+            trackRelease = registration;
+            if (trackRelease) releaseStarted = android.os.SystemClock.elapsedRealtime();
             Service service = record.getService();
             intent.setExtrasClassLoader(service.getClassLoader());
             boolean rebind = service.onUnbind(intent);
+            if (trackRelease) NotificationChecks.client(NotificationChecks.Client.gms_bind_unbound);
             if (unbindRecord.getStartId() == 0) {
                 mService.remove(new Intent.FilterComparison(intent));
+                if (trackRelease) NotificationChecks.client(NotificationChecks.Client.gms_bind_destroying);
                 service.onDestroy();
+                if (trackRelease) NotificationChecks.client(NotificationChecks.Client.gms_bind_destroyed);
                 BlackBoxCore.getBActivityManager().onServiceDestroy(proxyIntent, BlackBoxCore.getUserId());
+                if (trackRelease) NotificationChecks.client(NotificationChecks.Client.gms_bind_detached);
             } else {
                 record.setRebind(rebind);
+                if (trackRelease) NotificationChecks.client(NotificationChecks.Client.gms_bind_retained);
             }
         } catch (Throwable e) {
-            e.printStackTrace();
+            if (trackRelease) NotificationChecks.client(NotificationChecks.Client.gms_bind_release_failed);
+            else e.printStackTrace();
+        } finally {
+            if (trackRelease && android.os.SystemClock.elapsedRealtime() - releaseStarted >= 5000L)
+                NotificationChecks.client(NotificationChecks.Client.gms_bind_release_slow);
         }
         return false;
     }

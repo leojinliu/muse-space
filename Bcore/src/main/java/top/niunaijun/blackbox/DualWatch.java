@@ -214,6 +214,9 @@ public final class DualWatch {
     // A single successful Back carries only local tab fingerprints and
     // window identity through STOPPED. No Activity, View or grant is retained.
     private TabProbe.Landing parked;
+    // A new intent invalidates navigation. Keep only the previous landing
+    // fingerprint for a single independent Back check on this same Activity.
+    private TabProbe.Landing interruptedLanding;
 
     // Attach only on the specifically challenged resume. Never read coordinates,
     // key values or text. Only a gesture started on the opaque cover is
@@ -318,6 +321,7 @@ public final class DualWatch {
                 // This one-shot listener was armed while the original veto
                 // was installed and both views were still unfocused.
                 wrapReplacement(a,true);
+                focusedBegin(a,this);
             }
         }
         void watchFocus(Activity a) {
@@ -473,11 +477,48 @@ public final class DualWatch {
         }
     }
 
+    // BEGIN can arrive between the app replacing Window.Callback and the
+    // first focus callback. Hold exactly one copy, never renew its deadline.
+    private Message pendingBegin;
+    private long focusUntil;
+    private final Runnable focusTimeout = this::cancelBegin;
+
+    private void cancelBegin() {
+        Message m = pendingBegin;
+        if (m == null) return;
+        pendingBegin = null;
+        probe.removeCallbacks(focusTimeout);
+        consumed = true;
+        NotificationChecks.client(Client.resume_focus_cancelled);
+        reportBegin(m,16);
+        if (guard != null) releaseGuard();
+    }
+
+    private void focusedBegin(Activity a, InputGuard before) {
+        Message m = pendingBegin;
+        if (m == null) return;
+        InputGuard g = guard;
+        if (android.os.SystemClock.elapsedRealtime() >= focusUntil || !resumed ||
+                interrupted || consumed || g == null || g.ticket != before.ticket ||
+                g.initialToken != before.initialToken || !g.current(a) ||
+                !a.hasWindowFocus() || !g.initialDecor.hasWindowFocus() ||
+                g.entrance == null || !g.entrance.covered() ||
+                !m.getData().getBinder("grant").isBinderAlive()) {
+            cancelBegin();
+            return;
+        }
+        pendingBegin = null;
+        probe.removeCallbacks(focusTimeout);
+        NotificationChecks.client(Client.resume_focus_ready);
+        check(m); // revalidate all normal BEGIN conditions under the original grant
+    }
+
     private void releaseGuard() {
         if (!armFirst && link != null) link.close();
         InputGuard old = guard;
         guard = null;
         if (old == null) return;
+        cancelBegin();
         old.stopWatchingFocus();
         probe.removeCallbacks(old.expire);
         if (old.entrance != null && (old.dismissGesture || old.entrance.armed()) &&
@@ -522,7 +563,9 @@ public final class DualWatch {
         final SpaceEntrance door;
         final android.view.ViewTreeObserver tree;
         int attempts;
-        ParkedBack(Activity a, InputGuard g, int id, int profile) {
+        final boolean passive;
+        ParkedBack(Activity a, InputGuard g, int id, int profile, boolean passive) {
+            this.passive = passive;
             activity = a;
             old = g;
             replacement = g.original.getCallback();
@@ -537,7 +580,7 @@ public final class DualWatch {
             });
         }
         boolean current() {
-            return backOnly == this && generation == epoch && resumed && !interrupted &&
+            return backOnly == this && generation == epoch && resumed && (passive || !interrupted) &&
                     resume == old.ticket && active.get(task) == DualWatch.this &&
                     owner != null && owner.get() == activity && activity.getTaskId() == task &&
                     !activity.isDestroyed() && !activity.isFinishing() && !activity.isChangingConfigurations() &&
@@ -559,13 +602,13 @@ public final class DualWatch {
                         tree.addOnWindowFocusChangeListener(this);
                         door.selected(old.parkedResume,true);
                         if (door.armed()) {
-                            NotificationChecks.client(Client.back_rearmed);
+                            NotificationChecks.client(passive ? Client.back_resume_ready : Client.back_rearmed);
                             return;
                         }
                     }
                 }
             } catch (Exception | LinkageError ignored) { }
-            NotificationChecks.client(Client.back_unconfirmed);
+            NotificationChecks.client(passive ? Client.back_resume_mismatch : Client.back_unconfirmed);
             close();
         }
         void close() {
@@ -758,6 +801,7 @@ public final class DualWatch {
                 w.epoch++;
                 w.endSeries();
                 w.pendingDesktop = w.repairTicket = w.resume = null;
+                w.interruptedLanding = w.parked;
                 w.parked = null;
                 w.report(id, INTERRUPTED);
                 return;
@@ -818,6 +862,10 @@ public final class DualWatch {
                 }
                 else if (w.link != null) w.link.close();
             }
+            boolean passiveResume = phase == RESUMED && w.stopped && w.guard == null &&
+                    next == null && repair == null && !w.measureResume && !awaitAttach;
+            TabProbe.Landing previous = w.parked != null ? w.parked : w.interruptedLanding;
+            w.interruptedLanding = null;
             if (phase != STOPPED) w.parked = null;
             w.stopped = phase == STOPPED;
             w.resumed = phase == RESUMED;
@@ -840,6 +888,20 @@ public final class DualWatch {
                     ended.getData().putString("endedLife", DualLife.current());
                     w.host.send(ended);
                 } else w.report(id, phase);
+            }
+            if (passiveResume && previous != null && w.backOnly == null && w.resumed &&
+                    w.resume != null && w.guard == null && a.isTaskRoot() &&
+                    a.getWindow().getCallback() != null && active.get(id) == w &&
+                    android.os.Build.VERSION.SDK_INT >= 34) {
+                // Snapshot only. Do not replace a callback, issue a grant, start
+                // tab selection or clear interrupted on a passive resume.
+                InputGuard snapshot = w.new InputGuard(a.getWindow(),w.resume);
+                if (snapshot.initialToken != null && snapshot.initialToken == previous.token) {
+                    snapshot.parkedResume = previous;
+                    NotificationChecks.client(Client.back_resume_check);
+                    w.backOnly = w.new ParkedBack(a,snapshot,id,BActivityThread.getUserId(),true);
+                    if (!w.probe.postDelayed(w.backOnly,48)) w.backOnly.close();
+                }
             }
             if (phase == RESUMED && w.measureResume) w.resumePoint("reported");
             if (phase != RESUMED) w.measureResume = false;
@@ -889,6 +951,10 @@ public final class DualWatch {
             return true;
         }
         if (request.what == COLD_RELEASE) {
+            if (pendingBegin != null && request.arg1 == pendingBegin.arg1 &&
+                    request.arg2 == pendingBegin.arg2 &&
+                    request.getData().getBinder("grant") == pendingBegin.getData().getBinder("grant") &&
+                    request.getData().getBinder("resume") == resume) cancelBegin();
             if (coldRun != null) coldRun.release(request);
             return true;
         }
@@ -912,6 +978,7 @@ public final class DualWatch {
                         process != data.getBinder("process") || instance != data.getBinder("instance") ||
                         host.getBinder() != data.getBinder("observer") || document == null ||
                         !document.equals(data.getString("key"));
+                if (pendingBegin != null) return true;
                 if (invalidRequest || !g.current(a)) {
                     Log.i("MuseDual","event=begin_rejected");
                     if (a != null && g != null && !g.newRoot && g.entrance != null &&
@@ -923,6 +990,26 @@ public final class DualWatch {
                             NotificationChecks.client(g.restored ? Client.resume_swap_again :
                                     a.hasWindowFocus() ? Client.resume_swap_focused :
                                     g.focusTree != null ? Client.resume_swap_pending : Client.resume_swap_unfocused);
+                        }
+                    }
+                    if (!invalidRequest && !g.newRoot && !g.restored && g.focusTree != null &&
+                            !a.hasWindowFocus() && !g.initialDecor.hasWindowFocus() &&
+                            g.entrance != null && g.entrance.covered() && g.sameWindow(a) &&
+                            g.initialToken != null && guardStop == 0 && backOnly == null &&
+                            document.startsWith("ms-space-") && data.getInt("slot",-1) == 0 &&
+                            active.get(id) == this && id == a.getTaskId() &&
+                            user == BActivityThread.getUserId() && grant.isBinderAlive() &&
+                            link != null && !link.ended && link.remote != null &&
+                            link.remote == data.getBinder("endpoint") && link.remote.isBinderAlive()) {
+                        long now = android.os.SystemClock.elapsedRealtime();
+                        long left = data.getLong("end",0) - now;
+                        if (left > 0 && left <= Budget.DOCUMENT) {
+                            pendingBegin = Message.obtain(request);
+                            long wait = Math.min(left,360L);
+                            focusUntil = now + wait;
+                            NotificationChecks.client(Client.resume_focus_wait);
+                            if (!probe.postDelayed(focusTimeout,wait)) cancelBegin();
+                            return true;
                         }
                     }
                     if (!invalidRequest && !g.newRoot && g.parkedResume != null &&
@@ -939,7 +1026,7 @@ public final class DualWatch {
                             consumed = true;
                             releaseGuard();
                             reportBegin(request,16);
-                            backOnly = new ParkedBack(a,g,id,user);
+                            backOnly = new ParkedBack(a,g,id,user,false);
                             if (!probe.postDelayed(backOnly,32)) backOnly.close();
                             return true;
                         }

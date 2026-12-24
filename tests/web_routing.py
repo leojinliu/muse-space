@@ -79,7 +79,9 @@ else:
  }'''})
  stubs['android.content.Intent']=stubs['android.content.Intent'][:-1]+'''
  public static final String CATEGORY_BROWSABLE="android.intent.category.BROWSABLE",CATEGORY_DEFAULT="android.intent.category.DEFAULT";
- public static final int FLAG_ACTIVITY_NEW_TASK=0x10000000;
+ public static final int FLAG_ACTIVITY_NEW_TASK=0x10000000, FLAG_ACTIVITY_CLEAR_TOP=0x04000000,
+ FLAG_ACTIVITY_SINGLE_TOP=0x20000000, FLAG_ACTIVITY_NEW_DOCUMENT=0x00080000,
+ FLAG_ACTIVITY_NO_HISTORY=0x40000000, FLAG_ACTIVITY_NO_ANIMATION=0x00010000;
  java.util.Set<String> cats;public java.util.Set<String> getCategories(){return cats;}
  public String getIdentifier(){return null;}
  public Intent addCategory(String c){cats=java.util.Set.of(c);return this;}

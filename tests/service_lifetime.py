@@ -36,7 +36,8 @@ stubs = {
  public void onRebind(android.content.Intent i){rebinds++;}
  public boolean onUnbind(android.content.Intent i){unbinds++;return rebind;}
  public int onStartCommand(android.content.Intent i,int flags,int id){return 0;}
- public void onDestroy(){destroys++;}
+ public static long delay; public static boolean fail;
+ public void onDestroy(){destroys++;android.os.SystemClock.now+=delay;if(fail)throw new RuntimeException();}
  public void onConfigurationChanged(android.content.res.Configuration c){}
  public void onLowMemory(){} public void onTrimMemory(int l){}
 }''',
@@ -64,10 +65,13 @@ pkg+'BlackBoxCore':'''class BlackBoxCore {
 }'''.replace('entityPLACE',pkg+'entity'),
 pkg+'core.system.notification.NotificationChecks':'''class NotificationChecks {
  public enum Client {push_bind,push_bound,push_bind_failed,gms_bind_enter,gms_bind_ready,gms_bind_failed,
- gms_bind_service,gms_bind_cached,gms_bind_null,gms_bind_shared,gms_bind_last,gms_bind_setup_slow,gms_bind_call_slow}
+ gms_bind_service,gms_bind_cached,gms_bind_null,gms_bind_shared,gms_bind_last,gms_bind_setup_slow,gms_bind_call_slow,
+ gms_bind_unbound,gms_bind_destroying,gms_bind_destroyed,gms_bind_retained,
+ gms_bind_release_failed,gms_bind_detached,gms_bind_release_slow}
+ public static String history="";
  public static Client last;
  public static int slowSetup,slowCall;
- public static void client(Client e){last=e;if(e==Client.gms_bind_setup_slow)slowSetup++;if(e==Client.gms_bind_call_slow)slowCall++;}
+ public static void client(Client e){last=e;history+=e.name()+" ";if(e==Client.gms_bind_setup_slow)slowSetup++;if(e==Client.gms_bind_call_slow)slowCall++;}
  public static boolean registration(String a,String p){return a.equals("register");}
  public static boolean isPush(String a){return false;}
  public static void delivery(String a,boolean s){}
@@ -91,8 +95,12 @@ class Lifetime {
     d.onUnbind(a);
     assert NotificationChecks.last.name().equals("gms_bind_shared");
     assert destroys==0 && unbinds==0 && d.peekService(new Intent("register"))==first;
+    NotificationChecks.history="";
+    delay=4999;
     d.onUnbind(b);
-    assert unbinds==1 && destroys==1 && NotificationChecks.last.name().equals("gms_bind_last");
+    assert unbinds==1 && destroys==1;
+    assert NotificationChecks.history.equals("gms_bind_last gms_bind_unbound gms_bind_destroying gms_bind_destroyed gms_bind_detached ");
+    delay=0;
     d.onUnbind(b);
     assert creations==1 && destroys==1;
     System.out.println("PASS shared registration until last unbind and no resurrection");
@@ -104,6 +112,9 @@ class Lifetime {
     assert NotificationChecks.slowSetup==1 && NotificationChecks.slowCall==1;
     System.out.println("PASS independent registration setup and onBind timing at 4999/5000ms, cached and null");
     empty=false; UnbindRecord.started=1;
+    d.onBind(a);d.onUnbind(a);
+    assert NotificationChecks.last.name().equals("gms_bind_retained") && destroys==2;
+    System.out.println("PASS started registration retained");
     for(boolean requested:new boolean[]{false,true}){
         rebind=requested;
         int n=rebinds;
@@ -114,6 +125,14 @@ class Lifetime {
         d.onUnbind(i);
         System.out.println("PASS started service honors onUnbind "+requested);
     }
+    UnbindRecord.started=0;
+    delay=5000;
+    d.onBind(a);d.onUnbind(a);
+    assert NotificationChecks.last.name().equals("gms_bind_release_slow");
+    fail=true;delay=0;
+    d.onBind(a);d.onUnbind(a);
+    assert NotificationChecks.last.name().equals("gms_bind_release_failed");
+    System.out.println("PASS slow and failed service teardown");
  }
 }
 '''

@@ -24,7 +24,7 @@ import top.niunaijun.blackbox.utils.Reflector;
 public final class ShareLaunch {
     private ShareLaunch() {}
 
-    private enum Stage {
+    enum Stage {
         chooser_request, send_request, launch_returned, no_handler, access_denied,
         invalid_parcel, invalid_argument, service_error, launch_error, other_share,
         system_call, system_accepted, system_reused, system_rejected,
@@ -33,7 +33,9 @@ public final class ShareLaunch {
         grants_none, grants_outer, grants_inner, grants_both, grants_unknown,
         denied_caller, denied_attribution, denied_uri, denied_component,
         denied_user, denied_options, denied_other,
-        text_preview_removed, text_grants_removed, share_original, web_request, web_targeted, web_system, web_preserved
+        text_preview_removed, text_grants_removed, share_original, web_request, web_targeted, web_system, web_preserved,
+        web_result, web_type, web_flags, web_identifier, web_category, web_local,
+        web_internal, web_auth, web_encoding, web_changed, web_unknown, web_compat_flags
     }
 
     private static boolean implicit(Intent intent) {
@@ -244,6 +246,10 @@ public final class ShareLaunch {
     static boolean currentWeb(Intent intent) {
         Attempt a = current.get();
         return a != null && a.intent == intent && a.plainLink;
+    }
+
+    static void webReason(Intent intent, Stage reason) {
+        if (currentWeb(intent)) current.get().note(reason);
     }
 
     public static void webDecision(Intent intent, boolean external) {
