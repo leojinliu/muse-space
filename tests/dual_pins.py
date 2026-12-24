@@ -598,7 +598,21 @@ stubs = {
  public void drawText(String s,float x,float y,Paint p){assert s.equals("A")||s.equals("B");}
 }""",
 "android.view.Display":"class Display { public static final int DEFAULT_DISPLAY=0; public int getDisplayId(){return 0;} }",
-"android.view.ViewConfiguration":"""class ViewConfiguration { public static int getLongPressTimeout(){return 500;} }""",
+"android.view.WindowInsets":"""class WindowInsets {
+ public static boolean ime;
+ public static int strip;
+ public static class Type {public static int ime(){return 1;} public static int systemGestures(){return 2;}}
+ public boolean isVisible(int ignored){return ime;}
+ public android.graphics.Insets getInsets(int type){return new android.graphics.Insets(strip);}
+}""",
+"android.graphics.Insets":"""class Insets {
+ public int left,top,bottom;
+ public Insets(int n){left=n;}
+}""",
+"android.view.ViewConfiguration":"""class ViewConfiguration {
+ public static ViewConfiguration get(android.content.Context ctx){return new ViewConfiguration();}
+ public int getScaledTouchSlop(){return 8;}
+ public static int getLongPressTimeout(){return 500;} }""",
 "android.view.GestureDetector":"""class GestureDetector {
  public static class SimpleOnGestureListener {
   public boolean onDown(MotionEvent e){return false;}
@@ -619,7 +633,17 @@ stubs = {
  public static final int EDGE_LEFT=4;
  public int edges;
  public int getEdgeFlags(){return edges;}
- final int action;
+ int action;
+ public static final int TOOL_TYPE_FINGER=1;
+ public int getToolType(int i){return TOOL_TYPE_FINGER;}
+ public float startX=1;
+ public float getX(){return startX;}
+ public float getY(){return 600;}
+ public long getDownTime(){return 0;}
+ public static MotionEvent obtain(MotionEvent other){return new MotionEvent(other.action);}
+ public static int cancelled;
+ public void setAction(int a){action=a;if(a==ACTION_CANCEL)cancelled++;}
+ public void recycle(){}
  float dx,dy;long time;
  public MotionEvent(int n,float x,float y,long t){action=n;dx=x;dy=y;time=t;}
  public int getPointerCount(){return action==5?2:1;}
@@ -712,6 +736,7 @@ stubs = {
  public void setOnClickListener(OnClickListener listener){android.app.AlertDialog.presses.add(listener);}
 }""",
 "android.view.View":"""class View {
+ public WindowInsets getRootWindowInsets(){return new WindowInsets();}
  public boolean inLayout; public boolean isInLayout(){return inLayout;} public boolean isLayoutRequested(){return false;} public boolean isLaidOut(){return true;}
  public interface OnLayoutChangeListener {void onLayoutChange(View v,int a,int b,int c,int d,int e,int f,int g,int h);}
  public ViewOverlay overlay=new ViewOverlay(); public ViewOverlay getOverlay(){return overlay;}
@@ -1680,7 +1705,7 @@ class Rewrite {
         for case in ("Local","Relay","Single","Other","Revoke","Input"):
             folder=t/("tracked"+case);folder.mkdir()
             run_source(folder,"rejoinFlipTracked"+case,"SourceChecks")
-        for mode in ("singleLabForeignRobotRedraw","singleLabForeignRobotPageChange","singleEdgeRepeat","singleEdgeTap","singleEdgeReverse","singleEdgeDrift","singleEdgeAxis","singleEdgeScroll","singleLabForeignRobot","singleLabOnFocusForeignRobot","singleLabForeignRobotDelayed","singleLabForeignRobotBlur","singleLabForeignRobotExpiry",'singleLabOnFocusLateChat','singleLabOnFocusLate','singleLabOnFocusForeignChat','singleLabOnFocusLateInputChat','singleLabNormalChat','singleLabEarlyChat','singleLabLateChat','singleLabNormal','singleLabEarly','singleLabLate','singleLabLateInputChat','singleLabLateFocusLossChat','singleLabForeignChat',
+        for mode in ("singleLabForeignRobotRedraw","singleLabForeignRobotPageChange","singleStripNoMove","singleStripReversed","singleStripRefused","singleStripNormal","singleStripOutside","singleStripIme","singleStripChanged","singleStripCancel","singleStripSlow","singleStripRepeated","singleEdgeRepeat","singleEdgeTap","singleEdgeReverse","singleEdgeDrift","singleEdgeAxis","singleEdgeScroll","singleLabForeignRobot","singleLabOnFocusForeignRobot","singleLabForeignRobotDelayed","singleLabForeignRobotBlur","singleLabForeignRobotExpiry",'singleLabOnFocusLateChat','singleLabOnFocusLate','singleLabOnFocusForeignChat','singleLabOnFocusLateInputChat','singleLabNormalChat','singleLabEarlyChat','singleLabLateChat','singleLabNormal','singleLabEarly','singleLabLate','singleLabLateInputChat','singleLabLateFocusLossChat','singleLabForeignChat',
                      "singleScroll","singleSeed","singleGuestDeath","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","lostProfile","repin","emptyReset","limits"):
             folder=t/mode;folder.mkdir()
             run_source(folder,mode,"SourceChecks")

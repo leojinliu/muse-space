@@ -3,6 +3,8 @@ package top.niunaijun.blackbox;
 import android.app.Activity;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
+import android.view.WindowInsets;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
 import android.view.ViewConfiguration;
 
 /**
@@ -13,11 +15,32 @@ import android.view.ViewConfiguration;
 final class SpaceScroll extends GestureDetector.SimpleOnGestureListener {
     private GestureDetector detector;
     private boolean vertical, rejected, leftEdge, rightward;
-    private float travelX, travelY;
+    private float travelX, travelY, netRight;
+    private boolean inGestureStrip, complete;
+    private int threshold;
+    private float originX, originY;
+    private Client outcome;
+
+    Client outcome() { return outcome; }
+    boolean completedEdge() { return complete; }
+
+    // Only use the left system gesture area of this window. Exclude the
+    // navigation bar, keyboards, multi-window and non-touch input.
+    private boolean systemEdge(Activity a, MotionEvent down) {
+        if (a == null || down.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER ||
+                a.isInMultiWindowMode() || a.isInPictureInPictureMode()) return false;
+        android.view.View decor = a.getWindow().getDecorView();
+        WindowInsets insets = decor.getRootWindowInsets();
+        if (insets == null || insets.isVisible(WindowInsets.Type.ime())) return false;
+        android.graphics.Insets strip = insets.getInsets(WindowInsets.Type.systemGestures());
+        threshold = Math.max(6 * ViewConfiguration.get(a).getScaledTouchSlop(),
+                Math.round(64 * decor.getResources().getDisplayMetrics().density));
+        return strip.left > 0 && down.getX() >= 0 && down.getX() < Math.min(strip.left, threshold / 2) &&
+                down.getY() > strip.top && down.getY() < decor.getHeight() - strip.bottom;
+    }
 
     @Override public boolean onDown(MotionEvent event) {
-        // Only Android's edge hint. No hit testing or gesture injection.
-        leftEdge = (event.getEdgeFlags() & MotionEvent.EDGE_LEFT) != 0;
+        leftEdge = inGestureStrip || (event.getEdgeFlags() & MotionEvent.EDGE_LEFT) != 0;
         return true;
     }
 
@@ -31,16 +54,19 @@ final class SpaceScroll extends GestureDetector.SimpleOnGestureListener {
         }
         // A short sideways sample at the end of a vertical scroll used to
         // disable Back until the next launch. Reject a real change of axis.
+        netRight -= dx;
         travelX += Math.abs(dx);
         travelY += Math.abs(dy);
-        if ((vertical && travelX >= travelY) || (rightward && (dx > 0 || travelY >= travelX)))
+        if ((vertical && travelX >= travelY) || (rightward && (netRight <= 0 || travelY >= travelX)))
             rejected = true;
         return false;
     }
 
-    // False hands subsequent Back to Muse. A system edge gesture cancels
-    // the app touch before invoking Back. Do not infer a swipe from a tap.
+    // Android cancels claimed gestures before dispatching Back. An UP can
+    // qualify only for a completed, fast single-finger drag inside the system strip.
     boolean keep(Activity owner, MotionEvent e) {
+        complete = false;
+        outcome = null;
         try {
             int action = e.getActionMasked();
             if (action == MotionEvent.ACTION_CANCEL) {
@@ -48,25 +74,47 @@ final class SpaceScroll extends GestureDetector.SimpleOnGestureListener {
                 return true;
             }
             if (action == MotionEvent.ACTION_DOWN && detector == null) {
+                inGestureStrip = systemEdge(owner,e);
+                if (inGestureStrip) {
+                    originX = e.getX();
+                    originY = e.getY();
+                }
                 detector = new GestureDetector(owner, this);
                 detector.setOnDoubleTapListener(null);
                 detector.setIsLongpressEnabled(false);
             } else if (detector == null || (action != MotionEvent.ACTION_MOVE && action != MotionEvent.ACTION_UP)) {
+                outcome = Client.back_yield_pointer;
                 reset();
                 return false;
             }
             if (e.getPointerCount() != 1) {
+                outcome = Client.back_yield_pointer;
                 reset();
                 return false;
             }
             detector.onTouchEvent(e);
             if (action != MotionEvent.ACTION_UP) return true;
-            // Keep only an already armed handler. A completed edge drag is
-            // not Back. The dispatcher and the live root check are required.
-            boolean keep = !rejected && (vertical || (rightward && travelX >= 2 * travelY));
+            boolean edge = !rejected && rightward && netRight >= 2 * travelY && netRight >= 0.8f * travelX;
+            // A quick flick can deliver DOWN and UP without a MOVE. Check
+            // the actual endpoint too, so a last-moment reversal cannot park.
+            if (inGestureStrip && !rejected && !vertical) {
+                float x = e.getX() - originX;
+                float y = Math.abs(e.getY() - originY);
+                edge = (edge || travelX == 0) && x > 0 && x >= 2 * y && x >= 0.8f * travelX;
+                long duration = e.getEventTime() - e.getDownTime();
+                complete = edge && x >= threshold && duration > 0 &&
+                        duration < ViewConfiguration.getLongPressTimeout();
+            }
+            boolean keep = edge || (!rejected && vertical);
+            if (edge) {
+                outcome = complete ? Client.back_edge_unclaimed : Client.back_edge_kept;
+            } else if (!keep) {
+                outcome = travelX == 0 && travelY == 0 ? Client.back_yield_tap : Client.back_yield_direction;
+            }
             reset();
             return keep;
         } catch (RuntimeException | LinkageError ignored) {
+            outcome = Client.back_yield_error;
             reset();
             return false;
         }
@@ -75,6 +123,8 @@ final class SpaceScroll extends GestureDetector.SimpleOnGestureListener {
     void reset() {
         detector = null;
         vertical = rejected = leftEdge = rightward = false;
-        travelX = travelY = 0;
+        originX = originY = 0;
+        inGestureStrip = false;
+        netRight = travelX = travelY = 0;
     }
 }

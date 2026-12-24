@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.29-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.30-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='459' versionName='1.3.29'" in info
+assert "package: name='com.local.musespace' versionCode='460' versionName='1.3.30'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -53,14 +53,17 @@ assert b"guest_lifecycle" in dex
 print('PASS no forced visibility in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','459'),('VERSION_NAME','"1.3.29"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','460'),('VERSION_NAME','"1.3.30"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
     assert "Class descriptor  : 'L"+ns.replace('.','/')+name+";'" in dump,name
 for name in ['SpacePin','DualRelay','DualWatch','DualAudit','TabProbe','MarkKey','ColdWindowService','SpaceTrace','DualLife']:
     assert "Class descriptor  : 'Ltop/niunaijun/blackbox/"+name+";'" in dump,name
-for word in ["registration_permission_ok","registration_permission_denied","registration_lookup",
+for word in ["provider_current","provider_rotated","provider_signer_unknown","provider_signer_mismatch",
+             "provider_caller_changed","provider_source_changed","token_route_restricted","token_route_invalid",
+             "back_edge_unclaimed","back_edge_kept","back_yield_pointer","back_yield_direction","back_yield_tap",
+             "registration_permission_ok","registration_permission_denied","registration_lookup",
              "registration_provider_unverified","token_route_ready","token_no_match","token_prepared",
              "token_queued","registration_profile_blocked","back_rearmed","back_unconfirmed","warm_serial","warm_slow","Host at export","background_300s_late","background_90s_late","back_yielded","resume_delegate_restored","target_seen_before_input","prepare_rejected","local_session","relay_session","bring_front","observe_begin","start_activity","Update file now","Previous file write","exit_timeout","exit_proved","owner_stopped","rebuild_blocked","android.intent.action.CREATE_DOCUMENT","android.intent.action.SENDTO","muse-diagnostics","tracking_rechecked","tracking_paused","previous_guest_live","cancel_requested","clear_requested","Notification checks","notification-checks-v1","cancelAllNotifications","bind_timeout","retry_pending","submit_failed","channel_blocked","app_blocked","retries_exhausted","msn1:"]:
     assert word.encode() in dex,word

@@ -26,7 +26,11 @@ public final class NotificationChecks {
         warm_serial, warm_slow,
         token_route_ready, token_route_none, token_route_other, token_route_unknown,
         token_no_match, token_ineligible, token_running, token_prepared, token_unavailable,
-        token_queued, token_missing
+        token_queued, token_missing,
+        provider_current, provider_rotated, provider_absent, provider_host_missing,
+        provider_signer_unknown, provider_signer_mismatch, provider_source_changed,
+        provider_caller_unknown, provider_caller_changed, provider_query_error,
+        token_route_multiple, token_route_restricted, token_route_invalid
     }
     private static final int MAX = 64;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -211,7 +215,9 @@ public final class NotificationChecks {
         guest_lifecycle, resume_delegate_late, resume_other_callback, resume_delegate_missed,
         back_rearmed, back_unconfirmed, registration_lookup, registration_no_receiver,
         registration_permission_ok, registration_permission_denied, registration_provider_unverified,
-        registration_profile_blocked
+        registration_profile_blocked,
+        back_edge_kept, back_edge_unclaimed, back_yield_tap, back_yield_direction,
+        back_yield_pointer, back_yield_error, registration_provider_error
     }
     private static volatile int clientProcess;
     private static final int CAP = 48;

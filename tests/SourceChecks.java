@@ -1872,6 +1872,45 @@ public final class SourceChecks {
             assert card.removals==0 && Activity.launched.size()==1;
             System.out.println("PASS robot re-open "+mode);return;
         }
+        if(mode.startsWith("singleStrip")){
+            android.view.WindowInsets.strip=28;
+            var back=g.backs.pending;
+            assert back!=null;
+            var cb=g.window.callback;
+            boolean outside=mode.endsWith("Outside"), slow=mode.endsWith("Slow");
+            boolean ime=mode.endsWith("Ime"), changed=mode.endsWith("Changed");
+            boolean cancel=mode.endsWith("Cancel");
+            android.view.WindowInsets.ime=ime;
+            if(mode.endsWith("Repeated")){
+                for(int i=0;i<2;i++){
+                    cb.dispatchTouchEvent(new android.view.MotionEvent(0));
+                    cb.dispatchTouchEvent(new android.view.MotionEvent(2,-34,1,30));
+                    var shortUp=new android.view.MotionEvent(1,0,0,55);
+                    shortUp.startX=35;
+                    cb.dispatchTouchEvent(shortUp);
+                    assert g.backs.pending==back && g.parked==0;
+                    TabChecks.tree(g.window.decor,MarkChecks.page(),MarkChecks.item(tags[0],true));
+                }
+            }
+            var down=new android.view.MotionEvent(0);
+            if(outside)down.startX=100;
+            cb.dispatchTouchEvent(down);
+            if(!mode.endsWith("NoMove"))cb.dispatchTouchEvent(new android.view.MotionEvent(2,-245,3,40));
+            boolean reverse=mode.endsWith("Reversed"), edgeRefused=mode.endsWith("Refused");
+            g.canPark=!edgeRefused;
+            if(changed)TabChecks.tree(g.window.decor,MarkChecks.item(tags[0],false));
+            var up=new android.view.MotionEvent(cancel?3:1,0,0,slow?650:90);
+            up.startX=reverse?20:246;
+            cb.dispatchTouchEvent(up);
+            boolean fallback=!(outside||ime||changed||cancel||slow||reverse||edgeRefused);
+            assert g.parked==(fallback?1:0) && g.nativeBack==0;
+            assert android.view.MotionEvent.cancelled==(fallback?1:0);
+            if(cancel||slow)assert g.backs.pending==back;
+            back.onBackInvoked();back.onBackInvoked();
+            assert g.parked==((fallback||cancel||slow)?1:0) && g.nativeBack==0;
+            assert card.removals==0 && Activity.launched.size()==1;
+            System.out.println("PASS unflagged system gesture strip "+mode);return;
+        }
         if(mode.startsWith("singleEdge")){
             var back=g.backs.pending;
             assert back!=null;

@@ -33,6 +33,7 @@ import top.niunaijun.blackbox.core.GmsCore;
 import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.core.system.BProcessManagerService;
 import top.niunaijun.blackbox.core.system.notification.BNotificationManagerService;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Event;
 import top.niunaijun.blackbox.core.system.DaemonService;
 import top.niunaijun.blackbox.core.system.ISystemService;
 import top.niunaijun.blackbox.core.system.ProcessRecord;
@@ -609,16 +610,61 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         return top.niunaijun.blackbox.core.system.PushReceiver.providerForCaller(userId);
     }
 
-    // Use the certificates collected from the installed virtual APK. The
-    // guest-facing PackageInfo may deliberately mirror the host's signatures.
-    public boolean hasInstalledSigner(String packageName, int userId, android.content.pm.Signature signer) {
-        if (signer == null || !sUserManager.exists(userId)) return false;
+    // Use Android's current APK signers. On Pie+ the persisted mSignatures may
+    // instead contain a complete signing lineage. Never accept an ancestor alone.
+    @SuppressWarnings("deprecation")
+    public Event pushSignerStatus(String packageName, int userId) throws PackageManager.NameNotFoundException {
+        if (!sUserManager.exists(userId)) return Event.provider_absent;
+        final BPackage snapshot;
+        final String path;
+        final boolean systemInstall;
         synchronized (mPackages) {
             BPackageSettings ps = mPackages.get(packageName);
-            if (ps == null || !ps.getInstalled(userId) || ps.pkg == null) return false;
-            android.content.pm.Signature[] actual = ps.pkg.mSignatures;
-            return actual != null && actual.length == 1 && signer.equals(actual[0]);
+            if (ps == null || !ps.getInstalled(userId) || ps.pkg == null) return Event.provider_absent;
+            snapshot = ps.pkg;
+            path = snapshot.baseCodePath;
+            systemInstall = ps.installOption != null && ps.installOption.isFlag(InstallOption.FLAG_SYSTEM);
         }
+        boolean modern = android.os.Build.VERSION.SDK_INT >= 28;
+        int flags = modern ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        PackageManager pm = BlackBoxCore.getPackageManager();
+        PackageInfo host = pm.getPackageInfo(packageName,flags);
+        if (host == null || !packageName.equals(host.packageName)) return Event.provider_host_missing;
+        if (path == null || path.isEmpty()) return Event.provider_source_changed;
+        android.content.pm.Signature[] actual = snapshot.mSignatures;
+        android.content.pm.Signature[] expected = modern
+                ? (host.signingInfo == null ? null : host.signingInfo.getApkContentsSigners())
+                : host.signatures;
+        if (expected == null || expected.length != 1 || expected[0] == null ||
+                actual == null || actual.length == 0) return Event.provider_signer_unknown;
+        // A system-backed installation executes the exact installed base APK.
+        // For a copied APK, verify its current signer independently of guest-facing metadata.
+        PackageInfo source = host;
+        if (systemInstall) {
+            if (host.applicationInfo == null || !path.equals(host.applicationInfo.sourceDir))
+                return Event.provider_source_changed;
+        } else {
+            source = pm.getPackageArchiveInfo(path,flags);
+            if (source == null || !packageName.equals(source.packageName)) return Event.provider_source_changed;
+            android.content.pm.Signature[] current = modern
+                    ? (source.signingInfo == null ? null : source.signingInfo.getApkContentsSigners())
+                    : source.signatures;
+            if (current == null || current.length != 1 || current[0] == null) return Event.provider_signer_unknown;
+            if (!expected[0].equals(current[0])) return Event.provider_signer_mismatch;
+        }
+        if (actual.length == 1) {
+            if (!expected[0].equals(actual[0])) return Event.provider_signer_mismatch;
+        } else if (!modern || !expected[0].equals(actual[actual.length-1]) ||
+                !java.util.Arrays.equals(actual,source.signingInfo.getSigningCertificateHistory())) {
+            return Event.provider_signer_mismatch;
+        }
+        synchronized (mPackages) {
+            BPackageSettings now = mPackages.get(packageName);
+            if (now == null || now.pkg != snapshot || !now.getInstalled(userId) ||
+                    !path.equals(snapshot.baseCodePath) || actual != snapshot.mSignatures)
+                return Event.provider_source_changed;
+        }
+        return actual.length > 1 ? Event.provider_rotated : Event.provider_current;
     }
 
     @Override

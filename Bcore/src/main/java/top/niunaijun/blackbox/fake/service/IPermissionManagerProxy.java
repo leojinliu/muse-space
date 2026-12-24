@@ -72,7 +72,10 @@ public class IPermissionManagerProxy extends BinderInvocationStub {
         try {
             if (BlackBoxCore.getBPackageManager().getServiceWithFallback().matchesPushProvider(user))
                 return true;
-        } catch (Exception | LinkageError ignored) { }
+        } catch (Exception | LinkageError ignored) {
+            NotificationChecks.client(Client.registration_provider_error);
+            return false;
+        }
         NotificationChecks.client(Client.registration_provider_unverified);
         return false;
     }

@@ -119,9 +119,18 @@ final class SpaceEntrance {
         catch (RuntimeException | LinkageError ignored) { }
     }
 
+    private void back() { park(true); }
+
+    boolean unclaimedEdge() {
+        if (!armed()) return false;
+        android.view.WindowInsets insets = decor.getRootWindowInsets();
+        if (insets == null || insets.isVisible(android.view.WindowInsets.Type.ime())) return false;
+        return park(false);
+    }
+
     @SuppressWarnings("deprecation")
-    private void back() {
-        if (!armed()) return;
+    private boolean park(boolean systemBack) {
+        if (!armed()) return false;
         TabProbe.Landing proof = landing;
         boolean parked = false;
         Client outcome = Client.back_changed;
@@ -136,6 +145,7 @@ final class SpaceEntrance {
         NotificationChecks.client(outcome);
         close();
         leave.accept(parked ? proof : null);
-        if (!parked && !activity.isDestroyed() && !activity.isFinishing()) activity.onBackPressed();
+        if (!parked && systemBack && !activity.isDestroyed() && !activity.isFinishing()) activity.onBackPressed();
+        return parked;
     }
 }

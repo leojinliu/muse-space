@@ -22,7 +22,7 @@ public class Replay {
   static void record(Event e,int u){events.add(e);}
   static void process(Event e,int u,int n){record(e,u);}
  }
- enum Client {registration_permission_ok,registration_permission_denied,registration_provider_unverified}
+ enum Client {registration_permission_ok,registration_permission_denied,registration_provider_unverified,registration_provider_error}
  static List<Client> marks=new ArrayList<>();
  static class Platform {
   int calls;int result;Object[] asked;
@@ -47,11 +47,31 @@ public class Replay {
   Intent setPackage(String p){dest=p;return this;}String getPackage(){return dest;}
   Component getComponent(){return null;} void setComponent(Object c){} Intent getSelector(){return selector;}
  }
- static class PackageInfo {String[] signatures={"trusted"};}
+ static class SigningInfo {
+  String[] now={"trusted"}, history={"trusted"};
+  String[] getApkContentsSigners(){return now;}
+  String[] getSigningCertificateHistory(){return history;}
+ }
+ static class AppInfo {String sourceDir="/system/base.apk";}
+ static class PackageInfo {
+  String packageName=gms;
+  String[] signatures={"trusted"};
+  AppInfo applicationInfo=new AppInfo();
+  SigningInfo signingInfo=new SigningInfo();
+ }
+ static class InstallOption {
+  static int FLAG_SYSTEM=1;
+  boolean isFlag(int flag){return system;}
+ }
+ static boolean system=true;
+ static PackageInfo host=new PackageInfo(),copy=new PackageInfo();
+ static int api=37;
+ static class BPackage {String[] mSignatures=guest.signatures;String baseCodePath="/system/base.apk";}
  static PackageInfo guest=new PackageInfo();
  static class PackageManager {
-  static int PERMISSION_GRANTED=0, PERMISSION_DENIED=-1;static int GET_SIGNATURES=1;static class NameNotFoundException extends Exception{}
-  PackageInfo getPackageInfo(String pkg,int f){return new PackageInfo();}
+  static int PERMISSION_GRANTED=0, PERMISSION_DENIED=-1;static int GET_SIGNING_CERTIFICATES=2,GET_SIGNATURES=1;static class NameNotFoundException extends Exception{}
+  PackageInfo getPackageInfo(String pkg,int f){if(f!=(api>=28?2:1))throw new AssertionError();return host;}
+  PackageInfo getPackageArchiveInfo(String path,int flags){return copy;}
  }
  static class BlackBoxCore {
   static BlackBoxCore getBPackageManager(){return new BlackBoxCore();}
@@ -76,12 +96,12 @@ public class Replay {
   // The guest-facing compatibility result mirrors the host even when the raw signer differs.
   PackageInfo getPackageInfo(String name,int flags,int u){return new PackageInfo();}
   static class BPackageSettings {
-   static class Apk {String[] mSignatures=guest.signatures;}
-   Apk pkg=new Apk();boolean getInstalled(int u){return installed&&u==7;}
+   InstallOption installOption=new InstallOption();
+   BPackage pkg=new BPackage();boolean getInstalled(int u){return installed&&u==7;}
   }
   static class sUserManager {static boolean exists(int u){return u==7;}}
   final Map<String,BPackageSettings> mPackages=Map.of(gms,new BPackageSettings());
-"""+body('pm/BPackageManagerService','public boolean hasInstalledSigner(').replace("android.content.pm.Signature","String")+"""
+"""+body('pm/BPackageManagerService','public Event pushSignerStatus(').replace('android.os.Build.VERSION.SDK_INT','api').replace("android.content.pm.Signature","String")+"""
   List<ResolveInfo> queryBroadcastReceivers(Intent i,int flags,String type,int user){return rows;}
  }
  static class PendingResultData {PendingResultData build(){return this;}void finish(){}}
@@ -193,6 +213,36 @@ public class Replay {
   guest.signatures[0]="other";
   assert check.check(args37).equals(-1) && marks.contains(Client.registration_provider_unverified) && check.calls==2;
   guest.signatures[0]="trusted";
+  guest.signatures=new String[]{"previous","trusted"};
+  host.signatures=new String[]{"previous"};
+  host.signingInfo.history=guest.signatures.clone();
+  assert PushReceiver.providerForCaller(7);
+  PushReceiver.inspect(main);
+  assert events.contains(Event.provider_rotated) && check.check(args37).equals(0);
+  guest.signatures[0]="unrelated";
+  assert !PushReceiver.providerForCaller(7) && events.contains(Event.provider_signer_mismatch);
+  guest.signatures=host.signingInfo.history.clone();
+  host.signingInfo.now=new String[]{"previous"};
+  assert !PushReceiver.providerForCaller(7);
+  host.signingInfo.now=new String[]{"previous","trusted"};
+  assert !PushReceiver.providerForCaller(7) && events.contains(Event.provider_signer_unknown);
+  host.signingInfo.now=new String[]{"trusted"};
+  host.applicationInfo.sourceDir="/other.apk";
+  assert !PushReceiver.providerForCaller(7) && events.contains(Event.provider_source_changed);
+  system=false;copy.signingInfo.history=guest.signatures.clone();
+  assert PushReceiver.providerForCaller(7);
+  copy.signingInfo.now=new String[]{"different"};
+  assert !PushReceiver.providerForCaller(7);
+  copy.signingInfo=null;
+  assert !PushReceiver.providerForCaller(7);
+  system=true;host=new PackageInfo();guest.signatures=new String[]{"trusted"};
+  api=27;assert PushReceiver.providerForCaller(7);
+  guest.signatures=new String[]{"previous","trusted"};assert !PushReceiver.providerForCaller(7);
+  api=37;guest.signatures=new String[]{"trusted"};
+  rows=List.of(target,target);PushReceiver.inspect(main);rows=List.of(target);
+  a.permission="protected";PushReceiver.inspect(main);a.permission=null;
+  assert events.contains(Event.token_route_multiple) && events.contains(Event.token_route_restricted);
+  System.out.println("PASS API 37 exact lineage, current signer, archive mismatch, multi-signer, source drift, API 27 and route diagnostics");
   System.out.println("PASS provider identity, Android denial preserved, user and device arguments, stale signer");
   rows=List.of();r.sendBroadcast(token,null,7);PushReceiver.inspect(main);
   assert events.contains(Event.token_no_match) && events.contains(Event.token_route_none);

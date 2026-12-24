@@ -378,9 +378,26 @@ public final class DualWatch {
             // input still ends selection immediately, even before touch slop.
             if (entrance != null) {
                 entrance.reveal();
-                if (entrance.armed() && !scroll.keep(owner.get(),e)) {
-                    NotificationChecks.client(Client.back_yielded);
-                    disarm();
+                if (entrance.armed()) {
+                    boolean keep = scroll.keep(owner.get(),e);
+                    if (scroll.outcome() != null) NotificationChecks.client(scroll.outcome());
+                    if (!keep) {
+                        NotificationChecks.client(Client.back_yielded);
+                        disarm();
+                    } else if (scroll.completedEdge()) {
+                        // End all selection work before rechecking the root.
+                        // If parking fails the original UP belongs to Muse.
+                        interrupt();
+                        if (entrance.unclaimedEdge()) {
+                            android.view.MotionEvent cancel = android.view.MotionEvent.obtain(e);
+                            try {
+                                cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                                super.dispatchTouchEvent(cancel);
+                            } finally { cancel.recycle(); }
+                            return true;
+                        }
+                        return super.dispatchTouchEvent(e);
+                    }
                 }
             }
             interrupt();

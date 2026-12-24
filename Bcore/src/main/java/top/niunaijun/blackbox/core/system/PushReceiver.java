@@ -2,7 +2,6 @@ package top.niunaijun.blackbox.core.system;
 
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
-import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.os.Binder;
@@ -37,13 +36,18 @@ public final class PushReceiver {
         return p != null && p.bActivityThread != null && p.bActivityThread.asBinder().isBinderAlive();
     }
 
-    @SuppressWarnings("deprecation")
-    private static boolean sameProvider(int user) throws PackageManager.NameNotFoundException {
-        BPackageManagerService pm = BPackageManagerService.get();
-        if (!pm.isInstalled(GMS,user)) return false;
-        PackageInfo system = BlackBoxCore.getPackageManager().getPackageInfo(GMS,PackageManager.GET_SIGNATURES);
-        return system != null && system.signatures != null && system.signatures.length == 1
-                && pm.hasInstalledSigner(GMS,user,system.signatures[0]);
+    private static Event providerStatus(int user) {
+        try {
+            return BPackageManagerService.get().pushSignerStatus(GMS,user);
+        } catch (PackageManager.NameNotFoundException missing) {
+            return Event.provider_host_missing;
+        } catch (Exception | LinkageError ignored) {
+            return Event.provider_query_error;
+        }
+    }
+
+    private static boolean verified(Event status) {
+        return status == Event.provider_current || status == Event.provider_rotated;
     }
 
     private static final String TOKEN = "com.google.iid.TOKEN_REQUEST";
@@ -52,9 +56,19 @@ public final class PushReceiver {
             if (user < 0) return false;
             BProcessManagerService pm = BProcessManagerService.get();
             ProcessRecord main = pm.findProcessByPid(Binder.getCallingPid());
-            return alive(main) && MuseProcesses.isMain(main,user) &&
-                    pm.findProcessRecord(PKG,PKG,user) == main && sameProvider(user);
-        } catch (Exception | LinkageError ignored) { return false; }
+            if (!alive(main) || !MuseProcesses.isMain(main,user)) {
+                NotificationChecks.record(Event.provider_caller_unknown,user);
+                return false;
+            }
+            Event result = providerStatus(user);
+            if (!alive(main) || pm.findProcessRecord(PKG,PKG,user) != main ||
+                    pm.findProcessByPid(Binder.getCallingPid()) != main) result = Event.provider_caller_changed;
+            if (!verified(result)) NotificationChecks.process(result,user,main.diagnosticNumber);
+            return verified(result);
+        } catch (Exception | LinkageError ignored) {
+            NotificationChecks.record(Event.provider_query_error,user);
+            return false;
+        }
     }
 
     public static boolean tokenRequest(Intent i) {
@@ -75,9 +89,17 @@ public final class PushReceiver {
         try {
             List<ResolveInfo> rows = BPackageManagerService.get().queryBroadcastReceivers(
                     new Intent(TOKEN).setPackage(GMS),0,null,user);
-            result = rows.isEmpty() ? Event.token_route_none :
-                    rows.size() == 1 && tokenTarget(rows.get(0).activityInfo) && sameProvider(user)
-                            ? Event.token_route_ready : Event.token_route_other;
+            Event status = providerStatus(user);
+            if (DaemonService.holds(main)) NotificationChecks.process(status,user,main.diagnosticNumber);
+            if (rows.isEmpty()) result = Event.token_route_none;
+            else if (rows.size() > 1) result = Event.token_route_multiple;
+            else {
+                ActivityInfo receiver = rows.get(0).activityInfo;
+                if (receiver != null && (!receiver.enabled || !receiver.exported || receiver.permission != null))
+                    result = Event.token_route_restricted;
+                else if (!tokenTarget(receiver)) result = Event.token_route_invalid;
+                else result = verified(status) ? Event.token_route_ready : Event.token_route_other;
+            }
         } catch (Exception | LinkageError ignored) { }
         if (DaemonService.holds(main)) NotificationChecks.process(result,user,main.diagnosticNumber);
     }
@@ -118,7 +140,7 @@ public final class PushReceiver {
             ProcessRecord main = pm.findProcessRecord(PKG,PKG,user);
             if (!alive(sender) || sender.userId != user || !GMS.equals(sender.getPackageName()) ||
                     !alive(main) || !MuseProcesses.isMain(main,user) ||
-                    !DaemonService.holds(main) || !sameProvider(user) ||
+                    !DaemonService.holds(main) || !verified(providerStatus(user)) ||
                     !pm.preparePushProcess(sender,main,a.processName)) {
                 NotificationChecks.record(Event.push_aux_failed,user);
                 return;
