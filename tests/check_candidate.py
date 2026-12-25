@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.38-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.40-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='468' versionName='1.3.38'" in info
+assert "package: name='com.local.musespace' versionCode='470' versionName='1.3.40'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -53,7 +53,7 @@ assert b"guest_lifecycle" in dex
 print('PASS no forced visibility in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','468'),('VERSION_NAME','"1.3.38"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','470'),('VERSION_NAME','"1.3.40"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -183,3 +183,9 @@ for word in ("back_focus_return","back_focus_restored","back_focus_mismatch",
              "channel_quiet","post_alert_once","group_alert_suppressed"):
     assert word.encode() in dex,word
 print("PASS transient focus, notification lifecycle, alert policy and retention markers")
+
+for word in ("getAppActiveNotifications","activeRows","active_query_matched","active_query_failed",
+             "active_query_unmapped","submit_started","submit_stopped","cancel_started","cancel_stopped",
+             "mAssumeDelivered","finishFiltered","push_filtered_finished","gms_filtered_unfinished"):
+    assert word.encode() in dex,word
+print("PASS scoped guest query, request visibility and broadcast completion in release DEX")

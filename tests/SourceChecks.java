@@ -1523,11 +1523,13 @@ public final class SourceChecks {
         var source=new AuraMainActivity();source.task=19;
         DualWatch.event(source,2);
         boolean multi=mode.equals("rejoinReorder");
-        boolean flip=mode.startsWith("rejoinFlip");
+        boolean gap=mode.startsWith("rejoinRow");
+        boolean flip=mode.startsWith("rejoinFlip") || gap;
         boolean cardTest=mode.startsWith("rejoinCard");
         int count=multi || ((flip || cardTest) && !mode.endsWith("Single")) ? 3:1;
-        tabs(source,0,count);
-        var pin=publish(0);
+        int targetIndex=mode.endsWith("Second")?1:mode.endsWith("Third")?2:0;
+        tabs(source,targetIndex,count);
+        var pin=publish(targetIndex);
         DualWatch.paused(source);
         assert first(pin)!=null && start(pin.target).finished && AlertDialog.prompts==0;
         var doc=Activity.launched.get(0);
@@ -1536,7 +1538,7 @@ public final class SourceChecks {
         var observer=(android.os.Binder)BlackBoxCore.observer;
         DualWatch.attach(g.task,observer,doc.key,true);
         boolean saved=mode.equals("rejoinSaved") || flip || cardTest;
-        tabs(g,saved?0:-1,count);
+        tabs(g,saved?targetIndex:-1,count);
         DualWatch.event(g,1);DualWatch.event(g,2);
         if(saved)android.os.Handler.advance(12000);
         boolean parked=mode.equals("rejoinFlipParked");
@@ -1620,7 +1622,11 @@ public final class SourceChecks {
                 System.out.println("PASS task departure checks "+mode);return;
             }
         }
-        if(flip){android.util.Log.timeline.clear();nodes=tabs(g,0,count);}
+        if(flip){
+            android.util.Log.timeline.clear();
+            nodes=tabs(g,mode.endsWith("Idle")?-1:targetIndex,count);
+            if(mode.endsWith("First"))TabChecks.tree(g.window.decor,MarkChecks.page());
+        }
         if(mode.equals("rejoinMismatch"))card.info.taskId++;
         assert start(pin.target).finished;
         assert AlertDialog.prompts==0:"unexpected Remember prompt, count="+AlertDialog.prompts;
@@ -1632,7 +1638,44 @@ public final class SourceChecks {
         assert am.moved.equals(List.of(g.task)) && !extra.idle():android.util.Log.events;
         if(mode.equals("rejoinLate"))android.os.Handler.advance(3600);
         DualWatch.event(g,2);
-        if(flip){
+        if(gap){
+            android.os.Handler.advance(165);
+            boolean firstGap=mode.endsWith("First");
+            if(!firstGap){
+                if(mode.endsWith("Page"))TabChecks.tree(g.window.decor,MarkChecks.page());
+                else if(mode.endsWith("Duplicate"))TabChecks.tree(g.window.decor,nodes[0],nodes[0],nodes[1],nodes[2]);
+                else if(mode.endsWith("Unsafe")){
+                    var page=MarkChecks.page();page.clickable=true;
+                    TabChecks.tree(g.window.decor,page);
+                } else TabChecks.tree(g.window.decor);
+                android.os.Handler.advance(165);
+            }
+            if(mode.endsWith("Input"))g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+            if(mode.endsWith("Revoke"))pin.enabled=false;
+
+            if(mode.endsWith("Blur"))g.window.decor.focus(false);
+            if(mode.endsWith("Token"))g.window.decor.token=new android.os.Binder();
+            if(mode.endsWith("Timeout"))android.os.Handler.advance(1000);
+            nodes=tabs(g,mode.endsWith("Other")?1:mode.endsWith("Same")?0:-1,count);
+            if(mode.endsWith("Reorder"))TabChecks.tree(g.window.decor,nodes[1],nodes[0],nodes[2]);
+            if(mode.endsWith("Repeat")){
+                android.os.Handler.advance(95);TabChecks.tree(g.window.decor);
+                android.os.Handler.advance(165);nodes=tabs(g,-1,count);
+            }
+            boolean allowed=targetIndex!=0 || firstGap || mode.endsWith("Page") || mode.endsWith("Idle") ||
+                    mode.endsWith("Same") || mode.endsWith("Relay") || mode.endsWith("Local");
+            android.os.Handler.advance(360);
+            assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+            if(!allowed){
+                android.os.Handler.advance(30000);
+                assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0:mode;
+                String reason=mode.endsWith("Duplicate")?"tag_duplicate":mode.endsWith("Unsafe")?"page_unsafe":
+                        mode.endsWith("Timeout")?"resume_row_timeout":null;
+                if(reason!=null)assert android.util.Log.events.contains("event=space_"+reason):android.util.Log.events;
+                System.out.println("PASS resumed row refused "+mode);return;
+            }
+            selected=mode.endsWith("Same");
+        } else if(flip){
             android.os.Handler.advance(165);
             if(parked)assert g.backs.pending!=null;
             nodes=tabs(g,mode.endsWith("Other")?1:-1,count);
@@ -1661,13 +1704,18 @@ public final class SourceChecks {
             System.out.println("PASS no selection or enrollment "+mode);return;
         }
         android.os.Handler.advance(1350);
-        assert nodes[0].clicks==(selected?0:1):android.util.Log.events;
+        assert nodes[targetIndex].clicks==(selected?0:1):android.util.Log.events;
         if(multi){
             nodes=tabs(g,0,3);
             TabChecks.tree(g.window.decor,nodes[2],nodes[0],nodes[1]);
-        } else if(!selected)tabs(g,0,count);
+        } else if(!selected)tabs(g,targetIndex,count);
         android.os.Handler.advance(12000);
         assert extra.idle() && records.load(host,7,pin.target.action)!=null;
+        if(gap){
+            String history=extra.reportForHelp();
+            assert history.contains("resume_row_stable"):history;
+            assert !history.contains("synthetic") && !history.contains("hatch-");
+        }
         if(parked)assert g.backs.pending!=null;
         DualWatch.event(g,3);
         assert start(pin.target).finished && AlertDialog.prompts==0;

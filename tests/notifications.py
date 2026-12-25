@@ -14,7 +14,15 @@ m=(core/'BProcessManagerService.java').read_text()
 assert m.count('onNotificationProcessExit(record);')==1
 death=m[m.index('    private void onNotificationProcessExit'):m.index('    public void onProcessDie')]
 assert 'cancelAllNotifications' in (base/'fake/service/INotificationManagerProxy.java').read_text()
+assert '@ProxyMethod("getAppActiveNotifications")' in (base/'fake/service/INotificationManagerProxy.java').read_text()
 stubs={
+'android.os.Parcelable':'interface Parcelable {}',
+'android.os.Bundle':'''class Bundle {android.os.Parcelable rows;
+ public void putParcelable(String k, android.os.Parcelable value){assert k.equals("rows");rows=value;}
+ public android.os.Parcelable getParcelable(String k){assert k.equals("rows");return rows;}}''',
+'top.niunaijun.blackbox.utils.compat.ParceledListSliceCompat':'''class ParceledListSliceCompat {
+ public static class Slice extends ArrayList<Object> implements android.os.Parcelable {}
+ public static Object create(List<?> rows){var ret=new Slice();ret.addAll(rows);return ret;} }''',
 'android.os.Looper':'class Looper { public static Looper getMainLooper(){return null;} }',
 'android.os.Handler':'class Handler { public Handler(Looper l){} public void removeCallbacksAndMessages(Object key){} public boolean postDelayed(Runnable r,long delay){return true;} }',
 'android.annotation.SuppressLint':'@interface SuppressLint {String value();}',
@@ -63,7 +71,7 @@ stubs={
  public void setShowBadge(boolean b){}public boolean canShowBadge(){return true;}
 }''',
 'android.app.NotificationChannelGroup':'class NotificationChannelGroup {public String id;public String getId(){return id;}public boolean isBlocked(){return true;}}',
-'android.service.notification.StatusBarNotification':'record StatusBarNotification(String getTag,int getId){}',
+'android.service.notification.StatusBarNotification':'record StatusBarNotification(String getPackageName,String getOpPkg,int getId,String getTag,int uid,int pid,int score,Notification getNotification,int getUser,long getPostTime){public StatusBarNotification(String tag,int id){this("host","host",id,tag,1,0,0,null,0,42L);}}',
 'android.app.NotificationManager':'''class NotificationManager {
  public static int IMPORTANCE_NONE=0, IMPORTANCE_HIGH=4;
  public boolean enabled=true, bad, noSnapshot;
@@ -74,7 +82,10 @@ stubs={
  public void cancel(String tag,int id){rows.remove(new android.service.notification.StatusBarNotification(tag,id));}
  public android.service.notification.StatusBarNotification[] getActiveNotifications(){
   if(noSnapshot)throw new IllegalStateException();
-  return rows.keySet().toArray(android.service.notification.StatusBarNotification[]::new);}
+  var result = new ArrayList<android.service.notification.StatusBarNotification>();
+  rows.forEach((row,n)->{var clone=new Notification();clone.mGroupKey=n.mGroupKey;clone.id=n.id;
+    result.add(new android.service.notification.StatusBarNotification("host","host",row.getId(),row.getTag(),1,0,0,clone,0,42L));});
+  return result.toArray(android.service.notification.StatusBarNotification[]::new);}
  public void createNotificationChannel(NotificationChannel c){channels.putIfAbsent(c.id,new NotificationChannel(c.id,c.id,c.imp));}
  public NotificationChannel getNotificationChannel(String s){NotificationChannel c=channels.get(s);if(c==null)return null;NotificationChannel copy=new NotificationChannel(c.id,c.id,c.imp);copy.group=c.group;return copy;}
  public java.util.List<NotificationChannel> getNotificationChannels(){return channels.keySet().stream().map(this::getNotificationChannel).toList();}
@@ -135,7 +146,7 @@ pkg+'.pm.BPackageManagerService':'''class BPackageManagerService {
  public static boolean available=true;public static BPackageManagerService get(){return new BPackageManagerService();}
  public boolean isInstalled(String p,int u){return available;}}''',
 pkg+'.ProcessRecord':'''class ProcessRecord {
- public String processName="com.facebook.aura"; public int userId,bpid,diagnosticNumber=1;public static boolean bad;
+ public String processName="com.facebook.aura"; public int userId,bpid,buid=33,diagnosticNumber=1;public static boolean bad;
  public ProcessRecord(int u){userId=u;bpid=u;}
  public String getPackageName(){return "com.facebook.aura";}
  public ProcessRecord bActivityThread=this;private final android.os.Binder token=new android.os.Binder(); public android.os.Binder asBinder(){return token;}
@@ -162,7 +173,7 @@ for name in ('Notification','NotificationChannel','NotificationChannelGroup'):
  public List<NotificationChannel> mChannels(){return null;} }'''
  key='BR'+ctx[:-7]
  stubs['black.android.app.'+key]='class '+key+' {public static '+ctx+' get('+name+' n){var c=new '+ctx+'();c.n=n;return c;}}'
-imports='import java.util.*;import android.app.*;import top.niunaijun.blackbox.core.system.notification.*;'
+imports='import java.util.*;import android.app.*;import android.os.Bundle;import top.niunaijun.blackbox.core.system.notification.*;'
 with TemporaryDirectory() as folder:
  t=Path(folder)
  for name,body in stubs.items():

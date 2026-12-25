@@ -3,6 +3,7 @@ package top.niunaijun.blackbox.fake.delegate;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
 
 import android.content.IIntentReceiver;
+import top.niunaijun.blackbox.entity.am.PendingResultData;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -98,6 +99,12 @@ public class InnerReceiverDelegate extends IIntentReceiver.Stub {
                             (perIntent.getComponent() != null && !local.equals(perIntent.getComponent().getPackageName()))) {
                         NotificationChecks.client(registration ? NotificationChecks.Client.registration_profile_blocked :
                                 NotificationChecks.Client.push_profile_blocked);
+                        if (ordered) {
+                            boolean done = PendingResultData.finishFiltered(resultCode, data, extras, sticky,
+                                    asBinder(), sendingUser, intent.getFlags());
+                            NotificationChecks.client(done ? NotificationChecks.Client.push_filtered_finished :
+                                    NotificationChecks.Client.push_filtered_unfinished);
+                        }
                         return;
                     }
                 }

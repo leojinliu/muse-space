@@ -278,7 +278,7 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
             Slog.d(TAG, "scheduleBroadcastReceiver empty");
             return;
         }
-        mBroadcastManager.sendBroadcast(pendingResultData);
+        boolean scheduled = false;
         for (ResolveInfo resolve : resolves) {
             ProcessRecord processRecord = BProcessManagerService.get().findProcessRecord(resolve.activityInfo.packageName, resolve.activityInfo.processName, userId);
             boolean token = PushReceiver.tokenRequest(intent) &&
@@ -290,6 +290,10 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
                 if (push) NotificationChecks.record(resolve.activityInfo.packageName.equals(resolve.activityInfo.processName)
                         ? Event.push_main_missing : Event.push_aux_missing,userId);
                 continue;
+            }
+            if (!scheduled) {
+                mBroadcastManager.sendBroadcast(pendingResultData);
+                scheduled = true;
             }
             ReceiverData data = new ReceiverData();
             data.intent = intent;
@@ -304,6 +308,9 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
                 throw failure;
             }
         }
+        // A resolved receiver can disappear before dispatch. There is no
+        // asynchronous owner in that case, so do not wait for a timeout.
+        if (!scheduled) pendingResultData.build().finish();
     }
 
     @Override

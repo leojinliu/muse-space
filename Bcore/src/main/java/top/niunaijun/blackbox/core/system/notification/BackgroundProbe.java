@@ -16,11 +16,12 @@ public final class BackgroundProbe {
     // Binder threads only read the last aggregate lifecycle transition.
     // No activity in this process yet is distinct from an observed stop.
     private static volatile int visibility;
-    public static void notification(boolean cancel) {
+    public static int notification(boolean cancel) {
         int state = visibility;
         NotificationChecks.client(cancel ?
                 (state == 0 ? Client.notify_cancel_unknown : state > 0 ? Client.notify_cancel_started : Client.notify_cancel_stopped) :
                 (state == 0 ? Client.notify_post_unknown : state > 0 ? Client.notify_post_started : Client.notify_post_stopped));
+        return state;
     }
 
     public static void transition(Object activity, boolean started) {

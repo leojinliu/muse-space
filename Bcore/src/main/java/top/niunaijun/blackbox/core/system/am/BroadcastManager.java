@@ -44,8 +44,12 @@ public class BroadcastManager implements PackageMonitor {
                 case MSG_TIME_OUT:
                     try {
                         PendingResultData data = (PendingResultData) msg.obj;
+                        synchronized (mReceiversData) {
+                            if (mReceiversData.get(data.mBToken) != data) break;
+                            mReceiversData.remove(data.mBToken);
+                        }
                         data.build().finish();
-                        Slog.d(TAG, "Timeout Receiver: " + data);
+                        Slog.d(TAG, "Receiver timeout");
                     } catch (Throwable ignore) {
                     }
                     break;
@@ -117,7 +121,9 @@ public class BroadcastManager implements PackageMonitor {
     public void finishBroadcast(PendingResultData data) {
         synchronized (mReceiversData) {
             
-            mHandler.removeMessages(MSG_TIME_OUT, mReceiversData.get(data.mBToken));
+            // A missing object would cancel every other receiver's timeout.
+            PendingResultData active = mReceiversData.remove(data.mBToken);
+            if (active != null) mHandler.removeMessages(MSG_TIME_OUT, active);
         }
     }
 

@@ -46,7 +46,9 @@ public final class NotificationChecks {
         gms_kill_rss_small, gms_kill_rss_medium, gms_kill_rss_large, gms_kill_rss_unknown,
         gms_anr_first_minute, gms_anr_later,
         row_still_active, row_disappeared, row_recheck_unavailable,
-        channel_quiet, post_alert_once, group_alert_suppressed
+        channel_quiet, post_alert_once, group_alert_suppressed,
+        submit_started, submit_stopped, cancel_started, cancel_stopped,
+        active_query_failed, active_query_unmapped, active_query_matched
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -85,6 +87,10 @@ public final class NotificationChecks {
             String suffix = process > 0 && process <= 999999 ? " P" + process : "";
             record(event,user,number + suffix);
         }
+        void visibility(int user, boolean cancel, int state) {
+            if (state == 1) snapshot(user,cancel ? Event.cancel_started : Event.submit_started);
+            if (state == -1) snapshot(user,cancel ? Event.cancel_stopped : Event.submit_stopped);
+        }
         void cancelled(int user) { record(Event.cancel_after_submit,user,number + elapsed()); }
     }
 
@@ -112,6 +118,9 @@ public final class NotificationChecks {
     // request of each kind, including pending writes and history from 1.3.13.
     // Failures and delivery events retain their individual chronology.
     private static void append(ArrayDeque<Entry> entries, Entry entry) {
+        if (entry.event == Event.active_query_failed || entry.event == Event.active_query_matched ||
+                entry.event == Event.active_query_unmapped)
+            entries.removeIf(old -> old.event == entry.event && old.alias.equals(entry.alias) && old.detail.equals(entry.detail));
         if (entry.event == Event.cancelled || entry.event == Event.cleared || entry.event == Event.gms_cleanup ||
                 entry.event == Event.resume_bound ||
                 (entry.event == Event.cancel_after_submit && entry.detail.isEmpty()))
@@ -292,7 +301,8 @@ public final class NotificationChecks {
         registration_release_fast, registration_release_later,
         back_focus_return, back_focus_restored, back_focus_mismatch,
         notify_post_started, notify_post_stopped, notify_post_unknown,
-        notify_cancel_started, notify_cancel_stopped, notify_cancel_unknown
+        notify_cancel_started, notify_cancel_stopped, notify_cancel_unknown,
+        push_filtered_finished, push_filtered_unfinished, gms_filtered_finished, gms_filtered_unfinished
     }
     private static volatile int clientProcess, providerProcess;
     // Independent quotas: routine binds and swipes must not evict a rare delivery.
@@ -342,7 +352,11 @@ public final class NotificationChecks {
     }
     public static void client(Client event) {
         String tag = event.name();
-        boolean provider = tag.startsWith("gms_bind_");
+        boolean provider = tag.startsWith("gms_bind_") || tag.startsWith("gms_filtered_");
+        if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
+            client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
+            return;
+        }
         int number = provider ? providerProcess : clientProcess;
         if (number == 0) return;
         try {

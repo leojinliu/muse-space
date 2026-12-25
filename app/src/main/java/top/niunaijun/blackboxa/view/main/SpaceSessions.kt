@@ -218,6 +218,7 @@ internal object SpaceSessions {
             val prior = runner
             runner = null
             prior?.close()
+            if (prior?.rowRestarted == true) detail("resume_row_stable")
             if (prior?.seenBeforeInput == true) detail("target_seen_before_input")
             if (success) {
                 if (prior != null) failures.clear(user)
@@ -955,6 +956,8 @@ private object ShortcutHistory {
         "root_unavailable", "row_changed", "sample_state", "save_failed", "scan_callback_changed",
         "scan_failed", "scan_other", "scan_pending", "scan_window_changed", "session_changed",
         "session_lost", "stop_confirmed", "stopped", "superseded", "tab_not_selected",
+        "resume_row_timeout", "resume_row_stable", "row_missing", "tag_malformed", "page_multiple",
+        "page_unsafe", "tag_duplicate", "label_duplicate", "row_oversize",
         "tag_conflict", "target_unmatched", "task_base", "task_changed", "task_duplicate",
         "task_inactive", "task_missing", "task_stack", "task_top", "task_unreadable",
         "task_unverified", "tracking_paused", "tracking_rechecked", "tracking_recheck_input", "tracking_rejected", "tracking_unverified",

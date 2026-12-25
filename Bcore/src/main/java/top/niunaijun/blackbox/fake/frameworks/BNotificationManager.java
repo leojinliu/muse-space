@@ -92,27 +92,36 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
 
     public void enqueueNotificationWithTag(int id, String tag, Notification notification) {
         NotificationChecks.attempted();
-        BackgroundProbe.notification(false);
+        int visibility = BackgroundProbe.notification(false);
         try {
-            serviceForCall().enqueueNotificationWithTag(id, tag, notification, BActivityThread.getUserId());
+            serviceForCall().enqueueNotificationWithTag(id, tag, notification, BActivityThread.getUserId(), visibility);
         } catch (RemoteException e) {
             NotificationChecks.ipcFailed();
         }
     }
 
-    public void cancelAllForCaller() {
-        BackgroundProbe.notification(true);
+    public Object activeRows() {
         try {
-            serviceForCall().cancelAllForCaller(BActivityThread.getUserId());
+            android.os.Bundle reply = serviceForCall().activeRows(BActivityThread.getUserId());
+            return reply == null ? null : reply.getParcelable("rows");
+        } catch (RemoteException | RuntimeException | LinkageError unavailable) {
+            return null;
+        }
+    }
+
+    public void cancelAllForCaller() {
+        int visibility = BackgroundProbe.notification(true);
+        try {
+            serviceForCall().cancelAllForCaller(BActivityThread.getUserId(), visibility);
         } catch (RemoteException ignored) {
             android.util.Log.w("MuseNotifications", "event=cancel_ipc_failed");
         }
     }
 
     public void cancelNotificationWithTag(int id, String tag) {
-        BackgroundProbe.notification(true);
+        int visibility = BackgroundProbe.notification(true);
         try {
-            serviceForCall().cancelNotificationWithTag(id, tag, BActivityThread.getUserId());
+            serviceForCall().cancelNotificationWithTag(id, tag, BActivityThread.getUserId(), visibility);
         } catch (RemoteException e) {
             android.util.Log.w("MuseNotifications", "event=cancel_ipc_failed");
         }

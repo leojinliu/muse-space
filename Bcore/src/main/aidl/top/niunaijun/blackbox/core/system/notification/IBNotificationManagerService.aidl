@@ -3,6 +3,7 @@ package top.niunaijun.blackbox.core.system.notification;
 
 // Declare any non-default types here with import statements
 import android.app.Notification;
+import android.os.Bundle;
 import android.app.NotificationChannel;
 import android.app.NotificationChannelGroup;
 
@@ -22,9 +23,11 @@ interface IBNotificationManagerService {
 
     void deleteNotificationChannelGroup(String groupId, int userId);
 
-    void enqueueNotificationWithTag(int id, String tag, in Notification notification, int userId);
+    void enqueueNotificationWithTag(int id, String tag, in Notification notification, int userId, int visibility);
 
-    void cancelNotificationWithTag(int id, String tag, int userId);
+    void cancelNotificationWithTag(int id, String tag, int userId, int visibility);
 
-    void cancelAllForCaller(int userId);
+    void cancelAllForCaller(int userId, int visibility);
+
+    Bundle activeRows(int userId);
 }

@@ -1359,6 +1359,17 @@ final class TabProbe {
                             "mark_identity".equals(event) ? 2 : "pair_changed".equals(event) ? 3 :
                             "not_selected".equals(event) || "rollback".equals(event) ? 4 :
                             "mark_role".equals(event) ? 5 : 0;
+                    if ("mark_missing".equals(event)) detail = rowWaiting ? 55 : 56;
+                    if ("mark_conflict".equals(event)) {
+                        switch (markStatus) {
+                            case 5: detail = 57; break;
+                            case 8: detail = 58; break;
+                            case 9: detail = 59; break;
+                            case 10: detail = 60; break;
+                            case 11: detail = 61; break;
+                            case 14: detail = 62; break;
+                        }
+                    }
                     if (detail == 0 && why == 7) {
                         try { detail = stopDetail(event); }
                         catch (Exception | LinkageError unavailable) { detail = 48; }
@@ -1421,6 +1432,7 @@ final class TabProbe {
             b.putBinder("challenge",challenge);
             if (what == DualWatch.COLD_GAP) b.putInt("gapRead",gapReads);
             if (initStart >= 0) b.putLong("first",candidateAt);
+            if (rowUntil >= 0 && what == DualWatch.COLD_READY) b.putInt("rowRestart",1);
             b.putString("guestLife",life);
             b.putInt("branch",selected == -1 ? 1 : 0);
             b.putInt("slot",request.getData().getInt("slot",-1));
@@ -1490,10 +1502,46 @@ final class TabProbe {
             return true;
         }
 
+        // A resumed document can briefly expose only a passive page or lose
+        // its entire tab strip between the first two reads. No incomplete
+        // frame counts as evidence. Keep the original row as a veto and
+        // never retry a commit, an action, or a conflicting identity.
+        private long rowUntil = -1;
+        private boolean rowWaiting;
+        private int markStatus;
+        private boolean waitForRow(TabProbe p) {
+            if (!multi || newRoot || entrance == null || initStart < 0 || acted ||
+                    stage > 1 || warmRecheck || rowGrew) return false;
+            long now = SystemClock.elapsedRealtime();
+            if (rowWaiting && now >= rowUntil) {
+                reason = "mark_missing";
+                throw new IllegalStateException();
+            }
+            if (!p.items.isEmpty() || (stage == 0 && p.pages == 0 && !rowWaiting))
+                return false;
+            int status = p.checkMarks(new Bundle(),2,multi,single);
+            if (status != 12 && status != 13) return false;
+            if (!rowWaiting) {
+                if (rowUntil >= 0 || (stage == 0 && loading != null)) return false;
+                rowUntil = Math.min(firstBy,(stage == 1 ? candidateAt : now) + 750L);
+                rowWaiting = true;
+                entrance.clearLanding();
+                positive = false;
+                postFlags = 0;
+                postPage = -1;
+                mark("resume_row_wait");
+            }
+            reason = "mark_missing";
+            if (now + 80L >= rowUntil || !ready()) throw new IllegalStateException();
+            schedule(80L);
+            return true;
+        }
+
         private void sample(TabProbe p) throws Exception {
             reason = "sample_state";
             if (!ready()) throw new IllegalStateException();
             int status = p.checkMarks(new Bundle(),2,multi,single);
+            markStatus = status;
             if (status != 1) {
                 if (status == 12 || status == 13) {
                     missing(p);
@@ -1518,7 +1566,7 @@ final class TabProbe {
             // Before the first commit a partial idle row may finish laying
             // out. Allow one insertion-only growth, with all original IDs
             // and flags intact. Restart all four reads without extending end.
-            if (multi && stage == 1 && selected == -1 && !acted && !rowGrew &&
+            if (multi && stage == 1 && selected == -1 && !acted && !rowGrew && rowUntil < 0 &&
                     count > order.length && p.window == windowId && page == -1 && p.pages == 0) {
                 int seen = 0;
                 for (Item item : p.items) {
@@ -1558,6 +1606,13 @@ final class TabProbe {
             int role = p.items.get(pos).flags & 29;
             if (role != 17 && role != 28) throw new IllegalStateException();
             int chosen = role == 17 ? pos : -1;
+            boolean recoveredRow = rowWaiting;
+            if (recoveredRow) {
+                reason = "mark_missing";
+                if (SystemClock.elapsedRealtime() >= rowUntil) throw new IllegalStateException();
+                rowWaiting = false;
+                mark("resume_row_ready");
+            }
             if (stage == 0) {
                 if (p.window != initialWindow) throw new IllegalStateException();
                 candidateAt = SystemClock.elapsedRealtime();
@@ -1640,7 +1695,7 @@ final class TabProbe {
                 // An untouched parked root already passed Back verification.
                 // Arm on the first complete matching read, before the user can
                 // start a gesture. All selection and persistence checks continue.
-                boolean restored = stage == 0 && parkedResume != null &&
+                boolean restored = (stage == 0 || recoveredRow) && parkedResume != null &&
                         parkedResume.sameRoot(p,window,at);
                 // A fresh task can arrive with its target already selected.
                 // Only arm after the authenticated host commit and fresh scan.
@@ -1659,6 +1714,13 @@ final class TabProbe {
                 postPage = p.pageAt;
                 if (gap) { mark("gap_recovered"); gap = false; }
                 mark("positive");
+            }
+            if (stage == 1 && recoveredRow) {
+                // An unchanged row must earn all four reads again too.
+                candidateAt = SystemClock.elapsedRealtime();
+                checks = 0;
+                latePair = false;
+                return;
             }
             if (stage == 1 && checks < 2) { checks++; return; }
             if (stage == 4 && early < FIRST_CHECK) return;
@@ -1859,7 +1921,8 @@ final class TabProbe {
                             (checks == 0 ? "mid" : checks == 1 ? "late" : "end") :
                             stage == 3 ? "commit" : "post",SystemClock.elapsedRealtime()-walkStart,
                             SystemClock.currentThreadTimeMillis()-cpuStart);
-                    if (stage == 0 && stillLoading(p)) {
+                    if (waitForRow(p)) return;
+                    if (stage == 0 && !rowWaiting && stillLoading(p)) {
                         blankUnassigned = p.window == -1 && p.items.isEmpty() && p.pages == 0 &&
                                 loading == null && !p.malformed && !p.conflict && !p.sourceMismatch;
                         nextProbe();

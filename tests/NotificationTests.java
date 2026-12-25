@@ -71,8 +71,8 @@ public final class NotificationTests {
         NotificationChecks.record(NotificationChecks.Event.disconnected);
         NotificationChecks.record(NotificationChecks.Event.cancel_failed);
         for(int i=0;i<100;i++){
-            server.cancelNotificationWithTag(312,"absent",1);
-            server.cancelAllForCaller(1);
+            server.cancelNotificationWithTag(312,"absent",1,0);
+            server.cancelAllForCaller(1,0);
         }
         String history="";
         for(int i=0;i<150;i++){
@@ -84,14 +84,14 @@ public final class NotificationTests {
             history.contains("cancel_failed") && history.endsWith("bound") && !history.contains("absent"):history;
         pass("200 cancel requests retain binding, disconnect and failure evidence");
         server.createNotificationChannel(new NotificationChannel("messages","Updates",3),1);
-        server.enqueueNotificationWithTag(23,"A",new Notification(),1);
-        server.enqueueNotificationWithTag(23,"B",new Notification(),1);
-        server.enqueueNotificationWithTag(23,"A",new Notification(),1);
+        server.enqueueNotificationWithTag(23,"A",new Notification(),1,0);
+        server.enqueueNotificationWithTag(23,"B",new Notification(),1,0);
+        server.enqueueNotificationWithTag(23,"A",new Notification(),1,0);
         assert nm.rows.size()==2;
         one.processName="com.facebook.aura:worker";
         one.diagnosticNumber=4;
         SystemClock.now+=1832;
-        server.cancelNotificationWithTag(23,"A",1);
+        server.cancelNotificationWithTag(23,"A",1,0);
         assert nm.rows.size()==1;
         for (int i=0;i<150;i++) {
             Thread.sleep(10);
@@ -113,19 +113,19 @@ public final class NotificationTests {
         one.processName=one.getPackageName();
         one.diagnosticNumber=1;
         pass("tag update and exact cancellation with main and worker provenance");
-        for (String tag : new String[]{null,"","secret","SECRET"}) server.enqueueNotificationWithTag(23,tag,new Notification(),1);
+        for (String tag : new String[]{null,"","secret","SECRET"}) server.enqueueNotificationWithTag(23,tag,new Notification(),1,0);
         assert nm.rows.size()==5;
         for(var row:nm.rows.keySet())assert !row.getTag().contains("secret");
         pass("null, empty and case-sensitive tags remain distinct");
         BProcessManagerService.p=two;
-        server.enqueueNotificationWithTag(3,"B",new Notification(),12);
+        server.enqueueNotificationWithTag(3,"B",new Notification(),12,0);
         assert nm.rows.size()==6;
-        server.cancelAllForCaller(1);
-        server.cancelNotificationWithTag(23,"B",1);
+        server.cancelAllForCaller(1,0);
+        server.cancelNotificationWithTag(23,"B",1,0);
         assert nm.rows.size()==6;
-        server.enqueueNotificationWithTag(23,"test",new Notification(),1);
+        server.enqueueNotificationWithTag(23,"test",new Notification(),1,0);
         BProcessManagerService.p=null;
-        server.enqueueNotificationWithTag(23,"test",new Notification(),1);
+        server.enqueueNotificationWithTag(23,"test",new Notification(),1,0);
         server.clearRows("com.google.android.gms",1);
         for (int i=0;i<150;i++) {
             Thread.sleep(10);
@@ -143,34 +143,34 @@ public final class NotificationTests {
         pass("process death preserves notifications and channels");
         nm.notify(null,555,new Notification());
         server=PresenceFixture.make(clock);
-        server.cancelAllForCaller(1);
+        server.cancelAllForCaller(1,0);
         assert nm.rows.size()==2 && nm.rows.keySet().stream().anyMatch(r->r.getTag()==null);
         pass("server restart and scoped clear preserve peer and host rows");
         var ch=nm.channels.get("messages@black-1");
         ch.imp=0;
-        server.enqueueNotificationWithTag(2,"X",new Notification(),1);
+        server.enqueueNotificationWithTag(2,"X",new Notification(),1,0);
         assert nm.rows.size()==2 && nm.channels.size()==2 && ch.imp==0;
         ch.imp=4;ch.group="blocked";
-        server.enqueueNotificationWithTag(2,"X",new Notification(),1);
+        server.enqueueNotificationWithTag(2,"X",new Notification(),1,0);
         assert nm.rows.size()==2;
         ch.group=null;
         nm.enabled=false;
-        server.enqueueNotificationWithTag(2,"X",new Notification(),1);
+        server.enqueueNotificationWithTag(2,"X",new Notification(),1,0);
         assert nm.rows.size()==2;
         nm.enabled=true;nm.bad=true;
-        server.enqueueNotificationWithTag(2,"X",new Notification(),1);
+        server.enqueueNotificationWithTag(2,"X",new Notification(),1,0);
         assert nm.rows.size()==2;
         pass("blocked channel, blocked group, denied app, dispatch failure");
         nm.bad=false;
         nm.channels.remove("messages@black-1");
-        server.enqueueNotificationWithTag(2,"X",new Notification(),1);
+        server.enqueueNotificationWithTag(2,"X",new Notification(),1,0);
         assert nm.rows.size()==3 && nm.channels.size()==2;
         nm.noSnapshot=true;
-        server.cancelAllForCaller(1);
+        server.cancelAllForCaller(1,0);
         assert nm.rows.size()==2;
         nm.noSnapshot=false;
         BProcessManagerService.p=two;
-        server.enqueueNotificationWithTag(3,"B",new Notification(),12);
+        server.enqueueNotificationWithTag(3,"B",new Notification(),12,0);
         BProcessManagerService.p=one;
         server.deletePackageNotification(one.getPackageName(),12);
         assert nm.rows.size()==1;
@@ -235,19 +235,19 @@ public final class NotificationTests {
         pass("missing IPC diagnostic and one pre-send reacquisition");
         assert clock.jobs.size()==2;
         clock.advance(12);
-        server.enqueueNotificationWithTag(421,"one",new Notification(),1);
+        server.enqueueNotificationWithTag(421,"one",new Notification(),1,0);
         Notification grouped=new Notification();
         NotificationChannel.quiet=true;
         grouped.mGroupKey="privateGroup";
         grouped.behavior=Notification.GROUP_ALERT_SUMMARY;
         grouped.flags=Notification.FLAG_ONLY_ALERT_ONCE;
-        server.enqueueNotificationWithTag(421,"one",grouped,1);
+        server.enqueueNotificationWithTag(421,"one",grouped,1,0);
         NotificationChannel.quiet=false;
-        server.enqueueNotificationWithTag(421,"two",new Notification(),1);
-        server.enqueueNotificationWithTag(421,"three",new Notification(),1);
-        server.cancelNotificationWithTag(421,"three",1);
-        server.enqueueNotificationWithTag(424,"late",new Notification(),1);
-        server.enqueueNotificationWithTag(425,"withdrawn",new Notification(),1);
+        server.enqueueNotificationWithTag(421,"two",new Notification(),1,0);
+        server.enqueueNotificationWithTag(421,"three",new Notification(),1,0);
+        server.cancelNotificationWithTag(421,"three",1,0);
+        server.enqueueNotificationWithTag(424,"late",new Notification(),1,0);
+        server.enqueueNotificationWithTag(425,"withdrawn",new Notification(),1,0);
         assert clock.jobs.size()==1;
         nm.cancel(PresenceFixture.key("late"),424);
         nm.cancel(PresenceFixture.key("withdrawn"),425);
@@ -257,13 +257,13 @@ public final class NotificationTests {
         clock.advance(2);
         assert clock.jobs.size()==2;
         nm.notify(PresenceFixture.key("late"),424,new Notification());
-        server.cancelNotificationWithTag(425,"withdrawn",1);
+        server.cancelNotificationWithTag(425,"withdrawn",1,0);
         clock.advance(4);
         nm.cancel(PresenceFixture.key("late"),424);
         clock.advance(5);
         assert clock.jobs.isEmpty();
         nm.noSnapshot=true;
-        server.enqueueNotificationWithTag(423,"last",new Notification(),1);
+        server.enqueueNotificationWithTag(423,"last",new Notification(),1,0);
         clock.advance(2);
         nm.noSnapshot=false;
         String snapshot="";
@@ -285,10 +285,10 @@ public final class NotificationTests {
         pass("silent group policy and second Android snapshot distinguish disappeared from retained");
         // After a confirmed post, invalidate its follow-up by cancelling
         // or replacing it. A failed system query is a different observation.
-        for(int id=450;id<453;id++) server.enqueueNotificationWithTag(id,"test",new Notification(),1);
+        for(int id=450;id<453;id++) server.enqueueNotificationWithTag(id,"test",new Notification(),1,0);
         clock.advance(2);
-        server.cancelNotificationWithTag(450,"test",1);
-        server.enqueueNotificationWithTag(451,"test",new Notification(),1);
+        server.cancelNotificationWithTag(450,"test",1,0);
+        server.enqueueNotificationWithTag(451,"test",new Notification(),1,0);
         clock.advance(2);
         nm.noSnapshot=true;
         clock.advance(6);
@@ -384,27 +384,92 @@ public final class NotificationTests {
         var first=new Notification();var again=new Notification();var peer=new Notification();
         first.mGroupKey=again.mGroupKey=peer.mGroupKey="shared-private-group";
         BProcessManagerService.p=one;
-        server.enqueueNotificationWithTag(81,null,first,1);
-        server.enqueueNotificationWithTag(82,null,again,1);
+        server.enqueueNotificationWithTag(81,null,first,1,0);
+        server.enqueueNotificationWithTag(82,null,again,1,0);
         BProcessManagerService.p=two;
-        server.enqueueNotificationWithTag(81,null,peer,12);
+        server.enqueueNotificationWithTag(81,null,peer,12,0);
         assert first.getGroup().equals(again.getGroup()) && !first.getGroup().equals(peer.getGroup()) &&
                 !first.getGroup().contains("private") && !peer.getGroup().contains("private");
         pass("summary cancellation group is isolated per profile");
         BProcessManagerService.p=new ProcessRecord(1){
             public String getPackageName(){return "com.google.android.gms";}
         };
-        server.enqueueNotificationWithTag(80,null,new Notification(),1);
+        server.enqueueNotificationWithTag(80,null,new Notification(),1,0);
         int rowsBefore=nm.rows.size();
         BProcessManagerService.get().exit();
         assert nm.rows.size()==rowsBefore;
-        server.cancelAllForCaller(1);
+        server.cancelAllForCaller(1,0);
         assert nm.rows.size()==rowsBefore-1;
         pass("GMS worker death leaves rows intact, explicit provider clear scoped");
         BProcessManagerService.p=one;
         pass("guest markers limited to Muse, fixed stage names and service-local process label");
 
 
+    }
+
+    @SuppressWarnings("unchecked")
+    static void queries() throws Exception {
+        var server = PresenceFixture.make(new Timer());
+        var client=top.niunaijun.blackbox.fake.frameworks.BNotificationManager.get();
+        var nm=BlackBoxCore.getContext().manager;
+        nm.rows.clear();
+        BlackBoxCore.binder=server;
+        var one=new ProcessRecord(1);
+        BProcessManagerService.p=new ProcessRecord(12);
+        server.enqueueNotificationWithTag(5,"same",new Notification(),12,0);
+        BProcessManagerService.p=new ProcessRecord(1){
+            public String getPackageName(){return "com.google.android.gms";}
+        };
+        server.enqueueNotificationWithTag(5,"same",new Notification(),1,0);
+        nm.notify(null,5,new Notification());
+        assert server.activeRows(12)==null;
+        BProcessManagerService.p=null;
+        assert client.activeRows()==null;
+        BProcessManagerService.p=one;
+        assert ((List<?>)client.activeRows()).isEmpty();
+        pass("guest query excludes host, GMS, wrong caller and another profile with the same id");
+        var item=new Notification();item.mGroupKey="privateGroup";
+        client.enqueueNotificationWithTag(5,"same",item);
+        for(String name:new String[]{null,"","private"}) client.enqueueNotificationWithTag(5,name,new Notification());
+        var active=(List<android.service.notification.StatusBarNotification>)client.activeRows();
+        assert active.size()==4 && nm.rows.size()==7;
+        var tags=new HashSet<String>();
+        for(var row:active){
+            assert row.getId()==5 && row.getPackageName().equals(one.getPackageName());
+            assert row.getNotification().getChannelId().equals("messages") && row.getPostTime()==42;
+            tags.add(row.getTag());
+            if("same".equals(row.getTag()))assert row.getNotification().getGroup().equals("privateGroup");
+        }
+        assert tags.equals(new HashSet<>(Arrays.asList(null,"","private","same")));
+        assert !item.getGroup().equals("privateGroup") && item.getChannelId().equals("messages@black-1");
+        pass("guest query restores tags, channel, group and package without changing Android rows");
+        client.cancelNotificationWithTag(5,"same");
+        assert nm.rows.size()==6 && ((List<?>)client.activeRows()).size()==3;
+        nm.cancel(PresenceFixture.key("private"),5);
+        assert ((List<?>)client.activeRows()).size()==2 && nm.rows.size()==5;
+        nm.noSnapshot=true;assert client.activeRows()==null;nm.noSnapshot=false;
+        BlackBoxCore.binder=PresenceFixture.make(new Timer());
+        assert ((List<?>)client.activeRows()).size()==1 && nm.rows.size()==5;
+        pass("dismissals are final, errors and lost tag mappings never return peers or repost");
+        BlackBoxCore.binder=server;
+        client.cancelAllForCaller();
+        assert nm.rows.size()==3;
+        Object a=new Object();
+        BackgroundProbe.transition(a,true);BackgroundProbe.transition(a,false);
+        client.enqueueNotificationWithTag(19,"secretRecord",new Notification());
+        SystemClock.now+=6668;
+        BackgroundProbe.transition(a,true);client.cancelNotificationWithTag(19,"secretRecord");
+        String log="";
+        for(int i=0;i<200;i++){
+            Thread.sleep(10);
+            log=NotificationChecks.diagnostics(BlackBoxCore.getContext());
+            if(log.contains("+6668ms")) break;
+        }
+        String seq=log.lines().filter(x->x.contains("+6668ms")).findFirst().orElseThrow().split(" ")[5];
+        assert log.lines().anyMatch(x->x.contains("submit_stopped") && x.endsWith(" "+seq)):log;
+        assert log.lines().anyMatch(x->x.contains("cancel_started") && x.endsWith(" "+seq)):log;
+        assert !log.contains("secretRecord") && !log.contains("privateGroup");
+        pass("same request links stopped post to started cancel after 6668ms, no tags logged");
     }
 
     static class Timer extends ScheduledThreadPoolExecutor {
@@ -640,7 +705,7 @@ public final class NotificationTests {
         pass("verified foreground resume replaces queued retry once without resetting failure budget");
     }
     public static void main(String[] args)throws Exception {
-        try { rows();connections();warmups(); } catch(Throwable t){t.printStackTrace();System.exit(1);}
+        try { rows();queries();connections();warmups(); } catch(Throwable t){t.printStackTrace();System.exit(1);}
         System.exit(0);
     }
 }

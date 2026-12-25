@@ -99,6 +99,17 @@ public class INotificationManagerProxy extends BinderInvocationStub {
         }
     }
 
+    @ProxyMethod("getAppActiveNotifications")
+    public static class GetAppActiveNotifications extends MethodHook {
+        @Override protected Object hook(Object who, Method method, Object[] args) {
+            Object rows = BNotificationManager.get().activeRows();
+            if (ParceledListSliceCompat.isReturnParceledListSlice(method))
+                return ParceledListSliceCompat.isParceledListSlice(rows) ? rows :
+                        ParceledListSliceCompat.create(java.util.Collections.emptyList());
+            return null;
+        }
+    }
+
     // Never forward a guest cancelAll as a host-wide Android cancellation.
     @ProxyMethod("cancelAllNotifications")
     public static class CancelAllForCaller extends MethodHook {

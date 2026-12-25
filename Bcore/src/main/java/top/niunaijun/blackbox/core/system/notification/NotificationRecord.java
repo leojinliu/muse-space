@@ -13,6 +13,10 @@ public class NotificationRecord {
     // row key as recent. Never persist the key, tag, package, user or Android id.
     final java.util.LinkedHashMap<android.util.Pair<String,Integer>,NotificationChecks.Submission> timing =
             new java.util.LinkedHashMap<>();
+    // Bounded reverse mapping for the guest's active-row query only. No
+    // Notification objects, message data, persistence or diagnostic output.
+    final java.util.LinkedHashMap<android.util.Pair<String,Integer>,android.util.Pair<String,String>> names =
+            new java.util.LinkedHashMap<>();
     // Cover immediate cancelAll before a newly submitted row appears in Android's snapshot.
     final LinkedHashSet<android.util.Pair<String,Integer>> recent = new LinkedHashSet<>();
 }

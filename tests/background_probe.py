@@ -31,7 +31,7 @@ class Intent {
  String action,pkg; Intent target; Component component; Map<String,Object> fields=new HashMap<>();
  Intent(String action){this.action=action;}
  void setExtrasClassLoader(Object o){} void setPackage(String s){pkg=s;}
- String getAction(){return action;} String getPackage(){return pkg;} Component getComponent(){return component;}
+ int getFlags(){return 19;} String getAction(){return action;} String getPackage(){return pkg;} Component getComponent(){return component;}
  void putExtra(String s,Object v){fields.put(s,v);}
  Intent getParcelableExtra(String s){return (Intent)fields.get(s);}
  int getIntExtra(String s,int d){return fields.get(s) instanceof Integer i?i:d;}
@@ -43,7 +43,11 @@ class Context {
  Object getClassLoader(){return null;}
  void sendBroadcast(Intent i){broadcasts++;out=i;}
 }
-class PendingResultData {PendingResultData(Object p){}}
+class PendingResultData {PendingResultData(Object p){}
+ static int ack;
+ static boolean finishFiltered(int code,String data,Bundle extras,boolean sticky,Object token,int user,int flags){
+  assert code==17 && token instanceof Delegate && user==4 && flags==19;ack++;return true;
+ }}
 class BroadcastReceiver {
  class PendingResult {void finish(){}}
  PendingResult goAsync(){return new PendingResult();}
@@ -66,7 +70,7 @@ class BRIIntentReceiver {
  static BRIIntentReceiver get(Object o){return new BRIIntentReceiver();}
  void performReceive(Intent i,int r,String s,Bundle b,boolean ordered,boolean sticky,int user){deliveries++;}
 }
-class Delegate {
+class Delegate { Object asBinder(){return this;}
  String TAG="";Object mIntentReceiver=new Object();
  void receive(Intent i)throws Exception{performReceive(i,0,null,null,false,false,0);}
 '''+perform.replace('NotificationChecks.Client.','Client.')+'''
@@ -106,7 +110,13 @@ class Run {
         receiver.onReceive(ctx,ctx.out);assert ctx.broadcasts==1 && BlackBoxCore.manifests==2;
         client.receive(ctx.out);assert BRIIntentReceiver.deliveries==2;
         System.out.println("PASS one dispatch per proxy receive, no recursive push, explicit dynamic copy");
-        BActivityThread.user=8;client.receive(shadow);BActivityThread.user=7;
+        BActivityThread.user=8;PendingResultData.ack=0;client.receive(shadow);
+        assert PendingResultData.ack==0;
+        client.performReceive(shadow,17,null,null,true,false,4);
+        assert PendingResultData.ack==1 && BRIIntentReceiver.deliveries==2 &&
+                events.get(events.size()-1)==Client.push_filtered_finished;
+        BActivityThread.user=7;
+        System.out.println("PASS only blocked ordered delivery acknowledged once");
         target.component=new Component("other");client.receive(shadow);
         target.component=new Component("client");target.setPackage("other");client.receive(shadow);
         target.setPackage("client");shadow.fields.remove("_B_|_user_id_");BActivityThread.user=0;

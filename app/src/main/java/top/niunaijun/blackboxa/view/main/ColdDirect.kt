@@ -55,6 +55,8 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
             private set
         var postCheck = 0
             private set
+        var rowRestarted = false
+            private set
         var seenBeforeInput = false
             private set
         var outcome = "begin_setup"
@@ -185,6 +187,14 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                                 52 -> "node_id_replaced"
                                 53 -> "node_unassigned"
                                 54 -> "node_state"
+                                55 -> "resume_row_timeout"
+                                56 -> "row_missing"
+                                57 -> "tag_malformed"
+                                58 -> "page_multiple"
+                                59 -> "page_unsafe"
+                                60 -> "tag_duplicate"
+                                61 -> "label_duplicate"
+                                62 -> "row_oversize"
                                 else -> when (stopKind) {
                                     1 -> "input"
                                     2 -> "window_left"
@@ -231,6 +241,7 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                         }) && (peerLife == null || peerLife == life) &&
                         DualLife.inspect(app,life) == DualLife.State.HELD)
                     if (m.what == DualWatch.COLD_READY && challenge == null) {
+                        rowRestarted = grant.extra != null && r.getInt("rowRestart",0) == 1
                         timeline.mark("ready_received")
                         if (staged) {
                             first = r.getLong("first",-1L)

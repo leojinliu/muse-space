@@ -104,7 +104,7 @@ public class Replay {
 """+body('pm/BPackageManagerService','public Event pushSignerStatus(').replace('android.os.Build.VERSION.SDK_INT','api').replace("android.content.pm.Signature","String")+"""
   List<ResolveInfo> queryBroadcastReceivers(Intent i,int flags,String type,int user){return rows;}
  }
- static class PendingResultData {PendingResultData build(){return this;}void finish(){}}
+ static class PendingResultData {static int finishes;PendingResultData build(){return this;}void finish(){finishes++;}}
  static class ReceiverData {Intent intent; ActivityInfo activityInfo; PendingResultData data;}
  static class Binder {static int caller=100;static int getCallingPid(){return caller;}}
  static class ProcessRecord {
@@ -143,7 +143,7 @@ public class Replay {
   }
 """+pm('public void onProcessDie(')+pm('public ProcessRecord findProcessByPid(')+pm('public ProcessRecord findProcessRecord(')+pm('boolean prepareTokenProcess(')+pm('boolean preparePushProcess(')+"""
  }
- static class BroadcastManager {void sendBroadcast(PendingResultData d){}}
+ static class BroadcastManager {static int sends;void sendBroadcast(PendingResultData d){sends++;}}
  BroadcastManager mBroadcastManager=new BroadcastManager();
 """+am('public Intent sendBroadcast(')+am('public void scheduleBroadcastReceiver(')+"""
  public static void main(String[] args)throws Exception{
@@ -278,6 +278,8 @@ public class Replay {
   r.sendBroadcast(token,null,7);
   assert provider.delivered==1 && events.contains(Event.token_queued) && events.contains(Event.token_running);
   pm.onProcessDie(provider);r.scheduleBroadcastReceiver(token,new PendingResultData(),7);
+  assert PendingResultData.finishes==4 && BroadcastManager.sends==3;
+  System.out.println("PASS no owner finishes immediately and live receivers retain async ownership");
   assert pm.starts==2 && provider.delivered==1 && main.delivered==1 && zero.delivered==0;
   System.out.println("PASS one cold provider, ordinary token dispatch, reuse and no late replay");
  }

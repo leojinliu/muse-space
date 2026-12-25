@@ -9,6 +9,9 @@ import android.app.NotificationManager;
 import android.content.Context;
 import android.graphics.drawable.Icon;
 import android.os.Binder;
+import android.os.Bundle;
+import android.os.Parcelable;
+import top.niunaijun.blackbox.utils.compat.ParceledListSliceCompat;
 import android.os.Build;
 import android.os.RemoteException;
 import android.util.Pair;
@@ -216,13 +219,16 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
     }
 
     @Override
-    public synchronized void enqueueNotificationWithTag(int id, String tag, Notification notification, int userId) {
+    public synchronized void enqueueNotificationWithTag(int id, String tag, Notification notification, int userId, int visibility) {
         ProcessRecord process = caller(userId,true);
         if (process == null) return;
         NotificationChecks.Submission observation = NotificationChecks.received(userId);
         String pkg = process.getPackageName();
         observation.origin(userId,origin(process,false,false),process.diagnosticNumber);
+        observation.visibility(userId,false,visibility);
+        String group;
         try {
+            group = notification.getGroup();
             if (Build.VERSION.SDK_INT >= 24 && !mRealNotificationManager.areNotificationsEnabled()) {
                 record(Event.app_blocked,userId);
                 return;
@@ -243,6 +249,11 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             mRealNotificationManager.notify(key, id, notification);
             NotificationRecord state = getNotificationRecord(pkg, userId);
             Pair<String,Integer> row = Pair.create(key,id);
+            state.names.remove(row);
+            if ((tag == null || tag.length() <= 1024) && (group == null || group.length() <= 1024)) {
+                state.names.put(row,Pair.create(tag,group));
+                if (state.names.size() > 256) state.names.remove(state.names.keySet().iterator().next());
+            }
             state.recent.remove(row);
             state.recent.add(row);
             if (Build.VERSION.SDK_INT >= 23 && state.recent.size() > 256)
@@ -337,8 +348,64 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         }
     }
 
+    // Filter before crossing into a guest. Keep Android's paged list transport
+    // so a set of large notifications need not fit a single Binder transaction.
     @Override
-    public synchronized void cancelNotificationWithTag(int id, String tag, int userId) {
+    @TargetApi(23)
+    public Bundle activeRows(int userId) {
+        ProcessRecord process = caller(userId);
+        if (process == null || Build.VERSION.SDK_INT < 23) return null;
+        String pkg = process.getPackageName();
+        String prefix = NotificationRoute.prefix(pkg,userId);
+        List<StatusBarNotification> result = new ArrayList<>();
+        boolean missing = false;
+        try {
+            NotificationRecord state = getNotificationRecord(pkg,userId);
+            Map<Pair<String,Integer>,Pair<String,String>> names;
+            synchronized (this) { names = new HashMap<>(state.names); }
+            StatusBarNotification[] rows = mRealNotificationManager.getActiveNotifications();
+            if (rows == null) return null;
+            for (StatusBarNotification row : rows) {
+                if (row == null || !BlackBoxCore.getHostPkg().equals(row.getPackageName())) continue;
+                String key = row.getTag();
+                if (key == null || !key.startsWith(prefix)) continue;
+                Pair<String,Integer> id = Pair.create(key,row.getId());
+                Pair<String,String> original = names.get(id);
+                Notification n = row.getNotification();
+                // Only ungrouped null tags are reversible without a mapping.
+                if (original == null && (!key.equals(prefix+"none") || n.getGroup() != null)) {
+                    missing = true;
+                    continue;
+                }
+                synchronized (this) {
+                    if (state.names.get(id) != original) continue;
+                }
+                if (original != null && n.getGroup() != null) {
+                    java.lang.reflect.Field field = Notification.class.getDeclaredField("mGroupKey");
+                    field.setAccessible(true);
+                    field.set(n,original.second);
+                }
+                if (Build.VERSION.SDK_INT >= 26 && n.getChannelId() != null &&
+                        n.getChannelId().endsWith(CHANNEL_BLACK + userId)) {
+                    BRNotificationO.get(n)._set_mChannelId(getRealChannelId(n.getChannelId()));
+                }
+                result.add(new StatusBarNotification(pkg,pkg,row.getId(),
+                        original == null ? null : original.first,process.buid,0,0,n,row.getUser(),row.getPostTime()));
+            }
+            if (caller(userId) != process) return null;
+            Bundle out = new Bundle();
+            out.putParcelable("rows",(Parcelable)ParceledListSliceCompat.create(result));
+            if (missing) NotificationChecks.process(Event.active_query_unmapped,userId,process.diagnosticNumber);
+            if (!result.isEmpty()) NotificationChecks.process(Event.active_query_matched,userId,process.diagnosticNumber);
+            return out;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            NotificationChecks.process(Event.active_query_failed,userId,process.diagnosticNumber);
+            return null;
+        }
+    }
+
+    @Override
+    public synchronized void cancelNotificationWithTag(int id, String tag, int userId, int visibility) {
         ProcessRecord process = caller(userId);
         if (process == null) return;
         String pkg = process.getPackageName();
@@ -347,10 +414,12 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             mRealNotificationManager.cancel(key,id);
             NotificationRecord state = getNotificationRecord(pkg,userId);
             Pair<String,Integer> row = Pair.create(key,id);
+            state.names.remove(row);
             boolean submittedHere = state.recent.remove(row);
             NotificationChecks.Submission observation = state.timing.remove(row);
             if (observation != null) {
                 observation.origin(userId,origin(process,true,false),process.diagnosticNumber);
+                observation.visibility(userId,true,visibility);
                 observation.cancelled(userId);
             }
             else record(submittedHere ? Event.cancel_after_submit : Event.cancelled,userId);
@@ -358,16 +427,16 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
     }
 
     @Override
-    public synchronized void cancelAllForCaller(int userId) {
+    public synchronized void cancelAllForCaller(int userId, int visibility) {
         ProcessRecord process = caller(userId);
-        if (process != null) clearRows(process.getPackageName(),userId,process);
+        if (process != null) clearRows(process.getPackageName(),userId,process,visibility);
     }
 
     public synchronized void clearRows(String pkg, int userId) {
-        clearRows(pkg,userId,null);
+        clearRows(pkg,userId,null,0);
     }
 
-    private void clearRows(String pkg, int userId, ProcessRecord process) {
+    private void clearRows(String pkg, int userId, ProcessRecord process, int visibility) {
         if (userId < 0) return;
         String prefix = NotificationRoute.prefix(pkg,userId);
         NotificationRecord state = getNotificationRecord(pkg,userId);
@@ -385,10 +454,15 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             Pair<String,Integer> row = it.next();
             try {
                 mRealNotificationManager.cancel(row.first,row.second);
+                state.names.remove(row);
                 NotificationChecks.Submission observation = state.timing.remove(row);
                 if (observation != null) {
                     if (process == null) observation.snapshot(userId,Event.cleanup_row);
-                    else observation.origin(userId,origin(process,true,true),process.diagnosticNumber);
+                    else {
+                        observation.origin(userId,origin(process,true,true),process.diagnosticNumber);
+                        observation.visibility(userId,true,visibility);
+                        observation.cancelled(userId);
+                    }
                 }
                 it.remove();
             } catch (RuntimeException failure) { failed = true; }
