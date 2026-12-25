@@ -13,16 +13,27 @@ public final class BackgroundProbe {
     private static final WeakHashMap<Object,Boolean> visible = new WeakHashMap<>();
     private static Handler main;
     private static int epoch;
+    // Binder threads only read the last aggregate lifecycle transition.
+    // No activity in this process yet is distinct from an observed stop.
+    private static volatile int visibility;
+    public static void notification(boolean cancel) {
+        int state = visibility;
+        NotificationChecks.client(cancel ?
+                (state == 0 ? Client.notify_cancel_unknown : state > 0 ? Client.notify_cancel_started : Client.notify_cancel_stopped) :
+                (state == 0 ? Client.notify_post_unknown : state > 0 ? Client.notify_post_started : Client.notify_post_stopped));
+    }
 
     public static void transition(Object activity, boolean started) {
         try {
             if (started) {
                 visible.put(activity,Boolean.TRUE);
+                visibility = 1;
                 epoch++;
                 if (main != null) main.removeCallbacksAndMessages(null);
                 return;
             }
             if (visible.remove(activity) == null || !visible.isEmpty()) return;
+            visibility = -1;
             if (main == null) main = new Handler(Looper.getMainLooper());
             int round = ++epoch;
             sample(round,15000,Client.background_15s,Client.background_delayed);

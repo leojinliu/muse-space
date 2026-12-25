@@ -159,7 +159,7 @@ final class SpaceEntrance {
         return handler.postDelayed(retry, 150L);
     }
 
-    private boolean keyboardHidden() {
+    boolean keyboardHidden() {
         android.view.WindowInsets insets = decor.getRootWindowInsets();
         return insets != null && !insets.isVisible(android.view.WindowInsets.Type.ime());
     }

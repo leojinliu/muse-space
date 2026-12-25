@@ -32,7 +32,7 @@ final class NotificationPresence {
     }
 
     // Called under the same server monitor as enqueue/cancel/clear. Limit queued work
-    // to a single initial batch and one follow-up per batch. Never capture a Notification.
+    // to one initial batch, a missing-row retry and one retention sample per row. Never capture a Notification.
     void schedule(Object lock, NotificationManager manager, NotificationRecord state,
                   Pair<String,Integer> key, NotificationChecks.Submission request, int user) {
         try {
@@ -64,6 +64,7 @@ final class NotificationPresence {
     private void sample(Object lock, NotificationManager manager,
                         LinkedHashMap<Pair<String,Integer>,Probe> batch, boolean finalCheck) {
         LinkedHashMap<Pair<String,Integer>,Probe> missing = new LinkedHashMap<>();
+        LinkedHashMap<Pair<String,Integer>,Probe> seen = new LinkedHashMap<>();
         StatusBarNotification[] rows = null;
         try { rows = manager.getActiveNotifications(); }
         catch (RuntimeException | LinkageError ignored) { }
@@ -73,10 +74,18 @@ final class NotificationPresence {
             Event result = presence(rows,key.first,key.second);
             synchronized (lock) {
                 if (probe.state.timing.get(key) != probe.request) continue;
+                if (result == Event.active) seen.put(key,probe);
                 if (result == Event.not_active && !finalCheck) missing.put(key,probe);
                 else probe.request.snapshot(probe.user,
                         finalCheck && result == Event.active ? Event.active_late : result);
             }
+        }
+        // Second snapshot near 10 s from the start of the batch. Replacements
+        // and explicit cancels invalidate the old observation, even during IPC.
+        if (!seen.isEmpty()) {
+            try {
+                worker.schedule(() -> retained(lock,manager,seen),finalCheck ? 5000 : 8500,TimeUnit.MILLISECONDS);
+            } catch (RuntimeException ignored) { retained(lock,null,seen); }
         }
         if (missing.isEmpty()) return;
         try {
@@ -87,6 +96,27 @@ final class NotificationPresence {
                     if (probe.state.timing.get(key) == probe.request)
                         probe.request.snapshot(probe.user,Event.snapshot_unavailable);
                 });
+            }
+        }
+    }
+
+    private void retained(Object lock, NotificationManager manager,
+                          LinkedHashMap<Pair<String,Integer>,Probe> seen) {
+        synchronized (lock) {
+            seen.entrySet().removeIf(e -> e.getValue().state.timing.get(e.getKey()) != e.getValue().request);
+        }
+        if (seen.isEmpty()) return;
+        StatusBarNotification[] rows = null;
+        try { if (manager != null) rows = manager.getActiveNotifications(); }
+        catch (RuntimeException | LinkageError ignored) { }
+        synchronized (lock) {
+            for (java.util.Map.Entry<Pair<String,Integer>,Probe> entry : seen.entrySet()) {
+                Pair<String,Integer> key = entry.getKey();
+                Probe probe = entry.getValue();
+                if (probe.state.timing.get(key) != probe.request) continue;
+                Event result = presence(rows,key.first,key.second);
+                probe.request.snapshot(probe.user, result == Event.active ? Event.row_still_active :
+                        result == Event.not_active ? Event.row_disappeared : Event.row_recheck_unavailable);
             }
         }
     }

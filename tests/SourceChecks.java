@@ -1892,6 +1892,45 @@ public final class SourceChecks {
         }
         android.os.Handler.advance(12000);
         assert extra.idle() && records.load(host,7,p.target.action)!=null:android.util.Log.events;
+        if(mode.startsWith("singleRefocus")){
+            var cb=g.window.getCallback();
+            var stale=g.backs.pending;
+            int actions=android.view.accessibility.AccessibilityNodeInfo.total;
+            assert stale!=null;
+            cb.dispatchTouchEvent(new android.view.MotionEvent(0));
+            android.os.Handler.advance(141);
+            g.window.decor.focus(false);cb.onWindowFocusChanged(false);
+            assert g.backs.pending==null;
+            if(mode.endsWith("Changed"))TabChecks.tree(g.window.decor,MarkChecks.item(tags[0],false));
+            if(mode.endsWith("Ime"))android.view.WindowInsets.ime=true;
+            if(mode.endsWith("Token"))g.window.decor.token=new android.os.Binder();
+            if(mode.endsWith("Callback"))g.window.setCallback(new android.view.Window.Callback(){});
+            if(mode.endsWith("Pause"))DualWatch.paused(g);
+            android.os.Handler.advance(310);
+            assert g.backs.pending==null;
+            g.window.decor.focus(true);g.window.getCallback().onWindowFocusChanged(true);
+            if(mode.endsWith("Bounce")){
+                android.os.Handler.advance(20);
+                g.window.decor.focus(false);
+                android.os.Handler.advance(180);
+                assert g.backs.pending==null;
+                g.window.decor.focus(true);
+            }
+            android.os.Handler.advance(16000);
+            boolean expect=mode.endsWith("Same")||mode.endsWith("Repeat")||mode.endsWith("Bounce");
+            assert (g.backs.pending!=null)==expect:mode;
+            if(mode.endsWith("Repeat")){
+                for(int n=0;n<3;n++){
+                    g.window.decor.focus(false);assert g.backs.pending==null;
+                    g.window.decor.focus(true);android.os.Handler.advance(100);
+                    assert g.backs.pending!=null;
+                }
+            }
+            stale.onBackInvoked();
+            assert g.parked==0 && g.nativeBack==0 && android.view.accessibility.AccessibilityNodeInfo.total==actions;
+            if(expect){g.backs.pending.onBackInvoked();assert g.parked==1;}
+            System.out.println("PASS "+mode);return;
+        }
         if(mode.startsWith("singleTap")){
             int actions=android.view.accessibility.AccessibilityNodeInfo.total;
             var stale=g.backs.pending;

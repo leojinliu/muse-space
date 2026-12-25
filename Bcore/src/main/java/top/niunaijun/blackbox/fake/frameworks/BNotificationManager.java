@@ -1,5 +1,6 @@
 package top.niunaijun.blackbox.fake.frameworks;
 
+import top.niunaijun.blackbox.core.system.notification.BackgroundProbe;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationChannelGroup;
@@ -91,6 +92,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
 
     public void enqueueNotificationWithTag(int id, String tag, Notification notification) {
         NotificationChecks.attempted();
+        BackgroundProbe.notification(false);
         try {
             serviceForCall().enqueueNotificationWithTag(id, tag, notification, BActivityThread.getUserId());
         } catch (RemoteException e) {
@@ -99,6 +101,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
     }
 
     public void cancelAllForCaller() {
+        BackgroundProbe.notification(true);
         try {
             serviceForCall().cancelAllForCaller(BActivityThread.getUserId());
         } catch (RemoteException ignored) {
@@ -107,6 +110,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
     }
 
     public void cancelNotificationWithTag(int id, String tag) {
+        BackgroundProbe.notification(true);
         try {
             serviceForCall().cancelNotificationWithTag(id, tag, BActivityThread.getUserId());
         } catch (RemoteException e) {

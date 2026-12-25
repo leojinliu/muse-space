@@ -16,7 +16,7 @@ death=m[m.index('    private void onNotificationProcessExit'):m.index('    publi
 assert 'cancelAllNotifications' in (base/'fake/service/INotificationManagerProxy.java').read_text()
 stubs={
 'android.os.Looper':'class Looper { public static Looper getMainLooper(){return null;} }',
-'android.os.Handler':'class Handler { public Handler(Looper l){} public boolean postDelayed(Runnable r,long delay){return true;} }',
+'android.os.Handler':'class Handler { public Handler(Looper l){} public void removeCallbacksAndMessages(Object key){} public boolean postDelayed(Runnable r,long delay){return true;} }',
 'android.annotation.SuppressLint':'@interface SuppressLint {String value();}',
 'android.annotation.TargetApi':'@interface TargetApi {int value();}',
 'android.os.Build':'class Build {public static class VERSION {public static int SDK_INT=37;} public static class VERSION_CODES{public static final int O=26,M=23;}}',
@@ -46,12 +46,16 @@ stubs={
  public String mGroupKey;
  public String getGroup(){return mGroupKey;}
  public long getTimeoutAfter(){return 0;}
+ public int flags,behavior;
+ public static final int FLAG_GROUP_SUMMARY=512, FLAG_ONLY_ALERT_ONCE=8, GROUP_ALERT_CHILDREN=2, GROUP_ALERT_SUMMARY=1;
+ public int getGroupAlertBehavior(){return behavior;}
  public int icon;
  public String getChannelId(){return id;}
  public android.graphics.drawable.Icon getSmallIcon(){return mSmallIcon;}
 }''',
 'android.app.NotificationChannel':'''class NotificationChannel {
  public String id, group; public int imp;
+ public static boolean quiet; public Object getSound(){return quiet ? null : this;}public boolean shouldVibrate(){return false;}
  public NotificationChannel(String s,CharSequence t,int i){id=s;imp=i;}
  public String getId(){return id;}public String getName(){return id;}public int getImportance(){return imp;}
  public void setGroup(String g){group=g;}public String getGroup(){return group;}
@@ -165,6 +169,6 @@ with TemporaryDirectory() as folder:
   namespace,cls=name.rsplit('.',1)
   (t/(cls+'.java')).write_text('package '+namespace+';\n'+imports+'\npublic '+body)
  (t/'PresenceFixture.java').write_text('package top.niunaijun.blackbox.core.system.notification; public class PresenceFixture {public static String key(String tag){return NotificationRoute.tag("com.facebook.aura",1,tag);} public static BNotificationManagerService make(java.util.concurrent.ScheduledExecutorService timer){return new BNotificationManagerService(new NotificationPresence(timer));}}')
- files=[n/(c+'.java') for c in ['BNotificationManagerService','NotificationPresence','NotificationRoute','NotificationRecord','NotificationChecks']]
+ files=[n/(c+'.java') for c in ['BackgroundProbe','BNotificationManagerService','NotificationPresence','NotificationRoute','NotificationRecord','NotificationChecks']]
  subprocess.run(['javac','-d',t,core/'NotificationKeeper.java',base/'GuestWatch.java',*files,base/'fake/frameworks/BNotificationManager.java',root/'tests/NotificationTests.java',*t.glob('*.java')],check=True)
  subprocess.run(['java','-ea','-cp',t,pkg+'.NotificationTests'],cwd=t,check=True,timeout=20)

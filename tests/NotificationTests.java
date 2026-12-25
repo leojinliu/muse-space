@@ -234,9 +234,15 @@ public final class NotificationTests {
         pass("guest entry marker even when server is missing");
         pass("missing IPC diagnostic and one pre-send reacquisition");
         assert clock.jobs.size()==2;
-        clock.advance(6);
+        clock.advance(12);
         server.enqueueNotificationWithTag(421,"one",new Notification(),1);
-        server.enqueueNotificationWithTag(421,"one",new Notification(),1);
+        Notification grouped=new Notification();
+        NotificationChannel.quiet=true;
+        grouped.mGroupKey="privateGroup";
+        grouped.behavior=Notification.GROUP_ALERT_SUMMARY;
+        grouped.flags=Notification.FLAG_ONLY_ALERT_ONCE;
+        server.enqueueNotificationWithTag(421,"one",grouped,1);
+        NotificationChannel.quiet=false;
         server.enqueueNotificationWithTag(421,"two",new Notification(),1);
         server.enqueueNotificationWithTag(421,"three",new Notification(),1);
         server.cancelNotificationWithTag(421,"three",1);
@@ -249,10 +255,12 @@ public final class NotificationTests {
         nm.cancel(key,421);
         nm.notify(key,422,new Notification());
         clock.advance(2);
-        assert clock.jobs.size()==1;
+        assert clock.jobs.size()==2;
         nm.notify(PresenceFixture.key("late"),424,new Notification());
         server.cancelNotificationWithTag(425,"withdrawn",1);
         clock.advance(4);
+        nm.cancel(PresenceFixture.key("late"),424);
+        clock.advance(5);
         assert clock.jobs.isEmpty();
         nm.noSnapshot=true;
         server.enqueueNotificationWithTag(423,"last",new Notification(),1);
@@ -271,6 +279,31 @@ public final class NotificationTests {
         assert block.lines().filter(l->l.contains("  active · ")).count()==1 :snapshot;
         assert block.lines().filter(l->l.contains("  not_active · ")).count()==1 :snapshot;
         assert block.contains("  snapshot_unavailable · ") && !block.contains(key) :snapshot;
+        assert block.contains("row_still_active") && block.contains("row_disappeared") :snapshot;
+        assert snapshot.contains("group_alert_suppressed") && snapshot.contains("post_alert_once") &&
+                snapshot.contains("channel_quiet") && !snapshot.contains("privateGroup"):snapshot;
+        pass("silent group policy and second Android snapshot distinguish disappeared from retained");
+        // After a confirmed post, invalidate its follow-up by cancelling
+        // or replacing it. A failed system query is a different observation.
+        for(int id=450;id<453;id++) server.enqueueNotificationWithTag(id,"test",new Notification(),1);
+        clock.advance(2);
+        server.cancelNotificationWithTag(450,"test",1);
+        server.enqueueNotificationWithTag(451,"test",new Notification(),1);
+        clock.advance(2);
+        nm.noSnapshot=true;
+        clock.advance(6);
+        nm.noSnapshot=false;
+        clock.advance(2);
+        for(int i=0;i<200;i++){
+            Thread.sleep(10);
+            snapshot=NotificationChecks.diagnostics(ctx);
+            if(snapshot.contains("row_recheck_unavailable") && snapshot.indexOf("row_still_active") <
+                    snapshot.indexOf("row_recheck_unavailable"))break;
+        }
+        assert snapshot.lines().filter(l->l.contains("  row_recheck_unavailable · ")).count()==1:snapshot;
+        assert snapshot.indexOf("row_still_active")>=0 &&
+                snapshot.indexOf("row_still_active")<snapshot.indexOf("row_recheck_unavailable"):snapshot;
+        pass("cancelled and replaced rows skip follow-up, unavailable distinguished from disappearance");
         NotificationChecks.process(NotificationChecks.Event.container_kill_profile,1,9);
         NotificationChecks.signal(NotificationChecks.Event.gms_exit_signal,1,12,9);
         NotificationChecks.signal(1,9,9);
@@ -292,6 +325,11 @@ public final class NotificationTests {
         NotificationChecks.client(NotificationChecks.Client.gms_bind_enter);
         NotificationChecks.identify("com.facebook.aura",52);
         NotificationChecks.client(NotificationChecks.Client.gms_bind_ready);
+        Object a1=new Object(),a2=new Object();
+        BackgroundProbe.notification(false);
+        BackgroundProbe.transition(a1,true);BackgroundProbe.transition(a2,true);
+        BackgroundProbe.transition(a1,false);BackgroundProbe.notification(true);
+        BackgroundProbe.transition(a2,false);BackgroundProbe.notification(false);BackgroundProbe.notification(true);
         for(int swipe=0;swipe<3;swipe++){
             NotificationChecks.client(NotificationChecks.Client.back_system_started);
             NotificationChecks.client(NotificationChecks.Client.back_system_cancelled);
@@ -315,6 +353,9 @@ public final class NotificationTests {
         assert snapshot.split("P52 back_system_started",-1).length==4 &&
                 snapshot.split("P52 back_system_cancelled",-1).length==4 &&
                 snapshot.split("P52 back_system_invoked",-1).length==2:snapshot;
+        assert snapshot.contains("P52 notify_post_unknown") && snapshot.contains("P52 notify_cancel_started") &&
+                snapshot.contains("P52 notify_post_stopped") && snapshot.contains("P52 notify_cancel_stopped"):snapshot;
+        pass("aggregate started/stopped and unknown at guest post and cancellation");
         pass("successive gesture starts, cancels and commit remain distinct");
         assert snapshot.contains("Push checks") && snapshot.contains("P53 gms_bind_enter") &&
                 !snapshot.contains("P53 push_receiver") && !snapshot.contains("P52 gms_bind_ready"):snapshot;
@@ -337,6 +378,8 @@ public final class NotificationTests {
         }
         assert snapshot.contains("P52 registration_release_fast") && snapshot.contains("P52 activity_stopped") &&
                 snapshot.contains("P52 push_receiver") && snapshot.contains("P52 back_system_invoked");
+        assert snapshot.contains("P53 gms_bind_enter") :snapshot;
+        pass("early provider marker survives a full round of four registration traces");
         pass("bind churn and repeated swipes preserve delivery, lifecycle and prior gesture");
         var first=new Notification();var again=new Notification();var peer=new Notification();
         first.mGroupKey=again.mGroupKey=peer.mGroupKey="shared-private-group";

@@ -475,8 +475,10 @@ public final class DualWatch {
         }
         @Override public void onWindowFocusChanged(boolean focus) {
             if (focus && guard == this && claimedAt != 0L) age("window_focus");
+            TabProbe.Landing lost = null;
             if (!focus) {
-                if (entrance != null && entrance.snapshot() != null) {
+                if ((guard == this || landingGuard == this) && entrance != null && entrance.snapshot() != null) {
+                    if (installed()) lost = entrance.snapshot();
                     NotificationChecks.client(Client.back_focus_lost);
                     rememberRoot();
                 }
@@ -488,6 +490,22 @@ public final class DualWatch {
                 endSeries();
             }
             super.onWindowFocusChanged(focus);
+            // A transient overlay need not cause onPause/onResume. Wait for
+            // the original decor to regain focus without retaining input authority.
+            if (lost != null && parked == lost && resumed && resume == ticket &&
+                    guard == null && landingGuard == null && backOnly == null && owner != null &&
+                    android.os.Build.VERSION.SDK_INT >= 34) {
+                try {
+                    Activity a = owner.get();
+                    if (a != null && sameWindow(a) && initialToken != null && initialToken == lost.token &&
+                            original.getCallback() == delegate && a.isTaskRoot()) {
+                        InputGuard snapshot = new InputGuard(original,ticket);
+                        snapshot.parkedResume = lost;
+                        backOnly = new ParkedBack(a,snapshot,a.getTaskId(),BActivityThread.getUserId(),true);
+                        backOnly.awaitFocus();
+                    }
+                } catch (RuntimeException | LinkageError ignored) { }
+            }
             // A focus callback may itself synchronously restore the delegate.
             if (focus && guard == this && owner != null) restoreDelegate(owner.get(), true);
         }
@@ -624,33 +642,68 @@ public final class DualWatch {
                     old.sameWindow(activity) && tree.isAlive() && old.initialDecor.isAttachedToWindow() &&
                     replacement != null && replacement == old.original.getCallback();
         }
+        boolean listening, waiting, refocusing;
+        void listen() {
+            if (!listening) {
+                tree.addOnWindowFocusChangeListener(this);
+                listening = true;
+            }
+        }
+        void awaitFocus() {
+            try {
+                if (!current() || !activity.isTaskRoot()) { close(); return; }
+                refocusing = waiting = true;
+                probe.removeCallbacks(this);
+                door.clearLanding();
+                listen();
+            } catch (RuntimeException | LinkageError ignored) { close(); }
+        }
         @Override public void onWindowFocusChanged(boolean focused) {
-            if (!focused) close();
+            if (backOnly != this) return;
+            if (!focused) {
+                if (door.armed()) {
+                    NotificationChecks.client(Client.back_focus_lost);
+                    rememberRoot();
+                }
+                awaitFocus();
+            } else if (waiting) {
+                waiting = false;
+                attempts = 0;
+                NotificationChecks.client(Client.back_focus_return);
+                if (!probe.postDelayed(this,48)) close();
+            }
         }
         @Override public void run() {
-            if (backOnly != this) return;
+            if (backOnly != this || waiting) return;
             try {
                 if (current()) {
                     if (!activity.hasWindowFocus() || !old.initialDecor.hasWindowFocus()) {
                         if (++attempts < 5 && probe.postDelayed(this,80)) return;
-                    } else if (old.parkedResume.matches(activity,old.initialDecor,this::current)) {
-                        tree.addOnWindowFocusChangeListener(this);
+                    } else if ((!refocusing || (activity.isTaskRoot() && door.keyboardHidden())) &&
+                            old.parkedResume.matches(activity,old.initialDecor,this::current) &&
+                            current() && !waiting && activity.hasWindowFocus() && old.initialDecor.hasWindowFocus()) {
+                        listen();
                         door.selected(old.parkedResume,true);
                         if (door.armed()) {
-                            NotificationChecks.client(passive ? Client.back_resume_ready : Client.back_rearmed);
+                            if (refocusing && parked == old.parkedResume) parked = null;
+                            NotificationChecks.client(refocusing ? Client.back_focus_restored :
+                                    passive ? Client.back_resume_ready : Client.back_rearmed);
                             return;
                         }
                     }
                 }
             } catch (Exception | LinkageError ignored) { }
-            NotificationChecks.client(passive ? Client.back_resume_mismatch : Client.back_unconfirmed);
+            if (backOnly != this || waiting) return;
+            if (refocusing && parked == old.parkedResume) parked = null;
+            NotificationChecks.client(refocusing ? Client.back_focus_mismatch :
+                    passive ? Client.back_resume_mismatch : Client.back_unconfirmed);
             close();
         }
         void close() {
             if (backOnly != this) return;
             backOnly = null;
             probe.removeCallbacks(this);
-            if (tree.isAlive()) tree.removeOnWindowFocusChangeListener(this);
+            if (listening && tree.isAlive()) tree.removeOnWindowFocusChangeListener(this);
             door.close();
         }
     }

@@ -238,6 +238,7 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                 observation.snapshot(userId,scopeGroup(notification,pkg,userId) ? Event.group_scoped : Event.group_scope_failed);
             if (Build.VERSION.SDK_INT >= 26 && notification.getTimeoutAfter() > 0 && notification.getTimeoutAfter() <= 10000)
                 observation.snapshot(userId,Event.post_timeout_short);
+            if (Build.VERSION.SDK_INT >= 26) alertPolicy(notification,observation,userId);
             sanitizeSmallIcon(notification);
             mRealNotificationManager.notify(key, id, notification);
             NotificationRecord state = getNotificationRecord(pkg, userId);
@@ -256,6 +257,20 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         } catch (RuntimeException | LinkageError failure) {
             record(Event.submit_failed,userId);
         }
+    }
+
+    // Observe Android alert policy without accessing the message, changing
+    // channel settings, or treating a silent row as a failed post.
+    @TargetApi(26)
+    private static void alertPolicy(Notification n, NotificationChecks.Submission request, int user) {
+        try {
+            if ((n.flags & Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+                request.snapshot(user,Event.post_alert_once);
+            if (n.getGroup() == null) return;
+            boolean summary = (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
+            if (n.getGroupAlertBehavior() == (summary ? Notification.GROUP_ALERT_CHILDREN : Notification.GROUP_ALERT_SUMMARY))
+                request.snapshot(user,Event.group_alert_suppressed);
+        } catch (RuntimeException | LinkageError ignored) { }
     }
 
     @TargetApi(26)
@@ -278,6 +293,10 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             observation.importance = channel.getImportance();
             if (observation.importance == NotificationManager.IMPORTANCE_NONE ||
                     groupBlocked(channel)) { record(Event.channel_blocked,userId); return false; }
+            try {
+                if (channel.getSound() == null && !channel.shouldVibrate())
+                    observation.snapshot(userId,Event.channel_quiet);
+            } catch (RuntimeException | LinkageError ignored) { }
             if (fields._check_mChannelId() == null) { record(Event.channel_failed,userId); return false; }
             fields._set_mChannelId(id);
             if (!id.equals(notification.getChannelId())) { record(Event.channel_failed,userId); return false; }

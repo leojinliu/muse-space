@@ -44,7 +44,9 @@ public final class NotificationChecks {
         cancel_all_main, cancel_all_worker, cancel_all_provider, cancel_all_other,
         cleanup_row, group_scope_failed, group_scoped, post_timeout_short,
         gms_kill_rss_small, gms_kill_rss_medium, gms_kill_rss_large, gms_kill_rss_unknown,
-        gms_anr_first_minute, gms_anr_later
+        gms_anr_first_minute, gms_anr_later,
+        row_still_active, row_disappeared, row_recheck_unavailable,
+        channel_quiet, post_alert_once, group_alert_suppressed
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -287,12 +289,15 @@ public final class NotificationChecks {
         back_system_started, back_system_cancelled, back_attached, back_focus_lost,
         back_wait_link, back_link_lost, back_link_pending, back_link_changed,
         back_window_changed, back_guard_rejected,
-        registration_release_fast, registration_release_later
+        registration_release_fast, registration_release_later,
+        back_focus_return, back_focus_restored, back_focus_mismatch,
+        notify_post_started, notify_post_stopped, notify_post_unknown,
+        notify_cancel_started, notify_cancel_stopped, notify_cancel_unknown
     }
     private static volatile int clientProcess, providerProcess;
     // Independent quotas: routine binds and swipes must not evict a rare delivery.
     private enum Ring {
-        GUEST("notification-guest-v1","Guest",48), PUSH("notification-push-v1","Push",48),
+        GUEST("notification-guest-v1","Guest",48), PUSH("notification-push-v1","Push",128),
         BACK("notification-back-v1","Back",128), DELIVERY("notification-delivery-v1","Delivery",48);
         final String file, title;
         final int cap;
