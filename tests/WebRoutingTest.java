@@ -98,6 +98,17 @@ public class WebRoutingTest extends Instrumentation {
             Intent.class,String.class,IBinder.class,String.class,int.class,int.class,Object.class,Bundle.class);
         handler=handler(null);
         test("generic virtual handler yields to Android",view(URL),true);
+        handler=new ResolveInfo();
+        test("profile without visible activity opens browser",view("https://www.example.nz"),true);
+        retry("incomplete match with browser restriction",view(URL).addFlags(NON_BROWSER),-91);
+        handler=handler("example.invalid");
+        handler.activityInfo.name=null;
+        test("virtual activity missing name",view(URL),true);
+        handler.activityInfo.name="Viewer";handler.activityInfo.packageName="";
+        test("virtual activity missing package",view(URL),true);
+        handler=handler("example.invalid");handler.filter=null;
+        test("real component with missing filter stays private",view(URL),false);
+        handler=handler(null);
         test("browsable article",view(URL).addCategory(Intent.CATEGORY_BROWSABLE),true);
         test("HTTP article",view("http://docs.example.invalid/news"),true);
         test("clear top article",view(URL).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),true);

@@ -150,7 +150,7 @@ stubs = {
  }
 }""",
 "android.os.IBinder": "interface IBinder { interface DeathRecipient {void binderDied();} void linkToDeath(DeathRecipient d,int flags) throws RemoteException; boolean unlinkToDeath(DeathRecipient d,int flags); boolean isBinderAlive(); boolean pingBinder(); }",
-"android.os.Binder": "class Binder implements IBinder {public DeathRecipient watch; public void linkToDeath(DeathRecipient d,int flags){assert watch==null;watch=d;} public boolean unlinkToDeath(DeathRecipient d,int flags){assert d==watch;watch=null;return true;} public boolean live=true,responding=true; public boolean pingBinder(){return live&&responding;} public boolean isBinderAlive(){return live;}}",
+"android.os.Binder": "class Binder implements IBinder {public DeathRecipient watch; final java.util.LinkedHashSet<DeathRecipient> listeners=new java.util.LinkedHashSet<>(); public void linkToDeath(DeathRecipient d,int flags){boolean added=listeners.add(d);assert added;watch=d;} public boolean unlinkToDeath(DeathRecipient d,int flags){boolean removed=listeners.remove(d);assert removed;watch=listeners.isEmpty()?null:listeners.getLast();return removed;} public boolean live=true,responding=true; public boolean pingBinder(){return live&&responding;} public boolean isBinderAlive(){return live;}}",
 "android.os.Looper": "class Looper {static final Looper MAIN=new Looper(); public static Looper myLooper(){return MAIN;} public static Looper getMainLooper(){return MAIN;}}",
 "android.os.Build": "class Build {public static class VERSION_CODES {public static final int O=26, UPSIDE_DOWN_CAKE=34;} public static class VERSION { public static int SDK_INT=35; }}",
 "android.os.Handler": """class Handler extends Binder {
@@ -1717,7 +1717,7 @@ class Rewrite {
             folder=t/mode;folder.mkdir()
             run_source(folder,mode,"SourceChecks")
             if mode=="singleSeed":
-                for fail in ("Layout","Refused","HandoffClean","HandoffLost","HandoffWarm","HandoffLive",
+                for fail in ("CachedVisible","CachedStopped","CachedRace","CachedLive","Layout","Refused","HandoffClean","HandoffLost","HandoffWarm","HandoffLive",
                              "HandoffTag","HandoffDocument","HandoffEndpoint","HandoffLife","HandoffBoot","HandoffRevoke"):
                     copy=t/("first"+fail)
                     shutil.copytree(folder,copy)
@@ -1752,6 +1752,9 @@ class Rewrite {
             folder=t/case; folder.mkdir()
             run_source(folder,case,"SourceChecks")
             if case=="growthSeed":
+                copy=t/"growthCrash"
+                shutil.copytree(folder,copy)
+                run_source(copy,"growthCrash","SourceChecks")
                 run_source(folder,"growthBoot","SourceChecks")
         for first in ("firstNormal","firstKept","firstTakeover","firstRevoke","firstMissing","firstRetry","firstRetryInput","captureLimits","firstSeed"):
             dest=t/first;dest.mkdir()

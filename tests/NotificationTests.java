@@ -42,6 +42,32 @@ public final class NotificationTests {
         assert safe.contains("N91 +2300ms level4") && !safe.contains("private") && !safe.contains("N92"):safe;
         java.nio.file.Files.write(file.toPath(),oldLog);
         pass("unrecognized notification details rejected");
+        // Replay a full buffer including a crash and a request, then append churn.
+        try(var out=new java.io.DataOutputStream(new java.io.FileOutputStream(file))){
+            out.writeInt(160);
+            for(int j=0;j<160;j++){
+                out.writeLong(-System.currentTimeMillis());
+                out.writeUTF(switch(j){
+                    case 0 -> "main_ended/abcdef/P71";
+                    case 1 -> "exit_native/abcdef/P71";
+                    case 2 -> "native_worker_thread/abcdef/P71";
+                    case 3 -> "submitted/abcdef/N31 +4ms level4";
+                    default -> "gms_started/abcdef/P72";
+                });
+            }
+        }
+        NotificationChecks.process(NotificationChecks.Event.gms_ended,1,73);
+        String burst="";
+        for(int j=0;j<200;j++){
+            Thread.sleep(10);
+            burst=NotificationChecks.diagnostics(ctx);
+            if(burst.contains("P73")) break;
+        }
+        assert burst.contains("P73") && burst.contains("main_ended") && burst.contains("exit_native") &&
+                burst.contains("native_worker_thread") && burst.contains("N31 +4ms level4");
+        assert burst.lines().filter(row->row.contains("gms_started")).count()==155;
+        java.nio.file.Files.write(file.toPath(),oldLog);
+        pass("provider turnover preserves main exit evidence and requests within 160 rows");
         NotificationChecks.record(NotificationChecks.Event.disconnected);
         NotificationChecks.record(NotificationChecks.Event.cancel_failed);
         for(int i=0;i<100;i++){

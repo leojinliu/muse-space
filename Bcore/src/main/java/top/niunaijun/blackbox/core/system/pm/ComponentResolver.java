@@ -478,6 +478,9 @@ public class ComponentResolver {
             }
             ActivityInfo ai =
                     PackageManagerCompat.generateActivityInfo(activity, mFlags, ps.readUserState(userId), userId);
+            // The global filter index also covers packages absent in this profile.
+            if (ai == null || ai.packageName == null || ai.packageName.isEmpty() ||
+                    ai.name == null || ai.name.isEmpty()) return null;
 
             final ResolveInfo res = new ResolveInfo();
             res.activityInfo = ai;

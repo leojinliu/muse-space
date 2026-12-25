@@ -33,7 +33,7 @@ public final class ShareLaunch {
         grants_none, grants_outer, grants_inner, grants_both, grants_unknown,
         denied_caller, denied_attribution, denied_uri, denied_component,
         denied_user, denied_options, denied_other,
-        text_preview_removed, text_grants_removed, share_original, web_request, web_targeted, web_system, web_preserved,
+        text_preview_removed, text_grants_removed, share_original, web_request, web_targeted, web_system, web_preserved, web_missing_target,
         web_result, web_type, web_flags, web_identifier, web_category, web_local,
         web_internal, web_auth, web_encoding, web_changed, web_unknown, web_compat_flags, web_public_post, web_virtual_rejected,
         web_non_browser, web_default_only, web_both_required, web_no_match, web_browser_retry

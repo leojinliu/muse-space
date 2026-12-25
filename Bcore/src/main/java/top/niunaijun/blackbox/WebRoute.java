@@ -147,7 +147,15 @@ public final class WebRoute {
                 ShareLaunch.webReason(intent,Stage.web_public_post);
                 return true;
             }
-            if (match == null || match.activityInfo == null || match.filter == null) return false;
+            // Only eligible implicit articles reach this method. An empty
+            // resolution from another profile cannot supply a component.
+            if (match == null || match.activityInfo == null || match.activityInfo.packageName == null ||
+                    match.activityInfo.packageName.isEmpty() || match.activityInfo.name == null ||
+                    match.activityInfo.name.isEmpty()) {
+                ShareLaunch.webReason(intent,Stage.web_missing_target);
+                return true;
+            }
+            if (match.filter == null) return false;
             IntentFilter f = match.filter;
             if (!f.hasDataScheme(uri.getScheme()) ||
                     f.countDataPaths() != 0 || f.countDataSchemeSpecificParts() != 0) return false;

@@ -1801,6 +1801,42 @@ public final class SourceChecks {
             if(grew)TabChecks.tree(g.window.decor,second,MarkChecks.item(tags[0],true));
             else TabChecks.tree(g.window.decor,MarkChecks.page(),MarkChecks.item(tags[0],true));
         }
+        if(mode.startsWith("singleBootCached")){
+            android.os.Handler.advance(1200);
+            g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+            assert extra.idle() && extra.reportForHelp().contains("target_seen_before_input");
+            if(!mode.endsWith("Visible"))DualWatch.event(g,DualWatch.STOPPED);
+            Field map=SpaceSessions.class.getDeclaredField("sessions");map.setAccessible(true);
+            Map<?,?> cache=(Map<?,?>)map.get(null);
+            Object session=cache.get(p.target.action);
+            Field st=session.getClass().getDeclaredField("state");st.setAccessible(true);
+            DualState state=(DualState)st.get(session);
+            var endpoint=(android.os.Binder)state.instance;
+            var signal=endpoint.watch;
+            assert signal!=null : "lost death recipient after input";
+            assert am.tasks.remove(card);
+            if(mode.endsWith("Live")){
+                assert start(p.target).finished;
+                assert cache.get(p.target.action)==session && Activity.launched.size()==1 && am.moved.isEmpty();
+                System.out.println("PASS a missing card with a live root never authorizes a duplicate");
+                return;
+            }
+            endpoint.live=false;
+            if(!mode.endsWith("Race")){
+                signal.binderDied();signal.binderDied();
+                android.os.Handler.advance(8);
+                assert !cache.containsKey(p.target.action) && endpoint.watch==null;
+                assert extra.reportForHelp().contains("root_binder_died");
+            }
+            assert Activity.launched.size()==1 && records.load(host,7,p.target.action).valid(host);
+            assert start(p.target).finished && Activity.launched.size()==2 : extra.recentChecks();
+            Object fresh=cache.get(p.target.action);
+            signal.binderDied();android.os.Handler.advance(10);
+            assert fresh!=null && fresh!=session && fresh==cache.get(p.target.action);
+            assert !doc.key.equals(Activity.launched.get(1).key) && am.moved.isEmpty() && card.removals==0;
+            assert AlertDialog.prompts==0 && Activity.launched.size()==2;
+            System.out.println("PASS cached guest death, signed recovery on tap only "+mode);return;
+        }
         if(mode.startsWith("singleBootHandoff")){
             String kind=mode.substring("singleBootHandoff".length());
             android.os.Handler.advance(1200);
@@ -2317,7 +2353,8 @@ public final class SourceChecks {
         if(mode.equals("growthRemoval")){removalRound();return;}
         if(mode.equals("growthOrders")){orderMatrix();return;}
         MarkChecks.setup();
-        boolean boot=mode.equals("growthBoot");
+        boolean crash=mode.equals("growthCrash");
+        boolean boot=mode.equals("growthBoot") || crash;
         boolean legacy=!mode.equals("growthClean");
         if(boot)android.provider.Settings.Global.count++;
         if(legacy&&!boot){
@@ -2344,7 +2381,7 @@ public final class SourceChecks {
             assert MusePins.INSTANCE.repairOne(host,8,icon,()->true)==MusePins.Result.CHECKED;
         }
         assert MusePins.INSTANCE.candidates(host,8).size()==3;
-        for(int i:new int[]{2,0,1,0,2,1}){
+        for(int i:crash?new int[]{2,0,1}:new int[]{2,0,1,0,2,1}){
             int n=Activity.launched.size();
             var icon=icons[i];
             assert start(icon.target).finished && AlertDialog.prompts==0;
@@ -2367,9 +2404,53 @@ public final class SourceChecks {
             for(int k=0;k<3;k++)assert nodes[k].clicks==(i==k?1:0);
             nodes=tabs(g,i,3);
             TabChecks.tree(g.window.decor,nodes[2],nodes[0],nodes[1]);
+            if(crash){
+                android.os.Handler.advance(1200);
+                g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                assert extra.idle() && extra.reportForHelp().contains("target_seen_before_input");
+                if(i!=1)DualWatch.event(g,3);
+                continue;
+            }
             android.os.Handler.advance(12000);
             assert extra.idle() && records.load(host,8,icon.target.action)!=null;
             DualWatch.event(g,3);
+        }
+        if(crash){
+            Field map=SpaceSessions.class.getDeclaredField("sessions");map.setAccessible(true);
+            Map<?,?> cache=(Map<?,?>)map.get(null);
+            var signals=new android.os.IBinder.DeathRecipient[3];
+            assert cache.size()==3;
+            for(int i:new int[]{1,0,2}){
+                var old=cache.get(icons[i].target.action);
+                Field st=old.getClass().getDeclaredField("state");st.setAccessible(true);
+                var endpoint=(android.os.Binder)((DualState)st.get(old)).instance;
+                signals[i]=endpoint.watch;
+                assert signals[i]!=null;
+                endpoint.live=false;
+                signals[i].binderDied();
+            }
+            am.tasks.removeIf(card->card.info.taskId>=91 && card.info.taskId<=93);
+            android.os.Handler.advance(10);
+            assert cache.isEmpty() && Activity.launched.size()==3 && am.moved.isEmpty();
+            for(int i:new int[]{1,2,0}){
+                int n=Activity.launched.size();
+                assert start(icons[i].target).finished && Activity.launched.size()==n+1 : extra.recentChecks();
+                var doc=Activity.launched.get(n);
+                assert doc.watch==1 && Activity.launched.stream().filter(it->it.key.equals(doc.key)).count()==1;
+                var g=new AuraMainActivity();g.task=121+i;
+                var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
+                DualWatch.attach(g.task,BlackBoxCore.observer,doc.key,true);
+                var nodes=tabs(g,-1,3);
+                DualWatch.event(g,1);DualWatch.event(g,2);android.os.Handler.advance(1350);
+                for(int k=0;k<3;k++)assert nodes[k].clicks==(i==k?1:0);
+                tabs(g,i,3);android.os.Handler.advance(12000);DualWatch.event(g,3);
+                signals[i].binderDied();android.os.Handler.advance(10);
+                assert cache.containsKey(icons[i].target.action) && extra.idle();
+            }
+            assert AlertDialog.prompts==0 && cache.size()==3 && am.moved.isEmpty();
+            assert DualLedger.read(host,0).id.equals(prior) && DualLedger.read(host,1).user==7;
+            System.out.println("PASS three cached roots die after input, next taps reopen exact pins, preserve other profile");
+            return;
         }
         assert android.view.accessibility.AccessibilityNodeInfo.total==3;
         assert am.moved.size()==3 && AlertDialog.prompts==0;

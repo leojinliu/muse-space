@@ -121,6 +121,7 @@ internal object SpaceSessions {
             s.task(host) != null && proof.user == user && proof.source == source && proof.valid(host))
         check(DualRelay.publish(CHANNEL,user,source,null))
         if (recent === s) recent = null
+        s.stopWatching()
         sessions.remove(source)
         return true
     }
@@ -144,20 +145,26 @@ internal object SpaceSessions {
         private var attempt = 0L
 
         private var death: GuestWatch? = null
-        private fun watchAttempt() {
-            if (death != null || pending !== this) return
+        // An input event ends page verification, not ownership of the root.
+        // Keep the recipient while the document is cached, including while parked.
+        fun watchRoot() {
+            if (death != null || sessions[source] !== this) return
             val endpoint = state.instance as? IBinder ?: return
             val process = state.process as? IBinder ?: return
-            val epoch = attempt
             death = GuestWatch.start(endpoint, { main.postDelayed(it,0L) }) {
-                if (pending === this && sessions[source] === this && epoch == attempt &&
-                        state.instance === endpoint && state.process === process && !endpoint.isBinderAlive) {
-                    guestDeath()
-                    finish(false)
-                    // Leave saved proof intact. Only a fresh focused tap can authorize recovery.
+                if (sessions[source] === this && state.instance === endpoint &&
+                        state.process === process && !endpoint.isBinderAlive) {
+                    if (pending === this) guestDeath() else detail("root_binder_died")
+                    // No launch from a death callback. The next explicit tap
+                    // still needs a valid owner, lifetime, document and grant.
                     discard()
                 }
             }
+        }
+
+        fun stopWatching() {
+            death?.close()
+            death = null
         }
 
         fun guestDeath() {
@@ -185,7 +192,7 @@ internal object SpaceSessions {
             check(pending == null)
             pending = this
             val current = ++attempt
-            watchAttempt()
+            watchRoot()
             note(if (ticket != null) "resume" else if (grant != null) "launch" else "remember")
             main.postDelayed({
                 if (pending === this && current == attempt) {
@@ -197,8 +204,6 @@ internal object SpaceSessions {
 
         fun finish(success: Boolean) {
             if (pending !== this) return
-            death?.close()
-            death = null
             val learning = enroll != null
             val first = grant is FirstPage
             if (grant != null) {
@@ -311,8 +316,8 @@ internal object SpaceSessions {
                 }
                 val event = state.accept(message.what,message.arg1,message.arg2,
                     message.data.getBinder("process"),message.data.getBinder("instance"),null)
+                if (event == "created" || event == "resumed" || event == "restored") watchRoot()
                 if (pending === this && Build.VERSION.SDK_INT >= 34) {
-                    if (event == "created" || event == "resumed" || event == "restored") watchAttempt()
                     if (event == "resumed" || event == "restored") {
                         if (observing) note("resumed_again")
                         try { observe(message.data.getBinder("resume")) } catch (_: Exception) {
@@ -337,6 +342,7 @@ internal object SpaceSessions {
 
         fun discard() {
             if (sessions[source] !== this) return
+            stopWatching()
             finish(false)
             if (recent === this) recent = null
             sessions.remove(source)
@@ -417,6 +423,7 @@ internal object SpaceSessions {
         if (recent?.user == user) recent = null
         val cleared = Build.VERSION.SDK_INT < 34 || SessionRecovery.clear(BlackBoxCore.getContext(),user)
         val ok = DualRelay.publish(CHANNEL,user,"clear-sessions",null)
+        sessions.values.filter { it.user == user }.forEach { it.stopWatching() }
         sessions.entries.removeAll { it.value.user == user }
         return ok && cleared
     }
@@ -495,7 +502,8 @@ internal object SpaceSessions {
             return true
         }
         var current = sessions[source]
-        if (current != null && !current.live() && !current.state.pending()) {
+        if (current != null && current.user == user && current.state.instance is IBinder &&
+                current.state.process is IBinder && !current.live() && pending !== current) {
             detail("dead_session")
             current.discard()
             current = null
@@ -764,6 +772,7 @@ internal object SpaceSessions {
             // Keep the verified observer even if authorization changes
             // before the second check. A new tap must revalidate the grant.
             sessions[source] = s
+            s.watchRoot()
             needsObserver = false
             s.remember()
             if (!valid() || !retry.valid(host)) return true
@@ -803,6 +812,7 @@ internal object SpaceSessions {
         if (!valid()) return true
         if (needsObserver) {
             sessions[source] = s
+            s.watchRoot()
             s.remember()
         }
         if (s.state.restore(user,1,s.live())) {
@@ -921,7 +931,7 @@ private object ShortcutHistory {
         "selection_lt100", "selection_lt500", "selection_lt1800", "selection_later",
         "selection_settle", "selection_paused", "stop_retry", "stop_refused",
         "cold_settling", "cold_recheck", "selection_pending", "selection_returned",
-        "guest_died", "dead_session", "local_session", "relay_session", "stored_record", "first_pin", "observe_begin",
+        "guest_died", "root_binder_died", "dead_session", "local_session", "relay_session", "stored_record", "first_pin", "observe_begin",
         "prepare_task", "prepare_rejected", "start_activity", "start_failed", "page_check",
         "target_seen_before_input", "bring_front", "restore_failed", "wait_stop", "record_unreadable",
         "owner_replaced", "owner_gone", "config_change", "destroyed_unconfirmed",

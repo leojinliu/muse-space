@@ -10,6 +10,31 @@ public final class DualRelay {
     // Keys contain only the user and digest from the verified launcher pin.
     private final java.util.Map<String,Bundle> sessions = new java.util.HashMap<>();
 
+    // The host may be reclaimed before its guest. Keep one death recipient
+    // per guest process in the relay so a new host cannot rejoin dead roots.
+    private final java.util.Map<IBinder,GuestWatch> watches = new java.util.IdentityHashMap<>();
+
+    private synchronized void guestEnded(IBinder process) {
+        if (process.isBinderAlive()) return;
+        sessions.values().removeIf(row -> row.getBinder("process") == process);
+        releaseUnused();
+    }
+
+    private void releaseUnused() {
+        java.util.Iterator<java.util.Map.Entry<IBinder,GuestWatch>> it = watches.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.Map.Entry<IBinder,GuestWatch> watch = it.next();
+            boolean used = false;
+            for (Bundle row : sessions.values()) {
+                if (row.getBinder("process") == watch.getKey()) { used = true; break; }
+            }
+            if (!used) {
+                watch.getValue().close();
+                it.remove();
+            }
+        }
+    }
+
     private boolean setSession(int user, String source, Bundle data) {
         if (user >= 0 && "clear-sessions".equals(source) && data == null) {
             java.util.Iterator<Bundle> it = sessions.values().iterator();
@@ -30,6 +55,12 @@ public final class DualRelay {
             if (!source.equals(old.getString("icon")) && (old.getBinder("instance")==data.getBinder("instance") ||
                     key.equals(old.getString("key")))) return false;
         }
+        IBinder process = data.getBinder("process");
+        if (!watches.containsKey(process)) {
+            GuestWatch watch = GuestWatch.start(process, Runnable::run, () -> guestEnded(process));
+            if (watch != null) watches.put(process,watch);
+            if (!process.isBinderAlive()) return false;
+        }
         sessions.put(source,new Bundle(data));
         return true;
     }
@@ -40,7 +71,10 @@ public final class DualRelay {
     }
 
     public synchronized boolean set(int slot, int user, String icon, Bundle data) {
-        if (slot == 2) return setSession(user,icon,data);
+        if (slot == 2) {
+            try { return setSession(user,icon,data); }
+            finally { releaseUnused(); }
+        }
         if (slot < 0 || slot >= links.length || user < 0 || icon == null ||
                 !icon.startsWith("mt3-" + "AB".charAt(slot) + "-")) return false;
         if (data == null) {
@@ -97,7 +131,8 @@ public final class DualRelay {
         IBinder old = data.getBinder("observer");
         if (old == null || (old.isBinderAlive() && old.pingBinder())) return null;
         synchronized (this) {
-            return (slot == 2 ? sessions.get(icon) : links[slot]) == data ? new Bundle(data) : null;
+            return (slot == 2 ? sessions.get(icon) : links[slot]) == data &&
+                    live(data,"process") && live(data,"instance") ? new Bundle(data) : null;
         }
     }
 

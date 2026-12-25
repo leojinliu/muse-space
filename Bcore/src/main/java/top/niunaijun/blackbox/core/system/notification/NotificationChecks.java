@@ -101,6 +101,11 @@ public final class NotificationChecks {
         return e.detail.startsWith("N") || e.event == Event.daemon_started || e.event == Event.daemon_stopped;
     }
 
+    private static boolean mainExit(Entry e) {
+        return e.event == Event.main_ended || e.event.name().startsWith("exit_") ||
+                e.event.name().startsWith("native_");
+    }
+
     // A cancel call can succeed even when no row exists. Keep only the latest
     // request of each kind, including pending writes and history from 1.3.13.
     // Failures and delivery events retain their individual chronology.
@@ -113,14 +118,19 @@ public final class NotificationChecks {
         // never keep a stale request in preference to a newer request.
         if (entries.size() == MAX) {
             Entry drop = entries.peekFirst();
-            if (!protect(entry) && protect(drop)) {
-                int requests = 0;
+            // Rapid provider restarts must not hide a main-process crash
+            // or displace the existing delivery budget. Keep the same file cap.
+            if (protect(drop) || mainExit(drop)) {
+                int requests = 0, exits = 0;
                 Entry other = null;
                 for (Entry e : entries) {
                     if (protect(e)) requests++;
+                    else if (mainExit(e)) exits++;
                     else if (other == null) other = e;
                 }
-                if (requests <= 40 && other != null) drop = other;
+                boolean reserve = protect(drop) ? requests <= 40 && !protect(entry)
+                        : exits <= 12 && !mainExit(entry);
+                if (reserve && other != null) drop = other;
             }
             entries.removeFirstOccurrence(drop);
         }
