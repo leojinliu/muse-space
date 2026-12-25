@@ -43,6 +43,9 @@ stubs={
 'android.app.Notification':'''class Notification {
  public android.graphics.drawable.Icon mSmallIcon;
  public String id="messages", group;
+ public String mGroupKey;
+ public String getGroup(){return mGroupKey;}
+ public long getTimeoutAfter(){return 0;}
  public int icon;
  public String getChannelId(){return id;}
  public android.graphics.drawable.Icon getSmallIcon(){return mSmallIcon;}
@@ -128,7 +131,7 @@ pkg+'.pm.BPackageManagerService':'''class BPackageManagerService {
  public static boolean available=true;public static BPackageManagerService get(){return new BPackageManagerService();}
  public boolean isInstalled(String p,int u){return available;}}''',
 pkg+'.ProcessRecord':'''class ProcessRecord {
- public int userId,bpid,diagnosticNumber=1;public static boolean bad;
+ public String processName="com.facebook.aura"; public int userId,bpid,diagnosticNumber=1;public static boolean bad;
  public ProcessRecord(int u){userId=u;bpid=u;}
  public String getPackageName(){return "com.facebook.aura";}
  public ProcessRecord bActivityThread=this;private final android.os.Binder token=new android.os.Binder(); public android.os.Binder asBinder(){return token;}

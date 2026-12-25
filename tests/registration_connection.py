@@ -38,6 +38,7 @@ stubs={
  void connected(android.content.ComponentName n,android.os.IBinder b,IBinderSession session,boolean dead)throws android.os.RemoteException;
  abstract class Stub extends android.os.IBinder implements IServiceConnection {public android.os.IBinder asBinder(){return this;}}
 }''',
+'android.os.SystemClock':'class SystemClock {public static long now;public static long elapsedRealtime(){return now;}}',
 'black.android.app.BRIServiceConnectionO':'''class BRIServiceConnectionO {
  public static BRIServiceConnectionO get(Object c){throw new AssertionError("callback replay");}
  public void connected(Object n,Object b,boolean dead){}
@@ -45,7 +46,7 @@ stubs={
 'top.niunaijun.blackbox.utils.compat.BuildCompat':'class BuildCompat {public static boolean isOreo(){return true;}}',
 'top.niunaijun.blackbox.core.GmsCore':'class GmsCore {public static boolean isBlockedGmsBloatService(String p,String n){return false;}}',
 'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'''class NotificationChecks{
- public enum Client {registration_bind,registration_resolved,registration_unresolved,registration_filtered,registration_route_missing,registration_bind_error,registration_unbound,registration_callback_error,registration_dead,registration_null,registration_connected,registration_wait_5s,registration_released_pending,registration_callback_enter}
+ public enum Client {registration_bind,registration_resolved,registration_unresolved,registration_filtered,registration_route_missing,registration_bind_error,registration_unbound,registration_callback_error,registration_dead,registration_null,registration_connected,registration_wait_5s,registration_released_pending,registration_callback_enter,registration_release_fast,registration_release_later}
  public static Runnable pending; public static void afterBind(Runnable sample){pending=sample;}
  public static Client last,previous;
  public static void client(Client c){previous=last;last=c;}
@@ -134,10 +135,13 @@ public class ServiceTest {
           int n=original.calls;original.error=true;
           systemKey.connected(null,service,null,false);original.error=false;
           assert original.calls==n+1 && NotificationChecks.last==Client.registration_callback_error;
+          systemKey.connected(null,service,session,false);
+          SystemClock.now+=prior==0?60:150;
           assert (boolean)new UnbindService().hook(null,unbind,new Object[]{original});
           systemKey.connected(null,service,null,false);
           NotificationChecks.pending.run();
-          assert original.calls==n+1 && NotificationChecks.last==Client.registration_unbound;
+          assert original.calls==n+2 && NotificationChecks.last==Client.registration_unbound;
+          assert NotificationChecks.previous==(prior==0?Client.registration_release_fast:Client.registration_release_later);
        }
        assert original.recipient==null && BlackBoxCore.key==null && ServiceConnectionDelegate.getDelegate(original)==null;
        System.out.println("PASS registration "+result+" clean state, no replay");

@@ -53,6 +53,7 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     }
 
     private volatile boolean accepted, callbackSeen;
+    private volatile long callbackAt = -1;
     public void watchRegistration() {
         if (!registration || accepted) return;
         accepted = true;
@@ -69,7 +70,12 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     public void releaseRegistration() {
         if (!registration) return;
         release();
+        long start = callbackAt;
         if (accepted && !callbackSeen) NotificationChecks.client(Client.registration_released_pending);
+        else if (start >= 0) {
+            long ms = android.os.SystemClock.elapsedRealtime() - start;
+            NotificationChecks.client(ms < 100 ? Client.registration_release_fast : Client.registration_release_later);
+        }
         NotificationChecks.client(Client.registration_unbound);
     }
 
@@ -77,6 +83,8 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     // can be private. Never retry a callback after invoking its target.
     private void forwardRegistration(IBinder service, IBinderSession session, boolean dead) throws RemoteException {
         if (getDelegate(mConn.asBinder()) != this) return;
+        // Time from delivery to the framework dispatcher, not token success.
+        callbackAt = service != null && !dead ? android.os.SystemClock.elapsedRealtime() : -1;
         callbackSeen = true;
         NotificationChecks.client(Client.registration_callback_enter);
         try {
@@ -94,9 +102,11 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
             NotificationChecks.client(dead ? Client.registration_dead : service == null ?
                     Client.registration_null : Client.registration_connected);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            callbackAt = -1;
             NotificationChecks.client(Client.registration_callback_error);
             if (e.getCause() instanceof RemoteException) throw (RemoteException)e.getCause();
         } catch (RemoteException e) {
+            callbackAt = -1;
             NotificationChecks.client(Client.registration_callback_error);
             throw e;
         }

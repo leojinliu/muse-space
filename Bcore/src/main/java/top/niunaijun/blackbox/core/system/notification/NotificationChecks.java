@@ -38,7 +38,13 @@ public final class NotificationChecks {
         gms_cleanup, notify_caller_missing, notify_profile_mismatch, caller_profile_mismatch,
         lmk_report_supported, lmk_report_unsupported, lmk_report_unknown,
         gms_container_kill_attach, gms_container_kill_profile, gms_container_kill_package,
-        gms_kill_foreground, gms_kill_visible, gms_kill_background, gms_kill_cached, gms_kill_state_unknown
+        gms_kill_foreground, gms_kill_visible, gms_kill_background, gms_kill_cached, gms_kill_state_unknown,
+        post_main, post_worker, post_provider, post_other, post_reused_key,
+        cancel_one_main, cancel_one_worker, cancel_one_provider, cancel_one_other,
+        cancel_all_main, cancel_all_worker, cancel_all_provider, cancel_all_other,
+        cleanup_row, group_scope_failed, group_scoped, post_timeout_short,
+        gms_kill_rss_small, gms_kill_rss_medium, gms_kill_rss_large, gms_kill_rss_unknown,
+        gms_anr_first_minute, gms_anr_later
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -73,6 +79,10 @@ public final class NotificationChecks {
             // Keep the cancellation clock anchored to submit.
             record(event,user,number);
         }
+        void origin(int user, Event event, int process) {
+            String suffix = process > 0 && process <= 999999 ? " P" + process : "";
+            record(event,user,number + suffix);
+        }
         void cancelled(int user) { record(Event.cancel_after_submit,user,number + elapsed()); }
     }
 
@@ -87,6 +97,10 @@ public final class NotificationChecks {
         return new File(context.getNoBackupFilesDir(), "notification-checks-v1");
     }
 
+    private static boolean protect(Entry e) {
+        return e.detail.startsWith("N") || e.event == Event.daemon_started || e.event == Event.daemon_stopped;
+    }
+
     // A cancel call can succeed even when no row exists. Keep only the latest
     // request of each kind, including pending writes and history from 1.3.13.
     // Failures and delivery events retain their individual chronology.
@@ -95,7 +109,21 @@ public final class NotificationChecks {
                 entry.event == Event.resume_bound ||
                 (entry.event == Event.cancel_after_submit && entry.detail.isEmpty()))
             entries.removeIf(old -> old.event == entry.event && (old.alias.isEmpty() || old.alias.equals(entry.alias)));
-        if (entries.size() == MAX) entries.removeFirst();
+        // Keep up to 40 request and restart markers across bursts of service churn, but
+        // never keep a stale request in preference to a newer request.
+        if (entries.size() == MAX) {
+            Entry drop = entries.peekFirst();
+            if (!protect(entry) && protect(drop)) {
+                int requests = 0;
+                Entry other = null;
+                for (Entry e : entries) {
+                    if (protect(e)) requests++;
+                    else if (other == null) other = e;
+                }
+                if (requests <= 40 && other != null) drop = other;
+            }
+            entries.removeFirstOccurrence(drop);
+        }
         entries.addLast(entry);
     }
 
@@ -193,7 +221,7 @@ public final class NotificationChecks {
                 String detail = parts.length == 3 ? parts[2] : "";
                 boolean signal = (parts[0].equals("exit_signal") || parts[0].equals("gms_exit_signal")) &&
                         detail.matches("P[1-9][0-9]{0,5} S([1-9]|[1-5][0-9]|6[0-4])");
-                if (!signal && !detail.isEmpty() && !detail.matches("P[1-9][0-9]{0,5}") && !detail.matches("N[1-9][0-9]{0,5}( [+][0-9]{1,8}ms| delay_unknown)?( level[0-5])?")) continue;
+                if (!signal && !detail.isEmpty() && !detail.matches("P[1-9][0-9]{0,5}") && !detail.matches("N[1-9][0-9]{0,5} P[1-9][0-9]{0,5}") && !detail.matches("N[1-9][0-9]{0,5}( [+][0-9]{1,8}ms| delay_unknown)?( level[0-5])?")) continue;
                 Event event = Event.valueOf(parts[0]);
                 if (time >= now - 86400000L && time <= now)
                     append(entries,new Entry(time,event,parts.length == 1 ? "" : parts[1],detail));
@@ -246,10 +274,20 @@ public final class NotificationChecks {
         gms_bind_release_failed, gms_bind_detached, gms_bind_release_slow,
         back_system_invoked, back_edge_attempt, back_edge_cancel, back_tap_restored,
         back_tap_mismatch, back_resume_saved, registration_callback_enter,
-        back_system_started, back_system_cancelled, back_attached, back_focus_lost
+        back_system_started, back_system_cancelled, back_attached, back_focus_lost,
+        back_wait_link, back_link_lost, back_link_pending, back_link_changed,
+        back_window_changed, back_guard_rejected,
+        registration_release_fast, registration_release_later
     }
     private static volatile int clientProcess, providerProcess;
-    private static final int CAP = 48;
+    // Independent quotas: routine binds and swipes must not evict a rare delivery.
+    private enum Ring {
+        GUEST("notification-guest-v1","Guest",48), PUSH("notification-push-v1","Push",48),
+        BACK("notification-back-v1","Back",128), DELIVERY("notification-delivery-v1","Delivery",48);
+        final String file, title;
+        final int cap;
+        Ring(String file,String title,int cap) { this.file=file; this.title=title; this.cap=cap; }
+    }
     private static final long[] lastClient = new long[Client.values().length];
     public static void identify(String pkg, int process) {
         providerProcess = "com.google.android.gms".equals(pkg) && process > 0 && process <= 999999 ? process : 0;
@@ -295,26 +333,27 @@ public final class NotificationChecks {
         try {
             long time = System.currentTimeMillis();
             int code = event.ordinal();
+            Ring ring = tag.startsWith("back_") ? Ring.BACK :
+                    tag.startsWith("push_") || tag.startsWith("notify_") || event == Client.token_event ||
+                    event == Client.registration_response ? Ring.DELIVERY :
+                    provider || tag.startsWith("registration_") ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];
-                if (elapsed >= 0 && elapsed < 1000 && !tag.startsWith("back_")) return;
+                if (elapsed >= 0 && elapsed < 1000 && ring == Ring.GUEST) return;
                 lastClient[code] = time;
             }
-            // Keep registration retries from evicting background and navigation evidence.
-            boolean push = provider || tag.startsWith("registration_") || tag.startsWith("push_") ||
-                    tag.startsWith("notify_") || event == Client.token_event;
             WRITER.execute(() -> {
-                try (RandomAccessFile data = new RandomAccessFile(clientFile(BlackBoxCore.getContext(),push),"rw");
+                try (RandomAccessFile data = new RandomAccessFile(clientFile(BlackBoxCore.getContext(),ring),"rw");
                      java.nio.channels.FileLock lock = writerLock(data)) {
                     if (lock == null) return;
                     int at = data.length() >= 4 ? data.readInt() : 0;
-                    if (at < 0 || at >= CAP) at = 0;
+                    if (at < 0 || at >= ring.cap) at = 0;
                     data.seek(4L+16L*at);
                     data.writeLong(time);
                     data.writeInt(number);
                     data.writeInt(code);
                     data.seek(0);
-                    data.writeInt((at+1)%CAP);
+                    data.writeInt((at+1)%ring.cap);
                 } catch (Exception | LinkageError ignored) {}
             });
         } catch (RuntimeException | LinkageError ignored) {}
@@ -333,31 +372,31 @@ public final class NotificationChecks {
         return null;
     }
 
-    private static File clientFile(Context ctx, boolean push) {
-        return new File(ctx.getNoBackupFilesDir(),push ? "notification-push-v1" : "notification-guest-v1");
+    private static File clientFile(Context ctx, Ring ring) {
+        return new File(ctx.getNoBackupFilesDir(),ring.file);
     }
     private static String guestReport(Context ctx) {
-        return readRing(ctx,false) + readRing(ctx,true);
+        return readRing(ctx,Ring.GUEST) + readRing(ctx,Ring.BACK) + readRing(ctx,Ring.DELIVERY) + readRing(ctx,Ring.PUSH);
     }
-    private static String readRing(Context ctx, boolean push) {
+    private static String readRing(Context ctx, Ring ring) {
         long now = System.currentTimeMillis();
-        try (RandomAccessFile data = new RandomAccessFile(clientFile(ctx,push),"r");
+        try (RandomAccessFile data = new RandomAccessFile(clientFile(ctx,ring),"r");
              java.nio.channels.FileLock lock = data.getChannel().tryLock(0,Long.MAX_VALUE,true)) {
             if (lock == null) return "";
             int at = data.readInt();
-            if (at < 0 || at >= CAP) return "";
+            if (at < 0 || at >= ring.cap) return "";
             StringBuilder result = new StringBuilder();
             Client[] events = Client.values();
             int count = 0;
-            for (int i=1; i<=CAP && count<CAP; i++) {
-                long pos = 4L+16L*((CAP+at-i)%CAP);
+            for (int i=1; i<=ring.cap && count<ring.cap; i++) {
+                long pos = 4L+16L*((ring.cap+at-i)%ring.cap);
                 if (data.length() < pos+16) continue;
                 data.seek(pos);
                 long time = data.readLong();
                 int number = data.readInt(), code = data.readInt();
                 if (time <= now-86400000L || time>now || number<1 || number>999999 ||
                         code<0 || code>=events.length) continue;
-                if (count++ == 0) result.append(push ? "\n\nPush checks · newest recorded first" : "\n\nGuest checks · newest recorded first");
+                if (count++ == 0) result.append("\n\n" + ring.title + " checks · newest recorded first");
                 result.append("\n").append(stamp(now,time,true)).append("  P")
                         .append(number).append(" ").append(events[code].name());
             }

@@ -77,7 +77,7 @@ else:
   public AuthorityEntry getDataAuthority(int i){return new AuthorityEntry(host);}
   public static class AuthorityEntry{String h;AuthorityEntry(String s){h=s;}public String getHost(){return h;}public int getPort(){return -1;}}
  }'''})
- stubs['android.content.Intent']=stubs['android.content.Intent'][:-1]+'''
+ stubs['android.content.Intent']=stubs['android.content.Intent'][:-1].replace('action=x.action;', 'action=x.action;data=x.data;cats=x.cats;')+'''
  public static final String CATEGORY_BROWSABLE="android.intent.category.BROWSABLE",CATEGORY_DEFAULT="android.intent.category.DEFAULT";
  public static final int FLAG_ACTIVITY_NEW_TASK=0x10000000, FLAG_ACTIVITY_CLEAR_TOP=0x04000000,
  FLAG_ACTIVITY_SINGLE_TOP=0x20000000, FLAG_ACTIVITY_NEW_DOCUMENT=0x00080000,

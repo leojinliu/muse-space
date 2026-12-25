@@ -35,7 +35,8 @@ public final class ShareLaunch {
         denied_user, denied_options, denied_other,
         text_preview_removed, text_grants_removed, share_original, web_request, web_targeted, web_system, web_preserved,
         web_result, web_type, web_flags, web_identifier, web_category, web_local,
-        web_internal, web_auth, web_encoding, web_changed, web_unknown, web_compat_flags, web_public_post, web_virtual_rejected
+        web_internal, web_auth, web_encoding, web_changed, web_unknown, web_compat_flags, web_public_post, web_virtual_rejected,
+        web_non_browser, web_default_only, web_both_required, web_no_match, web_browser_retry
     }
 
     private static boolean implicit(Intent intent) {
@@ -201,7 +202,7 @@ public final class ShareLaunch {
                 attempt.note(reason);
                 if (!eligible || reason == Stage.launch_error ||
                         (link && reason != Stage.no_handler && reason != Stage.access_denied)) throw wrapped;
-                // No re-dispatch, alternative target, or use of the payload.
+                // Terminal failure. Never re-dispatch a share or loop on a missing browser.
                 try {
                     Toast.makeText(BlackBoxCore.getContext(), link ? "Could not open this link." : "Could not open the share sheet.",
                             Toast.LENGTH_SHORT).show();

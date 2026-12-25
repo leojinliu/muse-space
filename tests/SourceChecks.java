@@ -891,6 +891,14 @@ public final class SourceChecks {
                         assert g.parked==(mode.endsWith("Scroll")?1:0);
                         assert g.nativeBack==(mode.endsWith("Drift")?1:0);
                         assert nodes[i].clicks==1 && g.window.forwarded==3;
+                        if(mode.endsWith("Horizontal")){
+                            boolean drift=mode.contains("Drift");
+                            if(drift)tabs(g,0,5);
+                            android.os.Handler.advance(200);
+                            assert (g.backs.pending!=null)==!drift && g.backs.pending!=originalBack;
+                            if(!drift)g.backs.pending.onBackInvoked();
+                            assert g.parked==(drift?0:1);
+                        }
                         System.out.println("PASS Back after "+mode);return;
                     }
                     if(mode.equals("extraDoorTap")){
@@ -1949,6 +1957,7 @@ public final class SourceChecks {
             boolean chat=mode.contains("Chat");
             if(chat)TabChecks.tree(g.window.decor,current);
             android.os.Messenger.beginDelay=25;
+            if(mode.contains("LinkRace")) android.content.Context.linkMode=mode.contains("Middle")?"middleLink":mode.contains("Expired")?"expiredLink":mode.contains("Wrong")?"wrongLink":mode.contains("Silent")?"silent":"slowLink";
             boolean installed=mode.contains("Installed");
             boolean queued=mode.contains("Queued");
             boolean onFocus=mode.contains("OnFocus") || installed || queued;
@@ -2016,7 +2025,7 @@ public final class SourceChecks {
             }
             if(current.clicks==1)TabChecks.tree(g.window.decor,MarkChecks.page(),MarkChecks.item(tags[0],true));
             android.os.Handler.advance(9000);
-            boolean blocked=(mode.contains("Foreign")&&!onFocus)||mode.contains("Input")||mode.contains("FocusLoss");
+            boolean blocked=mode.contains("LinkRaceExpired")||mode.contains("LinkRaceSilent")||mode.contains("LinkRaceWrong")||(mode.contains("Foreign")&&!onFocus)||mode.contains("Input")||mode.contains("FocusLoss");
             assert current.clicks==((chat&&!blocked)?1:0):extra.recentChecks();
             assert (g.backs.pending!=null)==!blocked:extra.recentChecks();
             if(!blocked){

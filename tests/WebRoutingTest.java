@@ -13,6 +13,10 @@ import static top.niunaijun.blackbox.BlackBoxCore.*;
 
 public class WebRoutingTest extends Instrumentation {
     static int request = -1;
+    static int firstCode, retryCode, expectedCalls = 1, expectedQueries = 1;
+    static boolean retryMissing;
+    static final int NON_BROWSER = Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER;
+    static final int DEFAULT = Intent.FLAG_ACTIVITY_REQUIRE_DEFAULT;
     static boolean missing, denied;
     static Method api;
     static Intent sent;
@@ -21,14 +25,27 @@ public class WebRoutingTest extends Instrumentation {
     public int startActivity(Object thread,String caller,String tag,Intent i,String type,
             IBinder token,String who,int code,int flags,Object profiler,Bundle options) {
         system++;
-        check(i==sent && getHostPkg().equals(caller) && i.getComponent()==null && code==request);
+        check(getHostPkg().equals(caller) && i.getComponent()==null && code==request);
+        if (system == 2) {
+            check(expectedCalls == 2 && i != sent && i.getPackage() == null);
+            check(i.getAction().equals(sent.getAction()) && i.getDataString().equals(sent.getDataString()));
+            check(java.util.Objects.equals(i.getCategories(),sent.getCategories()));
+            check(i.getFlags() == (sent.getFlags() & ~(NON_BROWSER | DEFAULT)));
+            if (retryMissing) throw new ActivityNotFoundException();
+            return retryCode;
+        }
+        check(system == 1 && i == sent);
         if(denied) throw new SecurityException();
         if(missing) throw new ActivityNotFoundException();
-        return 0;
+        return firstCode;
     }
     public ActivityResult launch(Object a,Object b,Object c,Object d,Intent i) throws Throwable {
         Object[] params={null,"com.facebook.aura",null,i,null,null,null,request,0,null,null};
-        new ActivityManagerCommonProxy.StartActivity().hook(this,api,params);
+        Object start=new ActivityManagerCommonProxy.StartActivity().hook(this,api,params);
+        // Android checks the proxy's final start result after the hook returns.
+        if (Integer.valueOf(-91).equals(start) || Integer.valueOf(-92).equals(start))
+            throw new ActivityNotFoundException();
+        if (Integer.valueOf(-94).equals(start)) throw new SecurityException();
         return null;
     }
     static Intent view(String url){return new Intent(Intent.ACTION_VIEW,Uri.parse(url));}
@@ -37,11 +54,33 @@ public class WebRoutingTest extends Instrumentation {
         system=virtual=queries=0;
         int flags=i.getFlags(); String url=i.getDataString();
         var m=Reflector.on(WebRoutingTest.class).method("launch",Object.class,Object.class,Object.class,Object.class,Intent.class);
-        var result=ShareLaunch.invoke(m,new WebRoutingTest(),new Object[]{null,null,null,null,i});
-        if(system!=(external?1:0)||virtual!=(external?0:1)||queries!=1)
+        int lastCode=expectedCalls==2?retryCode:firstCode;
+        boolean failed=retryMissing||(missing && expectedCalls==1)||denied||virtualResult<0
+                ||lastCode==-91||lastCode==-92||lastCode==-94;
+        boolean handled=false;
+        try {
+            var result=ShareLaunch.invoke(m,new WebRoutingTest(),new Object[]{null,null,null,null,i});
+            handled=result!=null;
+            check(!failed || ShareLaunch.plainWeb(i) || virtualResult<0);
+        } catch (Exception wrapped) {
+            // Targeted and permission-bearing launches retain the caller's original failure.
+            check(!ShareLaunch.plainWeb(i) && lastCode==-91);
+            Throwable cause=wrapped;
+            while(cause.getCause()!=null) cause=cause.getCause();
+            check(cause instanceof ActivityNotFoundException);
+            handled=true;
+        }
+        if(system!=(external?expectedCalls:0)||virtual!=(external?0:1)||queries!=expectedQueries)
             throw new AssertionError(name+" system="+system+" virtual="+virtual+" lookups="+queries);
-        check(flags==i.getFlags() && url.equals(i.getDataString()) && ((missing||denied||virtualResult<0)==(result!=null)));
+        check(flags==i.getFlags() && url.equals(i.getDataString()) && failed==handled);
         System.out.println("PASS "+name);
+    }
+    static void retry(String name, Intent i, int failure) throws Exception {
+        expectedCalls=2;
+        firstCode=failure;
+        missing=failure==0;
+        try {test(name,i,true);}
+        finally {expectedCalls=1;firstCode=retryCode=0;missing=retryMissing=false;}
     }
     static ResolveInfo handler(String host){
         ResolveInfo r=new ResolveInfo();
@@ -87,7 +126,44 @@ public class WebRoutingTest extends Instrumentation {
         handler.filter=null;
         test("article status without resolved filter",view(post),true);
         virtualResult=-1;test("rejected virtual launch reports failure",view(URL),false);virtualResult=0;
-        missing=true;test("restricted no handler",view(post).addFlags(0x400),true);missing=false;
+        retryMissing=true;
+        retry("status missing browser stops after one fallback",view(post).addFlags(NON_BROWSER),0);
+        test("status primary succeeds, no browser duplicate",view(post).addFlags(NON_BROWSER),true);
+        String topic="https://linux.do/t/topic/1234567";
+        handler=handler(null);
+        retry("chat ordinary topic without nonbrowser handler",view(topic).addFlags(NON_BROWSER),-91);
+        retryCode=3;
+        retry("Space returns to reused browser preserving flags and category",
+                view(topic).addFlags(DEFAULT|NON_BROWSER|Intent.FLAG_ACTIVITY_NEW_TASK|
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP).addCategory(Intent.CATEGORY_BROWSABLE),-92);
+        retry("missing raised as exception",view(topic).addFlags(DEFAULT),0);
+        retry("HTTP topic from space",view("http://example.invalid/t/topic/41").addFlags(NON_BROWSER),-91);
+        retryCode=-91;
+        retry("second negative never loops",view(topic).addFlags(DEFAULT),-91);
+        retryCode=-94;
+        retry("retry access denied never loops",view(topic).addFlags(NON_BROWSER),-92);
+        retry("status browser fallback after raw reject",view(post).addFlags(DEFAULT|NON_BROWSER),-91);
+        firstCode=2;
+        test("existing app task reused without duplicate launch",view(post).addFlags(NON_BROWSER),true);
+        firstCode=0;
+        handler=null;
+        retry("no virtual match still allows browser",view(topic).addFlags(NON_BROWSER),-91);
+        firstCode=-94;
+        test("permission rejection never retried",view(topic).addFlags(NON_BROWSER),true);
+        firstCode=-96;
+        test("unrelated negative result never retried",view(topic).addFlags(DEFAULT),true);
+        firstCode=-91;
+        test("unrestricted missing handler not retried",view(topic),true);
+        test("auth restriction untouched",view(topic+"?access_token=test").addFlags(NON_BROWSER),true);
+        test("internal callback restriction untouched",view("https://m.me/space/abc").addFlags(DEFAULT),true);
+        test("local URL restriction untouched",view("https://127.0.0.1/").addFlags(DEFAULT),true);
+        expectedQueries=2; // Secondary package-specific lookup for targeted requests.
+        test("custom tabs restriction untouched",view(topic).addFlags(NON_BROWSER).putExtra("session","test"),true);
+        test("attachment restriction untouched",view(topic).addFlags(NON_BROWSER|1),true);
+        expectedQueries=1;
+        request=2;test("for-result restriction untouched",view(topic).addFlags(DEFAULT),true);request=-1;
+        firstCode=0;
+        denied=true;test("security exception never retried",view(topic).addFlags(NON_BROWSER),true);denied=false;
         handler=handler(null);
         test("forward result",view(URL).addFlags(0x02000000),false);
         test("clear task",view(URL).addFlags(0x00008000),false);

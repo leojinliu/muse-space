@@ -75,7 +75,11 @@ public final class DualWatch {
                     !observer.isBinderAlive()) { fail("link_invalid"); return; }
             remote = endpoint;
             Log.i("MuseDual","event=link_connected");
-            if (link == this && coldRun != null) coldRun.linkReady();
+            if (link == this && pendingBegin != null && focusedGuard != null) {
+                Activity a = owner == null ? null : owner.get();
+                if (a == null) cancelBegin();
+                else focusedBegin(a,focusedGuard);
+            } else if (link == this && coldRun != null) coldRun.linkReady();
         }
         @Override public void onNullBinding(android.content.ComponentName n) { fail("link_null"); }
         @Override public void onBindingDied(android.content.ComponentName n) { fail("link_died"); }
@@ -429,7 +433,12 @@ public final class DualWatch {
                     if (scroll.outcome() != null) NotificationChecks.client(scroll.outcome());
                     if (!keep) {
                         NotificationChecks.client(Client.back_yielded);
-                        if (scroll.outcome() != Client.back_yield_tap || !entrance.suspendTap()) disarm();
+                        // Direction changes are forwarded, never treated as Back. Recheck
+                        // the same root after UP just as for an article tap.
+                        boolean recheck = scroll.outcome() == Client.back_yield_tap ||
+                                (scroll.outcome() == Client.back_yield_direction &&
+                                 e.getActionMasked() == android.view.MotionEvent.ACTION_UP);
+                        if (!recheck || !entrance.suspendTap()) disarm();
                     } else if (scroll.completedEdge()) {
                         // End all selection work before rechecking the root.
                         // If parking fails the original UP belongs to Muse.
@@ -487,6 +496,8 @@ public final class DualWatch {
     // BEGIN can arrive between the app replacing Window.Callback and the
     // first focus callback. Hold exactly one copy, never renew its deadline.
     private Message pendingBegin;
+    private InputGuard focusedGuard;
+    private WindowLink waitingLink;
     private long focusUntil;
     private final Runnable focusTimeout = this::cancelBegin;
 
@@ -494,6 +505,8 @@ public final class DualWatch {
         Message m = pendingBegin;
         if (m == null) return;
         pendingBegin = null;
+        focusedGuard = null;
+        waitingLink = null;
         probe.removeCallbacks(focusTimeout);
         consumed = true;
         NotificationChecks.client(Client.resume_focus_cancelled);
@@ -514,7 +527,22 @@ public final class DualWatch {
             cancelBegin();
             return;
         }
+        // Both orderings share one deadline. No scan, tab change or Back until
+        // the exact service, grant, window, callback and focus agree.
+        IBinder expected = m.getData().getBinder("endpoint");
+        if (link == null || link != waitingLink || link.ended || expected == null ||
+                !expected.isBinderAlive() || (link.remote != null && link.remote != expected)) {
+            NotificationChecks.client(Client.back_link_changed);
+            cancelBegin();
+            return;
+        }
+        if (link.remote == null) {
+            focusedGuard = g;
+            return;
+        }
         pendingBegin = null;
+        focusedGuard = null;
+        waitingLink = null;
         probe.removeCallbacks(focusTimeout);
         NotificationChecks.client(Client.resume_focus_ready);
         check(m); // revalidate all normal BEGIN conditions under the original grant
@@ -1013,6 +1041,11 @@ public final class DualWatch {
                                     g.focusTree != null ? Client.resume_swap_pending : Client.resume_swap_unfocused);
                         }
                     }
+                    // BEGIN may race the local service connection. Waiting for the original
+                    // first-focus listener grants no authority. ColdRun still requires the
+                    // exact connected endpoint before it may inspect or act on any page.
+                    IBinder expected = data.getBinder("endpoint");
+                    boolean connecting = link != null && link.requested && !link.ended && link.remote == null;
                     if (!invalidRequest && !g.newRoot && !g.restored && g.focusTree != null &&
                             !a.hasWindowFocus() && !g.initialDecor.hasWindowFocus() &&
                             g.entrance != null && g.entrance.covered() && g.sameWindow(a) &&
@@ -1020,11 +1053,13 @@ public final class DualWatch {
                             document.startsWith("ms-space-") && data.getInt("slot",-1) == 0 &&
                             active.get(id) == this && id == a.getTaskId() &&
                             user == BActivityThread.getUserId() && grant.isBinderAlive() &&
-                            link != null && !link.ended && link.remote != null &&
-                            link.remote == data.getBinder("endpoint") && link.remote.isBinderAlive()) {
+                            link != null && !link.ended && expected != null && expected.isBinderAlive() &&
+                            (connecting || link.remote == expected)) {
                         long now = android.os.SystemClock.elapsedRealtime();
                         long left = data.getLong("end",0) - now;
                         if (left > 0 && left <= Budget.DOCUMENT) {
+                            if (connecting) NotificationChecks.client(Client.back_wait_link);
+                            waitingLink = link;
                             pendingBegin = Message.obtain(request);
                             long wait = Math.min(left,360L);
                             focusUntil = now + wait;
@@ -1052,6 +1087,10 @@ public final class DualWatch {
                             return true;
                         }
                     }
+                    if (!invalidRequest && !g.newRoot && !g.installed())
+                        NotificationChecks.client(link == null || link.ended ? Client.back_link_lost :
+                                connecting ? Client.back_link_pending : link.remote != expected ? Client.back_link_changed :
+                                !g.sameWindow(a) ? Client.back_window_changed : Client.back_guard_rejected);
                     if (!consumed && coldRun == null)
                         reportBegin(request,guardStop != 0 ? guardStop :
                                 (a == null || g == null ? 10 : !g.sameWindow(a) ? 9 :

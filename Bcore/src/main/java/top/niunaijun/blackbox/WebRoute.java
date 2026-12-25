@@ -1,5 +1,6 @@
 package top.niunaijun.blackbox;
 
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ResolveInfo;
@@ -7,6 +8,8 @@ import android.os.Build;
 
 import top.niunaijun.blackbox.ShareLaunch.Stage;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Set;
@@ -96,6 +99,45 @@ public final class WebRoute {
         else if ((intent.getFlags() & ~Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
             ShareLaunch.webReason(intent,Stage.web_compat_flags);
         return reason == null;
+    }
+
+    private static final int REQUIRE = Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER |
+            Intent.FLAG_ACTIVITY_REQUIRE_DEFAULT;
+    // Android 11+ ActivityManager start results mapped to ActivityNotFoundException.
+    private static final int INTENT_NOT_RESOLVED = -91, CLASS_NOT_FOUND = -92;
+
+    // Only called after candidate() and selection of the system route. Preserve
+    // the app-link probe. Instrumentation converts a negative start result to
+    // an exception *after* this proxy returns, so check the raw result here too.
+    public static Object launchArticle(Intent intent, Method method, Object receiver, Object[] args,
+                                       int index) throws Throwable {
+        int flags = intent.getFlags();
+        int required = flags & REQUIRE;
+        if (Build.VERSION.SDK_INT < 30 || required == 0 || !ShareLaunch.currentWeb(intent) ||
+                index < 0 || index >= args.length || args[index] != intent) {
+            return ShareLaunch.dispatch(intent,method,receiver,args);
+        }
+        ShareLaunch.webReason(intent,required == REQUIRE ? Stage.web_both_required :
+                required == Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER ?
+                        Stage.web_non_browser : Stage.web_default_only);
+        // Snapshot exactly what was approved. Never change the sender's Intent
+        // or run resolution again inside the clone.
+        Intent browser = new Intent(intent);
+        browser.removeFlags(REQUIRE);
+        try {
+            Object result = ShareLaunch.dispatch(intent,method,receiver,args);
+            if (!Integer.valueOf(INTENT_NOT_RESOLVED).equals(result) &&
+                    !Integer.valueOf(CLASS_NOT_FOUND).equals(result)) return result;
+        } catch (InvocationTargetException error) {
+            if (!(error.getCause() instanceof ActivityNotFoundException)) throw error;
+        }
+        ShareLaunch.webReason(intent,Stage.web_no_match);
+        Object[] retry = args.clone();
+        retry[index] = browser;
+        ShareLaunch.webReason(intent,Stage.web_browser_retry);
+        // Same attempt, caller, task, categories, URI and options. Terminal
+        // errors propagate to the existing single failure handler.
+        return ShareLaunch.dispatch(intent,method,receiver,retry);
     }
 
     public static boolean preferSystem(Intent intent, ResolveInfo match) {

@@ -94,12 +94,10 @@ public class ActivityManagerCommonProxy {
             int resolveFlags = GET_META_DATA | (article ? android.content.pm.PackageManager.GET_RESOLVED_FILTER : 0);
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveActivity(
                     intent, resolveFlags, resolvedType, BActivityThread.getUserId());
-            if (article && resolveInfo != null) {
-                boolean external = WebRoute.preferSystem(intent, resolveInfo);
+            if (article) {
+                boolean external = resolveInfo == null || WebRoute.preferSystem(intent, resolveInfo);
                 ShareLaunch.webDecision(intent, external);
-                // Use the caller's unmodified VIEW, result token and options, once.
-                // Android selects the browser or verified app. Never retry inside the guest.
-                if (external) return ShareLaunch.dispatch(intent, method, who, args);
+                if (external) return WebRoute.launchArticle(intent, method, who, args, StartActivityCompat.getIntentIndex());
             }
             if (resolveInfo == null) {
                 // Already checked all virtual handlers. For an ordinary web link a

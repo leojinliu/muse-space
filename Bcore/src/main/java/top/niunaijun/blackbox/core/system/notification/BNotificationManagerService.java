@@ -189,12 +189,39 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         return process;
     }
 
+    private static Event origin(ProcessRecord p, boolean cancel, boolean all) {
+        String pkg = p.getPackageName();
+        if ("com.google.android.gms".equals(pkg))
+            return !cancel ? Event.post_provider : all ? Event.cancel_all_provider : Event.cancel_one_provider;
+        if (!"com.facebook.aura".equals(pkg))
+            return !cancel ? Event.post_other : all ? Event.cancel_all_other : Event.cancel_one_other;
+        if (pkg.equals(p.processName))
+            return !cancel ? Event.post_main : all ? Event.cancel_all_main : Event.cancel_one_main;
+        return !cancel ? Event.post_worker : all ? Event.cancel_all_worker : Event.cancel_one_worker;
+    }
+
+    // Android uses the host package and group for summary cancellation. Tags
+    // alone cannot keep one profile's summary from dismissing another's children.
+    private static boolean scopeGroup(Notification n, String pkg, int user) {
+        if (Build.VERSION.SDK_INT < 21 || n.getGroup() == null) return true;
+        String key = NotificationRoute.tag(pkg,user,n.getGroup());
+        try {
+            java.lang.reflect.Field field = Notification.class.getDeclaredField("mGroupKey");
+            field.setAccessible(true);
+            field.set(n,key);
+            return key.equals(n.getGroup());
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            return false;
+        }
+    }
+
     @Override
     public synchronized void enqueueNotificationWithTag(int id, String tag, Notification notification, int userId) {
         ProcessRecord process = caller(userId,true);
         if (process == null) return;
         NotificationChecks.Submission observation = NotificationChecks.received(userId);
         String pkg = process.getPackageName();
+        observation.origin(userId,origin(process,false,false),process.diagnosticNumber);
         try {
             if (Build.VERSION.SDK_INT >= 24 && !mRealNotificationManager.areNotificationsEnabled()) {
                 record(Event.app_blocked,userId);
@@ -207,6 +234,10 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         }
         try {
             String key = NotificationRoute.tag(pkg, userId, tag);
+            if (Build.VERSION.SDK_INT >= 21 && notification.getGroup() != null)
+                observation.snapshot(userId,scopeGroup(notification,pkg,userId) ? Event.group_scoped : Event.group_scope_failed);
+            if (Build.VERSION.SDK_INT >= 26 && notification.getTimeoutAfter() > 0 && notification.getTimeoutAfter() <= 10000)
+                observation.snapshot(userId,Event.post_timeout_short);
             sanitizeSmallIcon(notification);
             mRealNotificationManager.notify(key, id, notification);
             NotificationRecord state = getNotificationRecord(pkg, userId);
@@ -216,7 +247,7 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             if (Build.VERSION.SDK_INT >= 23 && state.recent.size() > 256)
                 state.recent.remove(state.recent.iterator().next());
             // Android accepting a notification is not proof of display.
-            state.timing.remove(row);
+            if (state.timing.remove(row) != null) observation.snapshot(userId,Event.post_reused_key);
             state.timing.put(row,observation);
             if (state.timing.size() > 256) state.timing.remove(state.timing.keySet().iterator().next());
             observation.submitted(userId);
@@ -299,7 +330,10 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             Pair<String,Integer> row = Pair.create(key,id);
             boolean submittedHere = state.recent.remove(row);
             NotificationChecks.Submission observation = state.timing.remove(row);
-            if (submittedHere && observation != null) observation.cancelled(userId);
+            if (observation != null) {
+                observation.origin(userId,origin(process,true,false),process.diagnosticNumber);
+                observation.cancelled(userId);
+            }
             else record(submittedHere ? Event.cancel_after_submit : Event.cancelled,userId);
         } catch (RuntimeException failure) { record(Event.cancel_failed,userId); }
     }
@@ -307,10 +341,14 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
     @Override
     public synchronized void cancelAllForCaller(int userId) {
         ProcessRecord process = caller(userId);
-        if (process != null) clearRows(process.getPackageName(),userId);
+        if (process != null) clearRows(process.getPackageName(),userId,process);
     }
 
     public synchronized void clearRows(String pkg, int userId) {
+        clearRows(pkg,userId,null);
+    }
+
+    private void clearRows(String pkg, int userId, ProcessRecord process) {
         if (userId < 0) return;
         String prefix = NotificationRoute.prefix(pkg,userId);
         NotificationRecord state = getNotificationRecord(pkg,userId);
@@ -328,7 +366,11 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             Pair<String,Integer> row = it.next();
             try {
                 mRealNotificationManager.cancel(row.first,row.second);
-                state.timing.remove(row);
+                NotificationChecks.Submission observation = state.timing.remove(row);
+                if (observation != null) {
+                    if (process == null) observation.snapshot(userId,Event.cleanup_row);
+                    else observation.origin(userId,origin(process,true,true),process.diagnosticNumber);
+                }
                 it.remove();
             } catch (RuntimeException failure) { failed = true; }
         }

@@ -62,6 +62,8 @@ public final class NotificationTests {
         server.enqueueNotificationWithTag(23,"B",new Notification(),1);
         server.enqueueNotificationWithTag(23,"A",new Notification(),1);
         assert nm.rows.size()==2;
+        one.processName="com.facebook.aura:worker";
+        one.diagnosticNumber=4;
         SystemClock.now+=1832;
         server.cancelNotificationWithTag(23,"A",1);
         assert nm.rows.size()==1;
@@ -79,7 +81,12 @@ public final class NotificationTests {
         assert !details.contains("messages") && !details.contains("absent"):details;
         assert details.contains("Z  received") && details.contains("Z  submitted"):details;
         pass("timestamped per-request timings match latest submission, with channel level");
-        pass("tag update and exact cancellation");
+        assert details.lines().anyMatch(x->x.contains("post_main") && x.endsWith("N3 P1"));
+        assert details.lines().anyMatch(x->x.contains("cancel_one_worker") && x.endsWith("N3 P4"));
+        assert details.lines().anyMatch(x->x.contains("post_reused_key") && x.endsWith("N3"));
+        one.processName=one.getPackageName();
+        one.diagnosticNumber=1;
+        pass("tag update and exact cancellation with main and worker provenance");
         for (String tag : new String[]{null,"","secret","SECRET"}) server.enqueueNotificationWithTag(23,tag,new Notification(),1);
         assert nm.rows.size()==5;
         for(var row:nm.rows.keySet())assert !row.getTag().contains("secret");
@@ -136,10 +143,13 @@ public final class NotificationTests {
         server.cancelAllForCaller(1);
         assert nm.rows.size()==2;
         nm.noSnapshot=false;
+        BProcessManagerService.p=two;
+        server.enqueueNotificationWithTag(3,"B",new Notification(),12);
+        BProcessManagerService.p=one;
         server.deletePackageNotification(one.getPackageName(),12);
         assert nm.rows.size()==1;
         pass("channel re-create, snapshot unavailable, explicit cleanup");
-        for(int i=0;i<100;i++)NotificationChecks.record(NotificationChecks.Event.submitted);
+        for(int i=0;i<205;i++)NotificationChecks.record(NotificationChecks.Event.submitted);
         NotificationChecks.record(NotificationChecks.Event.app_blocked);
         String log="";
         for(int i=0;i<150;i++) {
@@ -149,7 +159,10 @@ public final class NotificationTests {
         }
         assert log.lines().count()==16 && log.lines().allMatch(line->line.matches("[01]m  (app_blocked|submitted)")):log;
         assert !log.contains("secret");
-        pass("bounded and redacted local history");
+        String retained=NotificationChecks.diagnostics(ctx);
+        assert retained.contains("cancel_one_worker") && retained.contains("N3 +1832ms") &&
+                retained.contains("cancel_all_main") && retained.contains("cleanup_row"):retained;
+        pass("bounded and redacted local history with individual and bulk cancellation retained");
         NotificationChecks.record(NotificationChecks.Event.bound,1);
         NotificationChecks.record(NotificationChecks.Event.submitted,1);
         NotificationChecks.record(NotificationChecks.Event.bound,12);
@@ -285,6 +298,41 @@ public final class NotificationTests {
                 snapshot.contains("P52 notify_called") && snapshot.contains("P52 notify_ipc_error") &&
                 !snapshot.contains("P51 ") && !snapshot.contains("secret action") &&
                 !snapshot.contains("com.google.") && !NotificationChecks.recent(ctx).contains("Guest checks"):snapshot;
+        for (int i=0;i<70;i++) {
+            NotificationChecks.client(NotificationChecks.Client.back_focus_lost);
+            NotificationChecks.client(NotificationChecks.Client.registration_bind);
+        }
+        NotificationChecks.client(NotificationChecks.Client.registration_release_fast);
+        for(int i=0;i<200;i++){
+            Thread.sleep(10);
+            snapshot=NotificationChecks.diagnostics(ctx);
+            if(snapshot.contains("P52 registration_release_fast") && snapshot.contains("P52 activity_stopped") &&
+                    snapshot.contains("P52 push_receiver") && snapshot.contains("P52 back_system_invoked"))break;
+        }
+        assert snapshot.contains("P52 registration_release_fast") && snapshot.contains("P52 activity_stopped") &&
+                snapshot.contains("P52 push_receiver") && snapshot.contains("P52 back_system_invoked");
+        pass("bind churn and repeated swipes preserve delivery, lifecycle and prior gesture");
+        var first=new Notification();var again=new Notification();var peer=new Notification();
+        first.mGroupKey=again.mGroupKey=peer.mGroupKey="shared-private-group";
+        BProcessManagerService.p=one;
+        server.enqueueNotificationWithTag(81,null,first,1);
+        server.enqueueNotificationWithTag(82,null,again,1);
+        BProcessManagerService.p=two;
+        server.enqueueNotificationWithTag(81,null,peer,12);
+        assert first.getGroup().equals(again.getGroup()) && !first.getGroup().equals(peer.getGroup()) &&
+                !first.getGroup().contains("private") && !peer.getGroup().contains("private");
+        pass("summary cancellation group is isolated per profile");
+        BProcessManagerService.p=new ProcessRecord(1){
+            public String getPackageName(){return "com.google.android.gms";}
+        };
+        server.enqueueNotificationWithTag(80,null,new Notification(),1);
+        int rowsBefore=nm.rows.size();
+        BProcessManagerService.get().exit();
+        assert nm.rows.size()==rowsBefore;
+        server.cancelAllForCaller(1);
+        assert nm.rows.size()==rowsBefore-1;
+        pass("GMS worker death leaves rows intact, explicit provider clear scoped");
+        BProcessManagerService.p=one;
         pass("guest markers limited to Muse, fixed stage names and service-local process label");
 
 

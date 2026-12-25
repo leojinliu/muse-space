@@ -51,12 +51,19 @@ final class ExitDiagnostics {
         if (reason == Event.exit_signal) {
             int signal = 0;
             try { signal = row.getStatus(); } catch (RuntimeException | LinkageError ignored) {}
+            if (signal == 9) {
+                // Coarse OS sample only. Do not infer low memory from a signal.
+                NotificationChecks.process(Event.valueOf("gms_" + rssBand(row).name()),user,label);
+            }
             NotificationChecks.signal(Event.gms_exit_signal,user,label,signal);
             if (signal == 9) {
                 // This describes scheduling importance, never the killer or its motive.
                 NotificationChecks.process(Event.valueOf("gms_" + importance(row).name()),user,label);
             }
         } else {
+            if (reason == Event.exit_anr && row != null)
+                NotificationChecks.process(row.getTimestamp()-start < 60000L ?
+                        Event.gms_anr_first_minute : Event.gms_anr_later,user,label);
             NotificationChecks.process(Event.valueOf("gms_"+reason.name()),user,label);
         }
     }
@@ -81,12 +88,8 @@ final class ExitDiagnostics {
                             ? Event.lmk_report_supported : Event.lmk_report_unsupported;
                 } catch (RuntimeException | LinkageError ignored) {}
                 NotificationChecks.process(capability,user,label);
-                long rss = 0;
-                try { rss = row.getRss(); } catch (RuntimeException | LinkageError ignored) {}
                 NotificationChecks.process(importance(row),user,label);
-                NotificationChecks.process(rss <= 0 ? Event.kill_rss_unknown :
-                        rss < 256L*1024 ? Event.kill_rss_small :
-                        rss < 512L*1024 ? Event.kill_rss_medium : Event.kill_rss_large,user,label);
+                NotificationChecks.process(rssBand(row),user,label);
             }
         } else {
             NotificationChecks.process(event,user,label);
@@ -100,6 +103,14 @@ final class ExitDiagnostics {
                 if (where[0] != null) NotificationChecks.process(where[0],user,label);
             }
         }
+    }
+
+    @android.annotation.TargetApi(30)
+    private static Event rssBand(ApplicationExitInfo row) {
+        long rss = 0;
+        try { rss = row.getRss(); } catch (RuntimeException | LinkageError ignored) {}
+        return rss <= 0 ? Event.kill_rss_unknown : rss < 256L*1024 ? Event.kill_rss_small :
+                rss < 512L*1024 ? Event.kill_rss_medium : Event.kill_rss_large;
     }
 
     @android.annotation.TargetApi(30)

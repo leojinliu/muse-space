@@ -213,6 +213,9 @@ public class BProcessManagerService implements ISystemService {
             NotificationChecks.record(NotificationChecks.Event.process_ended,record.userId);
             return;
         }
+        // A short-lived registration worker has no authority over all rows
+        // in this profile. Explicit cancel, stop and uninstall still clear them.
+        if ("com.google.android.gms".equals(record.getPackageName())) return;
         BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);
     }
 
