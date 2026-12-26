@@ -58,8 +58,8 @@ stubs={
  public String category;
  public static final String CATEGORY_MESSAGE="msg";
  public static final int FLAG_ONGOING_EVENT=2, FLAG_FOREGROUND_SERVICE=64, FLAG_NO_CLEAR=32;
- public static final int FLAG_GROUP_SUMMARY=512, FLAG_ONLY_ALERT_ONCE=8, GROUP_ALERT_CHILDREN=2, GROUP_ALERT_SUMMARY=1;
- public int getGroupAlertBehavior(){return behavior;}
+ public static final int FLAG_GROUP_SUMMARY=512, FLAG_ONLY_ALERT_ONCE=8, GROUP_ALERT_ALL=0, GROUP_ALERT_CHILDREN=2, GROUP_ALERT_SUMMARY=1;
+ public int mGroupAlertBehavior; public int getGroupAlertBehavior(){return mGroupAlertBehavior;}
  public int icon;
  public String getChannelId(){return id;}
  public android.graphics.drawable.Icon getSmallIcon(){return mSmallIcon;}
