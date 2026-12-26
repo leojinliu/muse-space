@@ -244,6 +244,7 @@ internal object SpaceSessions {
             fun live() = generation == setupGeneration && setupResume === resume && sessions[source] === this && current == attempt &&
                 state.phase == Phase.VISIBLE && pending == null && retry == null && !interrupted &&
                 binding.confirms(state.task,user,state.process,state.instance) && task(app,true) != null
+            detail("pin_setup")
             SessionRecovery.offer(app,source,binding,observer.binder,resume,::live) { ok ->
                 if (setupResume === resume) {
                     setupResume = null
@@ -927,7 +928,7 @@ private object ShortcutHistory {
         "selection_lt100", "selection_lt500", "selection_lt1800", "selection_later",
         "selection_settle", "selection_paused", "stop_retry", "stop_refused",
         "cold_settling", "cold_recheck", "selection_pending", "selection_returned",
-        "guest_died", "root_binder_died", "dead_session", "local_session", "relay_session", "stored_record", "first_pin", "observe_begin",
+        "guest_died", "root_binder_died", "dead_session", "local_session", "relay_session", "stored_record", "first_pin", "pin_setup", "observe_begin",
         "prepare_task", "prepare_rejected", "start_activity", "start_failed", "page_check",
         "target_seen_before_input", "bring_front", "restore_failed", "wait_stop", "record_unreadable",
         "owner_replaced", "owner_gone", "config_change", "destroyed_unconfirmed",
