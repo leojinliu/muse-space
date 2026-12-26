@@ -35,7 +35,7 @@ final class NotificationKeeper {
     private final ExecutorService workers;
     private final Map<Integer,Attempt> running = new HashMap<>();
     private final Set<Integer> stopped = new HashSet<>();
-    private final Map<Integer,GmsAttempt> gms = new HashMap<>();
+    private final Map<String,GmsAttempt> gms = new HashMap<>();
     private static final String GMS = "com.google.android.gms";
     // Keep the 1.3.12 interval between background initializations. Never sleep
     // on the scheduler or delay a foreground resume behind an idle profile.
@@ -339,16 +339,18 @@ final class NotificationKeeper {
     }
     // A GMS lease exists only while the matching Muse lease is confirmed.
     private void startGms(Attempt owner) {
-        if (!owner.current() || !owner.bound || gms.containsKey(owner.info.id)) return;
+        if (!owner.current() || !owner.bound) return;
         try {
             if (!BPackageManagerService.get().isInstalled(GMS, owner.info.id)) return;
         } catch (RuntimeException | LinkageError unavailable) { return; }
-        scheduleGms(owner, 0, 0);
+        if (!gms.containsKey(owner.info.id + "/" + GMS)) scheduleGms(owner, GMS, 0, 0);
+        if (!gms.containsKey(owner.info.id + "/" + GMS + ":persistent")) scheduleGms(owner, GMS + ":persistent", 0, 0);
     }
 
-    private void scheduleGms(Attempt owner, int failures, int delay) {
-        GmsAttempt a = new GmsAttempt(owner, failures);
-        gms.put(owner.info.id, a);
+    private void scheduleGms(Attempt owner, String name, int failures, int delay) {
+        GmsAttempt a = new GmsAttempt(owner, name, failures);
+        gms.put(a.key(), a);
+        if (delay > 0) NotificationChecks.record(delay == 5 ? Event.gms_retry_5s : delay == 20 ? Event.gms_retry_20s : delay == 60 ? Event.gms_retry_60s : Event.gms_retry_300s, owner.info.id);
         a.pending = timer.schedule(() -> {
             synchronized (NotificationKeeper.this) {
                 if (!a.current()) return;
@@ -359,13 +361,16 @@ final class NotificationKeeper {
     }
 
     private void stopGms(int user) {
-        GmsAttempt a = gms.remove(user);
-        if (a != null) a.detach();
+        for (String name : new String[]{GMS, GMS + ":persistent"}) {
+            GmsAttempt a = gms.remove(user + "/" + name);
+            if (a != null) a.detach();
+        }
     }
 
     private final class GmsAttempt implements ServiceConnection {
         final Attempt owner;
         final int failures;
+        final String name;
         ProcessRecord process;
         ComponentName expected;
         ScheduledFuture<?> pending;
@@ -373,10 +378,11 @@ final class NotificationKeeper {
         boolean registered, bound;
         long since;
 
-        GmsAttempt(Attempt owner, int failures) { this.owner = owner; this.failures = failures; }
+        GmsAttempt(Attempt owner, String name, int failures) { this.owner = owner; this.name = name; this.failures = failures; }
+        String key() { return owner.info.id + "/" + name; }
         boolean current() {
             return !closed && !stopped.contains(owner.info.id) && owner.current() && owner.bound
-                    && gms.get(owner.info.id) == this;
+                    && gms.get(key()) == this;
         }
         void begin() {
             try {
@@ -384,13 +390,13 @@ final class NotificationKeeper {
                 if (!installed(owner.info) || !BPackageManagerService.get().isInstalled(GMS, owner.info.id)) {
                     fail(); return;
                 }
-                ProcessRecord p = BProcessManagerService.get().startProcessLocked(GMS, GMS, owner.info.id, -1, -1);
+                ProcessRecord p = BProcessManagerService.get().startProcessLocked(GMS, name, owner.info.id, -1, -1);
                 if (p == null || p.userId != owner.info.id || !GMS.equals(p.getPackageName()) ||
-                        !GMS.equals(p.processName) || !owner.live(p)) { fail(); return; }
+                        !name.equals(p.processName) || !owner.live(p)) { fail(); return; }
                 synchronized (NotificationKeeper.this) { if (!current()) return; }
                 p.bActivityThread.bindApplication();
                 if (!installed(owner.info) || !BPackageManagerService.get().isInstalled(GMS, owner.info.id) ||
-                        !owner.live(p) || BProcessManagerService.get().findProcessRecord(GMS, GMS, owner.info.id) != p) {
+                        !owner.live(p) || BProcessManagerService.get().findProcessRecord(GMS, name, owner.info.id) != p) {
                     fail(); return;
                 }
                 Intent intent = new Intent(ProxyService.ACTION_KEEP_ALIVE);
@@ -402,8 +408,9 @@ final class NotificationKeeper {
                 synchronized (NotificationKeeper.this) {
                     if (!current()) return;
                     process = p; expected = component; registered = true;
-                    pending = timer.schedule(() -> { synchronized (NotificationKeeper.this) { if (!bound) fail(); } }, 30, TimeUnit.SECONDS);
-                    if (!context.bindService(intent, this, Context.BIND_AUTO_CREATE)) fail();
+                    pending = timer.schedule(() -> { synchronized (NotificationKeeper.this) { if (!bound) fail(Event.gms_lease_timeout); } }, 30, TimeUnit.SECONDS);
+                    NotificationChecks.process(Event.gms_lease_requested, owner.info.id, p.diagnosticNumber);
+                    if (!context.bindService(intent, this, Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT)) fail(Event.gms_lease_declined);
                 }
             } catch (Exception | LinkageError error) { fail(); }
         }
@@ -411,34 +418,39 @@ final class NotificationKeeper {
             synchronized (NotificationKeeper.this) {
                 if (!current() || !registered || bound) return;
                 if (name == null || !expected.equals(name) || binder == null || !binder.isBinderAlive() ||
-                        !owner.live(process) || BProcessManagerService.get().findProcessRecord(GMS, GMS, owner.info.id) != process) { fail(); return; }
+                        !owner.live(process) || BProcessManagerService.get().findProcessRecord(GMS, this.name, owner.info.id) != process) { fail(); return; }
                 IBinder endpoint = process.bActivityThread.asBinder();
                 death = GuestWatch.start(endpoint, workers, () -> {
                     synchronized (NotificationKeeper.this) { if (current() && !endpoint.isBinderAlive()) fail(); }
                 });
                 if (!current()) return;
                 bound = true; since = SystemClock.elapsedRealtime();
+                NotificationChecks.process(Event.gms_lease_bound, owner.info.id, process.diagnosticNumber);
                 pending.cancel(false);
             }
         }
-        @Override public void onServiceDisconnected(ComponentName name) { fail(); }
-        @Override public void onBindingDied(ComponentName name) { fail(); }
-        @Override public void onNullBinding(ComponentName name) { fail(); }
+        @Override public void onServiceDisconnected(ComponentName name) { fail(Event.gms_lease_disconnected); }
+        @Override public void onBindingDied(ComponentName name) { fail(Event.gms_lease_disconnected); }
+        @Override public void onNullBinding(ComponentName name) { fail(Event.gms_lease_null); }
         void detach() {
             if (pending != null) pending.cancel(false);
             if (death != null) { death.close(); death = null; }
             if (registered) { registered = false; try { context.unbindService(this); } catch (RuntimeException ignored) {} }
         }
-        void fail() {
+        void fail() { fail(Event.gms_lease_failed); }
+        void fail(Event event) {
             synchronized (NotificationKeeper.this) {
                 if (!current()) return;
-                gms.remove(owner.info.id);
+                NotificationChecks.process(event, owner.info.id, process == null ? 0 : process.diagnosticNumber);
+                long alive = bound ? SystemClock.elapsedRealtime() - since : 0;
+                if (bound) NotificationChecks.process(alive < 10000 ? Event.gms_alive_lt10 : alive < 60000 ? Event.gms_alive_10_60 : alive < 300000 ? Event.gms_alive_60_300 : Event.gms_alive_over300, owner.info.id, process.diagnosticNumber);
+                gms.remove(key());
                 detach();
-                int count = bound && SystemClock.elapsedRealtime() - since >= 60000 ? 0 : failures;
+                int count = bound && alive >= 10000 ? 0 : failures;
                 // Push dies with GMS, so never give up entirely: after the
                 // short backoff, keep retrying at a long interval.
-                if (count < BACKOFF.length) scheduleGms(owner, count + 1, BACKOFF[count]);
-                else scheduleGms(owner, BACKOFF.length, 300);
+                if (count < BACKOFF.length) scheduleGms(owner, name, bound && alive >= 10000 ? 0 : count + 1, BACKOFF[count]);
+                else scheduleGms(owner, name, BACKOFF.length, 300);
             }
         }
     }
