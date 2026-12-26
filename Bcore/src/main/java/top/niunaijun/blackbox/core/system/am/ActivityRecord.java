@@ -17,6 +17,8 @@ public class ActivityRecord extends Binder {
     public ActivityInfo info;
     public ComponentName component;
     public Intent intent;
+    // Server-owned. Never inferred from guest intent extras.
+    boolean spaceDocument;
     public int userId;
     public boolean finished;
     public ProcessRecord processRecord;
