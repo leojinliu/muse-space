@@ -6,7 +6,7 @@ def body(f,sig):
     s=(core/(f+'.java')).read_text()
     i=s.index('    '+sig)
     return s[i:s.index('\n    }',i)+6]
-def pm(sig):return body('BProcessManagerService',sig).replace('NotificationChecks.Event.gms_ended','Event.gms_ended')
+def pm(sig):return body('BProcessManagerService',sig).replace('NotificationChecks.Event','Event')
 def am(sig):return body('am/BActivityManagerService',sig)
 push=(core/'PushReceiver.java').read_text().split('public final class PushReceiver',1)[1]
 events=(core/'notification/NotificationChecks.java').read_text().split('public enum Event {')[1].split('}')[0]
@@ -141,7 +141,7 @@ public class Replay {
   ProcessRecord startProcessLocked(String pkg,String name,int u,int slot,int caller){
    starts++;ProcessRecord p=new ProcessRecord(name,u,12);add(p);return p;
   }
-"""+pm('public void onProcessDie(')+pm('public ProcessRecord findProcessByPid(')+pm('public ProcessRecord findProcessRecord(')+pm('boolean prepareTokenProcess(')+pm('boolean preparePushProcess(')+"""
+"""+pm('private static NotificationChecks.Event gmsClass(')+pm('public void onProcessDie(')+pm('public ProcessRecord findProcessByPid(')+pm('public ProcessRecord findProcessRecord(')+pm('boolean prepareTokenProcess(')+pm('boolean preparePushProcess(')+"""
  }
  static class BroadcastManager {static int sends;void sendBroadcast(PendingResultData d){sends++;}}
  BroadcastManager mBroadcastManager=new BroadcastManager();
