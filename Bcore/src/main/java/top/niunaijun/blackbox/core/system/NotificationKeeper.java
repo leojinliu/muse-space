@@ -293,19 +293,24 @@ final class NotificationKeeper {
         @Override public void onBindingDied(ComponentName name) { fail(Event.disconnected); }
         @Override public void onNullBinding(ComponentName name) { fail(Event.bind_invalid); }
 
-        // At most one delayed sample per live binding. Does not extend the
-        // retry budget, hold a wake lock or reset the clock on fast switching.
+        // One delayed sample per live binding, then a slow periodic sample
+        // so a long-lived binding still reports GMS main/persistent liveness.
+        // 300s keeps the bounded diagnostic ring from being flooded.
         private ScheduledFuture<?> sample;
+        private boolean sampled;
         void queueSample() {
             if (sample != null && !sample.isDone()) return;
             try {
                 sample = timer.schedule(() -> {
                     synchronized (NotificationKeeper.this) {
                         if (!current() || !bound) return;
+                        sampled = true;
                         try { workers.execute(() -> PushReceiver.sample(process)); }
                         catch (java.util.concurrent.RejectedExecutionException ignored) {}
+                        sample = null;
+                        queueSample();
                     }
-                },90,TimeUnit.SECONDS);
+                },sampled ? 300 : 90,TimeUnit.SECONDS);
             } catch (java.util.concurrent.RejectedExecutionException ignored) {}
         }
 
@@ -343,14 +348,22 @@ final class NotificationKeeper {
         try {
             if (!BPackageManagerService.get().isInstalled(GMS, owner.info.id)) return;
         } catch (RuntimeException | LinkageError unavailable) { return; }
-        if (!gms.containsKey(owner.info.id + "/" + GMS)) scheduleGms(owner, GMS, 0, 0);
+        // Start :persistent (the MCS holder) first and stagger the main
+        // process: on device the persistent process never appeared when both
+        // GMS processes of a profile initialized concurrently, while the
+        // main process always won. The stagger is not a retry.
         if (!gms.containsKey(owner.info.id + "/" + GMS + ":persistent")) scheduleGms(owner, GMS + ":persistent", 0, 0);
+        if (!gms.containsKey(owner.info.id + "/" + GMS)) scheduleGms(owner, GMS, 0, 4, false);
     }
 
     private void scheduleGms(Attempt owner, String name, int failures, int delay) {
+        scheduleGms(owner, name, failures, delay, true);
+    }
+
+    private void scheduleGms(Attempt owner, String name, int failures, int delay, boolean retry) {
         GmsAttempt a = new GmsAttempt(owner, name, failures);
         gms.put(a.key(), a);
-        if (delay > 0) NotificationChecks.record(delay == 5 ? Event.gms_retry_5s : delay == 20 ? Event.gms_retry_20s : delay == 60 ? Event.gms_retry_60s : Event.gms_retry_300s, owner.info.id);
+        if (retry && delay > 0) NotificationChecks.record(delay == 5 ? Event.gms_retry_5s : delay == 20 ? Event.gms_retry_20s : delay == 60 ? Event.gms_retry_60s : Event.gms_retry_300s, owner.info.id);
         a.pending = timer.schedule(() -> {
             synchronized (NotificationKeeper.this) {
                 if (!a.current()) return;
@@ -384,21 +397,28 @@ final class NotificationKeeper {
             return !closed && !stopped.contains(owner.info.id) && owner.current() && owner.bound
                     && gms.get(key()) == this;
         }
+        void stage(String stage) {
+            NotificationChecks.record(Event.valueOf("gms_" + (name.equals(GMS) ? "main_" : "persistent_") + stage), owner.info.id);
+        }
         void begin() {
+            String failure = "start_exception";
             try {
                 synchronized (NotificationKeeper.this) { if (!current()) return; }
                 if (!installed(owner.info) || !BPackageManagerService.get().isInstalled(GMS, owner.info.id)) {
-                    fail(); return;
+                    stage("start_unavailable"); fail(); return;
                 }
                 ProcessRecord p = BProcessManagerService.get().startProcessLocked(GMS, name, owner.info.id, -1, -1);
-                if (p == null || p.userId != owner.info.id || !GMS.equals(p.getPackageName()) ||
-                        !name.equals(p.processName) || !owner.live(p)) { fail(); return; }
+                if (p == null) { stage("start_null"); fail(); return; }
+                if (p.userId != owner.info.id || !GMS.equals(p.getPackageName()) || !name.equals(p.processName)) { stage("start_mismatch"); fail(); return; }
+                if (!owner.live(p)) { stage("start_dead"); fail(); return; }
                 synchronized (NotificationKeeper.this) { if (!current()) return; }
+                failure = "bind_exception";
                 p.bActivityThread.bindApplication();
                 if (!installed(owner.info) || !BPackageManagerService.get().isInstalled(GMS, owner.info.id) ||
                         !owner.live(p) || BProcessManagerService.get().findProcessRecord(GMS, name, owner.info.id) != p) {
-                    fail(); return;
+                    stage("bind_invalid"); fail(); return;
                 }
+                failure = "lease_exception";
                 Intent intent = new Intent(ProxyService.ACTION_KEEP_ALIVE);
                 ComponentName component = new ComponentName(BlackBoxCore.getHostPkg(), ProxyManifest.getProxyService(p.bpid));
                 intent.setComponent(component);
@@ -412,7 +432,7 @@ final class NotificationKeeper {
                     NotificationChecks.process(Event.gms_lease_requested, owner.info.id, p.diagnosticNumber);
                     if (!context.bindService(intent, this, Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT)) fail(Event.gms_lease_declined);
                 }
-            } catch (Exception | LinkageError error) { fail(); }
+            } catch (Exception | LinkageError error) { stage(failure); fail(); }
         }
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             synchronized (NotificationKeeper.this) {

@@ -65,6 +65,21 @@ internal object DiagnosticSync {
         val restricted = flag { requireNotNull(ctx.getSystemService(android.app.ActivityManager::class.java)).isBackgroundRestricted }
         val idle = flag { requireNotNull(ctx.getSystemService(android.os.PowerManager::class.java)).isDeviceIdleMode }
         val power = flag { requireNotNull(ctx.getSystemService(android.os.PowerManager::class.java)).isPowerSaveMode }
+        val interactive = flag { requireNotNull(ctx.getSystemService(android.os.PowerManager::class.java)).isInteractive }
+        val exempt = flag { requireNotNull(ctx.getSystemService(android.os.PowerManager::class.java)).isIgnoringBatteryOptimizations(ctx.packageName) }
+        val battery = runCatching {
+            val intent = requireNotNull(ctx.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)))
+            val level = intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1)
+            val status = intent.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+            val percent = if (level >= 0 && scale > 0) "${level * 100 / scale}%" else "unknown"
+            val charging = when (status) {
+                android.os.BatteryManager.BATTERY_STATUS_CHARGING, android.os.BatteryManager.BATTERY_STATUS_FULL -> "on"
+                android.os.BatteryManager.BATTERY_STATUS_DISCHARGING, android.os.BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "off"
+                else -> "unknown"
+            }
+            "$percent · charging $charging"
+        }.getOrDefault("unknown · charging unknown")
         val data = runCatching {
             val cm = requireNotNull(ctx.getSystemService(android.net.ConnectivityManager::class.java))
             when (cm.restrictBackgroundStatus) {
@@ -88,7 +103,7 @@ internal object DiagnosticSync {
             "Previous local check ${if (verified(ctx).exists()) "matched" else "unverified"} · cloud delivery unknown\n$problem\n" +
             "Shortcuts · oldest first\nS icon · T attempt · elapsed from lookup · reset per process\n$shortcuts\n\n" +
             "Notifications · newest first\nP process · N request · labels reset on service restart\nSystem $enabled · Daemon setting $daemon\n" +
-            "Host at export · background restricted $restricted · idle $idle · power saver $power · data saver $data\n$notifications" +
+            "Host at export · background restricted $restricted · device idle $idle · power save mode $power · interactive $interactive · battery $battery · battery optimization exempt $exempt · data saver $data\n$notifications" +
             if (share.isEmpty()) "" else "\n\nShare · oldest first · P process · A attempt\n$share"
     }
 

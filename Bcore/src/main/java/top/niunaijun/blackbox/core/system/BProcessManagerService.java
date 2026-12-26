@@ -76,6 +76,10 @@ public class BProcessManagerService implements ISystemService {
                 Slog.d(TAG, "init bUid = " + buid + ", bPid = " + bpid);
             }
             if (bpid == -1) {
+                if ("com.google.android.gms".equals(packageName)) {
+                    if (packageName.equals(processName)) NotificationChecks.record(NotificationChecks.Event.gms_main_start_slots_full, userId);
+                    else if ((packageName + ":persistent").equals(processName)) NotificationChecks.record(NotificationChecks.Event.gms_persistent_start_slots_full, userId);
+                }
                 throw new RuntimeException("No processes available");
             }
             app = new ProcessRecord(info, processName);

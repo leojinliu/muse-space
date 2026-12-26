@@ -74,6 +74,9 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
         if (!registration) return;
         NotificationChecks.client(client ? Client.registration_unbind_client
                 : Client.registration_unbind_cleanup);
+        // A Messenger reply bypasses Intent observation; absence here is not proof
+        // of failure. Replaying TOKEN_REQUEST lacks the guest request identity and
+        // reply channel, so only observe it; the keeper maintains GMS leases.
         if (callbackAt >= 0) NotificationChecks.client(
                 NotificationChecks.replySince(callbackAt)
                         ? Client.registration_reply_before_release

@@ -667,14 +667,15 @@ public final class NotificationTests {
         f.keeper.resumed(BProcessManagerService.p);
         f.time.advance(59);assert PushReceiver.samples==0;
         f.time.advance(1);assert PushReceiver.samples==1;
-        f.time.advance(300);assert PushReceiver.samples==1;
+        f.time.advance(299);assert PushReceiver.samples==1;
+        f.time.advance(1);assert PushReceiver.samples==2;
         f.keeper.resumed(BProcessManagerService.p);
         f.time.advance(90);assert PushReceiver.samples==2;
         f.keeper.resumed(BProcessManagerService.p);
         f.keeper.stop(1);
         f.end();
         assert PushReceiver.samples==2 && f.svc.count()==1;
-        pass("90s Play services sample coalesces rapid resumes, stops on detach, never rebinds");
+        pass("90s then 300s Play services sample coalesces rapid resumes, stops on detach, never rebinds");
         f=new Fixture();
         BUserManagerService.users.clear();f.time.advance(1);
         BUserManagerService.users.add(new BUserInfo(1));f.time.advance(5);

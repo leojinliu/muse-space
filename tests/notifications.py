@@ -25,6 +25,13 @@ assert m.count('onNotificationProcessExit(record);')==1
 death=m[m.index('    private void onNotificationProcessExit'):m.index('    public void onProcessDie')]
 assert 'cancelAllNotifications' in (base/'fake/service/INotificationManagerProxy.java').read_text()
 assert '@ProxyMethod("getAppActiveNotifications")' in (base/'fake/service/INotificationManagerProxy.java').read_text()
+# GMS start failures must remain visible without a ProcessRecord.
+for role in ("main", "persistent"):
+    for stage in ("start_unavailable", "start_null", "start_mismatch", "start_dead", "start_exception", "bind_exception", "bind_invalid", "lease_exception", "start_slots_full"):
+        assert "gms_" + role + "_" + stage in (core/'notification/NotificationChecks.java').read_text()
+assert 'NotificationChecks.record(Event.valueOf("gms_"' in keeper
+assert 'sample = null;\n                        queueSample();' in keeper
+
 stubs={
 'android.os.Parcelable':'interface Parcelable {}',
 'android.os.Bundle':'''class Bundle {android.os.Parcelable rows;

@@ -151,6 +151,11 @@ public final class PushReceiver {
         }
     }
 
+    private static boolean gmsAlive(BProcessManagerService pm, String name, int user) {
+        ProcessRecord p = pm.findProcessRecord(GMS,name,user);
+        return alive(p) && p.userId == user && GMS.equals(p.getPackageName()) && name.equals(p.processName);
+    }
+
     private static boolean running(int user) {
         for (ProcessRecord p : BProcessManagerService.get().getPackageProcessAsUser(GMS,user))
             if (p.userId == user && GMS.equals(p.getPackageName()) && alive(p)) return true;
@@ -164,8 +169,12 @@ public final class PushReceiver {
             if (!DaemonService.holds(main) || !alive(main)) return;
             Event result = !BPackageManagerService.get().isInstalled(GMS,user) ? Event.gms_sample_absent :
                     running(user) ? Event.gms_sample_live : Event.gms_sample_idle;
-            if (DaemonService.holds(main) && alive(main))
+            if (DaemonService.holds(main) && alive(main)) {
                 NotificationChecks.process(result,user,main.diagnosticNumber);
+                BProcessManagerService pm = BProcessManagerService.get();
+                NotificationChecks.process(gmsAlive(pm,GMS,user) ? Event.gms_main_sample_live : Event.gms_main_sample_idle,user,main.diagnosticNumber);
+                NotificationChecks.process(gmsAlive(pm,GMS + ":persistent",user) ? Event.gms_persistent_sample_live : Event.gms_persistent_sample_idle,user,main.diagnosticNumber);
+            }
         } catch (Exception | LinkageError ignored) {
             NotificationChecks.process(Event.gms_sample_unknown,user,main.diagnosticNumber);
         }

@@ -77,6 +77,8 @@ fixtures = {
  public ContentResolver resolver=new ContentResolver();
  public JobScheduler scheduler=new JobScheduler();
  public ContentResolver getContentResolver(){return resolver;}
+ public String getPackageName(){return "host";}
+ public Intent registerReceiver(Object receiver, IntentFilter filter){return new Intent();}
  public File getNoBackupFilesDir(){return new File(".");}
  public boolean unavailable;
  public <T>T getSystemService(Class<T> type){
@@ -88,8 +90,11 @@ fixtures = {
    return null;
  }
 }""",
+"android.content.Intent":"public class Intent {public static final String ACTION_BATTERY_CHANGED=\"battery\"; public int getIntExtra(String key,int fallback){return key.equals(\"level\")?50:key.equals(\"scale\")?100:2;}}",
+"android.content.IntentFilter":"public class IntentFilter {public IntentFilter(String action){}}",
+"android.os.BatteryManager":"public class BatteryManager {public static final String EXTRA_LEVEL=\"level\", EXTRA_SCALE=\"scale\", EXTRA_STATUS=\"status\"; public static final int BATTERY_STATUS_CHARGING=2, BATTERY_STATUS_FULL=5, BATTERY_STATUS_DISCHARGING=3, BATTERY_STATUS_NOT_CHARGING=4;}",
 "android.app.ActivityManager":"public class ActivityManager {public boolean isBackgroundRestricted(){return true;}}",
-"android.os.PowerManager":"public class PowerManager {public boolean isDeviceIdleMode(){return false;} public boolean isPowerSaveMode(){return true;}}",
+"android.os.PowerManager":"public class PowerManager {public boolean isDeviceIdleMode(){return false;} public boolean isPowerSaveMode(){return true;} public boolean isInteractive(){return true;} public boolean isIgnoringBatteryOptimizations(String p){return false;}}",
 "android.net.ConnectivityManager":"public class ConnectivityManager {public static int state=3; public int getRestrictBackgroundStatus(){return state;}}",
 "android.app.job.JobService":"public class JobService extends Context {}",
 "android.app.job.JobParameters":"public class JobParameters {}",
@@ -158,10 +163,10 @@ host+"TestSync":"""public class TestSync {
    var first=cr.output.toString();
    assert first.contains("UTC · setup") && first.contains("Previous file write unknown"):first;
    assert first.contains("task_missing") && first.contains("resume_bound") && first.contains("System on") && first.contains("Daemon setting off") && !first.contains("SECRET"):first;
-   assert first.contains("Host at export · background restricted on · idle off · power saver on · data saver restricted"):first;
+   assert first.contains("Host at export · background restricted on · device idle off · power save mode on · interactive on · battery 50% · charging on · battery optimization exempt off · data saver restricted"):first;
    ctx.unavailable=true;
    String missing=sync.report(ctx);
-   assert missing.contains("background restricted unknown · idle unknown · power saver unknown · data saver unknown")&&!missing.contains("SECRET");
+   assert missing.contains("background restricted unknown · device idle unknown · power save mode unknown · interactive unknown · battery unknown · charging unknown · battery optimization exempt unknown · data saver unknown")&&!missing.contains("SECRET");
    ctx.unavailable=false;
    android.net.ConnectivityManager.state=2;assert sync.report(ctx).contains("data saver exempt");
    android.net.ConnectivityManager.state=1;assert sync.report(ctx).contains("data saver off");
