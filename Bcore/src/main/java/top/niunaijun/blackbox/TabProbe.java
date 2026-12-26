@@ -1996,7 +1996,14 @@ final class TabProbe {
 
     // requestPinShortcut is synchronous. Re-read a fresh root for each pass;
     // neither pass selects a tab or traverses the page body.
-    static byte[] pinSelection(View decor,javax.crypto.SecretKey key,BooleanSupplier live) throws Exception {
+    // Process-local witness only. Never serialize this value or use it to navigate.
+    static byte[] menuWitness(View decor,BooleanSupplier live) throws Exception {
+        byte[][] local=new byte[1][];
+        pinSelection(decor,new SecretKeySpec(secret,"HmacSHA256"),live,local);
+        return local[0];
+    }
+
+    static byte[] pinSelection(View decor,javax.crypto.SecretKey key,BooleanSupplier live,byte[][] local) throws Exception {
         long until = SystemClock.elapsedRealtime()+300;
         TabProbe prior=null;
         for (int pass=1;pass<=2;pass++) {
@@ -2022,6 +2029,16 @@ final class TabProbe {
                 else if (role!=28) return null;
             }
             if (selected<0) return null;
+            if (local!=null) {
+                MessageDigest stamp=MessageDigest.getInstance("SHA-256");
+                stamp.update(java.nio.ByteBuffer.allocate(12).putInt(p.window).putInt(p.pageAt)
+                        .putInt(selected).array());
+                for (Item item:p.items) {
+                    stamp.update(item.local);
+                    stamp.update((byte)item.flags);
+                }
+                local[0]=stamp.digest();
+            }
             byte[] result=new byte[64];
             byte[] target=p.items.get(selected).id;
             byte[] guard=p.items.size()==1 ? MarkKey.singleProof(key,target)
