@@ -47,6 +47,8 @@ final class ExitDiagnostics {
     @android.annotation.TargetApi(30)
     static void publishProvider(Context ctx,int pid,String name,long start,long end,int user,int label) {
         ApplicationExitInfo row = unique(ctx,pid,name,start,end);
+        if (row == null) NotificationChecks.process(Event.gms_exit_row_missing,user,label);
+        else if (Build.VERSION.SDK_INT >= 31) NotificationChecks.process(subreason(row),user,label);
         Event reason = row == null ? Event.exit_unknown : classify(row.getReason());
         if (reason == Event.exit_signal) {
             int signal = 0;
@@ -65,6 +67,28 @@ final class ExitDiagnostics {
                 NotificationChecks.process(row.getTimestamp()-start < 60000L ?
                         Event.gms_anr_first_minute : Event.gms_anr_later,user,label);
             NotificationChecks.process(Event.valueOf("gms_"+reason.name()),user,label);
+        }
+    }
+
+    // Subreason is not exposed by every Android SDK/device. Never collect its description.
+    static Event subreason(ApplicationExitInfo row) {
+        try {
+            int value = (Integer) ApplicationExitInfo.class.getMethod("getSubReason").invoke(row);
+            if (value == 0) return Event.gms_subreason_none;
+            String[] names = {"TOO_MANY_CACHED", "TOO_MANY_EMPTY", "TRIM_EMPTY", "TRIM_CACHED",
+                    "EXCESSIVE_CPU", "SYSTEM_UPDATE_DONE", "KILL_ALL_FG", "KILL_ALL_BG",
+                    "IMPERCEPTIBLE", "REMOVE_LRU", "ISOLATED_NOT_NEEDED", "INVALID_START",
+                    "INVALID_STATE", "INVALID_PID", "INVALID_UID", "UNDELIVERED_BROADCAST",
+                    "SHORT_FGS_TIMEOUT"};
+            for (String name : names) {
+                try {
+                    int known = ApplicationExitInfo.class.getField("SUBREASON_" + name).getInt(null);
+                    if (known == value) return Event.valueOf("gms_subreason_" + name.toLowerCase(java.util.Locale.ROOT));
+                } catch (ReflectiveOperationException | IllegalArgumentException ignored) { }
+            }
+            return value < 0 ? Event.gms_subreason_unknown : Event.gms_subreason_other;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return Event.gms_subreason_unknown;
         }
     }
 
