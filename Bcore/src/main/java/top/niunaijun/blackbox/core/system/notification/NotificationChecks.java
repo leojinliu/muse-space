@@ -69,7 +69,7 @@ public final class NotificationChecks {
     static final class Submission {
         final String number;
         int importance = -1;
-        boolean stopped, quiet, separated;
+        boolean stopped, background, quiet, separated;
         long last = android.os.SystemClock.elapsedRealtime();
         Submission(int id) { number = "N"+id; }
         private String elapsed() {
@@ -92,7 +92,13 @@ public final class NotificationChecks {
         }
         void visibility(int user, boolean cancel, int state) {
             if (state == 1) snapshot(user,cancel ? Event.cancel_started : Event.submit_started);
-            if (!cancel) stopped = state == -1;
+            if (!cancel) {
+                stopped = state == -1;
+                // Push runs in a secondary process that never hosts an
+                // activity, so its visibility stays unknown (0) forever.
+                // Only a known-started UI counts as foreground.
+                background = state != 1;
+            }
             if (state == -1) snapshot(user,cancel ? Event.cancel_stopped : Event.submit_stopped);
         }
         void cancelled(int user) { record(Event.cancel_after_submit,user,number + elapsed()); }
