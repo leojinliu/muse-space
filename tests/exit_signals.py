@@ -7,7 +7,7 @@ cases=['EXIT_SELF','SIGNALED','LOW_MEMORY','CRASH','CRASH_NATIVE','ANR','USER_RE
 events=['self','signal','memory','crash','native','anr','user','user','dependency']
 classes={
 'android.app.ApplicationExitInfo':'''class ApplicationExitInfo {
- public int importance=100; public long rss=300*1024L;
+ public static final int SUBREASON_TOO_MANY_CACHED=2; public int subreason=0; public int getSubReason(){return subreason;} public int importance=100; public long rss=300*1024L;
  public int getImportance(){return importance;} public long getRss(){return rss;}
  public int traces=0; public java.io.InputStream getTraceInputStream() throws java.io.IOException{traces++;return null;} public int reads=0;public int getStatus(){reads++;return 9;} public int pid=3,uid=4,reason=4; public String name="host:peer"; public long time=19999;
  public int getRealUid(){return uid;} public int getPid(){return pid;} public int getReason(){return reason;}
@@ -27,11 +27,14 @@ classes={
 'top.niunaijun.blackbox.BlackBoxCore':'class BlackBoxCore { public static android.content.Context getContext(){return null;} }',
 'top.niunaijun.blackbox.proxy.ProxyManifest':'class ProxyManifest {public static String getProcessName(int i){return null;}}',
 'top.niunaijun.blackbox.core.system.ProcessRecord':'class ProcessRecord { public int pid,userId,diagnosticNumber,bpid;public long recordCreated;}',
-'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'class NotificationChecks{ public static int sig; public static void signal(Event e,int a,int b,int s){assert e==Event.gms_exit_signal;process(e,a,b);signal(a,b,s);} public static void signal(int a,int b,int s){assert a==8 && b==7;sig=s;} public static void process(Event e,int a,int b){before=previous;previous=last;last=e;} public static Event before,previous,last; public enum Event {lmk_report_supported,lmk_report_unsupported,lmk_report_unknown,kill_foreground,kill_visible,kill_background,kill_cached,kill_state_unknown,kill_rss_small,kill_rss_medium,kill_rss_large,kill_rss_unknown,gms_kill_foreground, gms_kill_visible, gms_kill_background, gms_kill_cached, gms_kill_state_unknown,gms_kill_rss_small,gms_kill_rss_medium,gms_kill_rss_large,gms_kill_rss_unknown,gms_anr_first_minute,gms_anr_later,gms_exit_anr,gms_exit_unknown,gms_exit_signal,gms_exit_native,native_app,native_system,native_graphics,native_container,native_runtime,native_unavailable,native_main_thread,native_worker_thread,native_other,exit_other,main_ended,exit_unknown,'+','.join('exit_'+e for e in sorted(set(events)))+'}}',
+'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'class NotificationChecks{ public static int sig; public static void signal(Event e,int a,int b,int s){assert e==Event.gms_exit_signal;process(e,a,b);signal(a,b,s);} public static void signal(int a,int b,int s){assert a==8 && b==7;sig=s;} public static void process(Event e,int a,int b){before=previous;previous=last;last=e;} public static Event before,previous,last; public enum Event {gms_exit_row_missing,gms_subreason_none,gms_subreason_unknown,gms_subreason_other,gms_subreason_too_many_cached,lmk_report_supported,lmk_report_unsupported,lmk_report_unknown,kill_foreground,kill_visible,kill_background,kill_cached,kill_state_unknown,kill_rss_small,kill_rss_medium,kill_rss_large,kill_rss_unknown,gms_kill_foreground, gms_kill_visible, gms_kill_background, gms_kill_cached, gms_kill_state_unknown,gms_kill_rss_small,gms_kill_rss_medium,gms_kill_rss_large,gms_kill_rss_unknown,gms_anr_first_minute,gms_anr_later,gms_exit_anr,gms_exit_unknown,gms_exit_signal,gms_exit_native,native_app,native_system,native_graphics,native_container,native_runtime,native_unavailable,native_main_thread,native_worker_thread,native_other,exit_other,main_ended,exit_unknown,'+','.join('exit_'+e for e in sorted(set(events)))+'}}',
 'top.niunaijun.blackbox.core.system.ExitCases':'''class ExitCases {
  public static void main(String[] ignored){
     var c=new android.content.Context();
     var row=new android.app.ApplicationExitInfo();
+    assert ExitDiagnostics.subreason(row).name().equals("gms_subreason_none");
+    row.subreason=2; assert ExitDiagnostics.subreason(row).name().equals("gms_subreason_too_many_cached");
+    row.subreason=99; assert ExitDiagnostics.subreason(row).name().equals("gms_subreason_other");
     c.am.rows.add(row);
     assert ExitDiagnostics.unique(c,3,"host:peer",19000,20000)==row;
     ExitDiagnostics.publish(c,3,"host:peer",19000,20000,8,7);
