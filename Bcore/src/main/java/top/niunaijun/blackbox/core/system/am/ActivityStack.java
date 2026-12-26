@@ -128,7 +128,13 @@ public class ActivityStack {
             case ActivityInfo.LAUNCH_SINGLE_TOP:
             case ActivityInfo.LAUNCH_MULTIPLE:
             case ActivityInfo.LAUNCH_SINGLE_TASK:
-                taskRecord = findTaskRecordByTaskAffinityLocked(userId, taskAffinity);
+                // Space documents use exactly the same guest MAIN intent and affinity.
+                // Filter before moveTaskToFront and the singleTop fast path.
+                boolean profileHome = sourceRecord == null && newTask && !clearTop && !clearTask
+                        && Intent.ACTION_MAIN.equals(intent.getAction()) && intent.getData() == null
+                        && "com.facebook.aura".equals(activityInfo.packageName)
+                        && activityInfo.name != null && activityInfo.name.endsWith(".AuraMainActivity");
+                taskRecord = findTaskRecordByTaskAffinityLocked(userId, taskAffinity, profileHome);
                 // A singleInstance source owns its task exclusively. As in ActivityStarter,
                 // select a separate task without rewriting the guest's Intent flags.
                 if (taskRecord == null && !newTask && (sourceRecord == null
@@ -383,6 +389,7 @@ public class ActivityStack {
     // The worker reads a theme, never starts a process or mutates an Intent.
     // The original Binder thread still chooses the process and builds the proxy.
     Intent startDualActivityProcess(int userId, Intent intent, ActivityInfo info, ActivityRecord record) {
+        record.spaceDocument = true;
         long start = System.nanoTime();
         ProxyActivityRecord target = new ProxyActivityRecord(userId, info, intent, record);
         java.util.concurrent.FutureTask<Boolean> theme = new java.util.concurrent.FutureTask<>(() -> {
@@ -514,10 +521,11 @@ public class ActivityStack {
         }
     }
 
-    private TaskRecord findTaskRecordByTaskAffinityLocked(int userId, String taskAffinity) {
+    private TaskRecord findTaskRecordByTaskAffinityLocked(int userId, String taskAffinity, boolean profileHome) {
         synchronized (mTasks) {
             for (TaskRecord next : mTasks.values()) {
-                if (userId == next.userId && next.taskAffinity.equals(taskAffinity))
+                if (userId == next.userId && next.taskAffinity.equals(taskAffinity)
+                        && !(profileHome && next.spaceDocument))
                     return next;
             }
             return null;
@@ -553,6 +561,8 @@ public class ActivityStack {
                 taskRecord.rootIntent = record.intent;
                 mTasks.put(taskId, taskRecord);
             }
+            // Keep the classification for the task's lifetime, even if its root finishes.
+            if (record.spaceDocument) taskRecord.spaceDocument = true;
             record.token = token;
             record.processRecord = processRecord;
             record.task = taskRecord;
