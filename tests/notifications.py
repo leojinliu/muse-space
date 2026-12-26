@@ -10,6 +10,16 @@ n=core/'notification'
 pkg='top.niunaijun.blackbox.core.system'
 aidl=next((root/'Bcore/src/main/aidl').rglob('IBNotificationManagerService.aidl')).read_text()
 methods=aidl[aidl.index('{')+1:aidl.rindex('}')].replace('in Notification','Notification').replace(';',' throws android.os.RemoteException;')
+keeper=(core/'NotificationKeeper.java').read_text()
+proxy=(base/'proxy/ProxyService.java').read_text()
+assert 'scheduleGms(owner, GMS + ":persistent", 0, 0)' in keeper
+assert 'gms.get(key()) == this' in keeper and 'gms.remove(key())' in keeper
+assert 'Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT' in keeper
+assert 'bound && alive >= 10000 ? 0 : failures' in keeper
+assert all(x in keeper for x in ('gms_lease_bound','gms_lease_declined','gms_lease_null','gms_lease_timeout','gms_lease_disconnected','gms_alive_lt10','gms_alive_10_60','gms_alive_60_300','gms_alive_over300'))
+assert 'config.processName.startsWith(config.packageName + ":")' in proxy
+assert 'config.userId != intent.getIntExtra("keep_user", -1)' in proxy
+assert 'config.bpid != intent.getIntExtra("keep_slot", -1)' in proxy
 m=(core/'BProcessManagerService.java').read_text()
 assert m.count('onNotificationProcessExit(record);')==1
 death=m[m.index('    private void onNotificationProcessExit'):m.index('    public void onProcessDie')]
@@ -102,7 +112,7 @@ stubs={
  public void deleteNotificationChannelGroup(String s){}
 }''',
 'android.content.Context':'''class Context {
- public static final int BIND_AUTO_CREATE=1;public static final String NOTIFICATION_SERVICE="notification";
+ public static final int BIND_AUTO_CREATE=1, BIND_IMPORTANT=64;public static final String NOTIFICATION_SERVICE="notification";
  public int icon=1;public Context getApplicationInfo(){return this;}
  public android.app.NotificationManager manager=new android.app.NotificationManager();
  public Object getSystemService(String name){return manager;}
