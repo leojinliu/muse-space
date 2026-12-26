@@ -237,19 +237,20 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         } catch (java.io.IOException | RuntimeException unavailable) { return false; }
     }
 
-    // Do not move explicitly silent children: changing their group could leave them
-    // without the summary they depend on for an alert. Keep the original tag/id,
+    // Separate message children into a one-row group so they alert on their
+    // own and a summary sweep cannot dismiss them. Push posts come from a
+    // secondary process whose visibility is unknown, not stopped, so
+    // eligibility is "not known foreground". Keep the original tag/id,
     // channel, timeout, ONLY_ALERT_ONCE, intents and all explicit cancellation paths.
     @TargetApi(26)
     private static String separateKey(Notification n, NotificationChecks.Submission post,
                                       NotificationChecks.Submission previous, String pkg,
                                       int user, String key, int id) {
-        if (!"com.facebook.aura".equals(pkg) || (!post.stopped && (previous == null || !previous.separated))
+        if (!"com.facebook.aura".equals(pkg) || (!post.background && (previous == null || !previous.separated))
                 || post.importance < NotificationManager.IMPORTANCE_DEFAULT || post.quiet
                 || !Notification.CATEGORY_MESSAGE.equals(n.category)
                 || (n.flags & (Notification.FLAG_GROUP_SUMMARY | Notification.FLAG_ONGOING_EVENT |
-                    Notification.FLAG_FOREGROUND_SERVICE | Notification.FLAG_NO_CLEAR)) != 0
-                || n.getGroupAlertBehavior() == Notification.GROUP_ALERT_SUMMARY) return null;
+                    Notification.FLAG_FOREGROUND_SERVICE | Notification.FLAG_NO_CLEAR)) != 0) return null;
         if (!separateMessages(BlackBoxCore.getContext())) {
             post.snapshot(user,Event.message_separation_off);
             return null;
@@ -289,6 +290,17 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                 boolean scoped = scopeGroup(notification,pkg,userId,separate);
                 observation.snapshot(userId,scoped ? Event.group_scoped : Event.group_scope_failed);
                 if (scoped && separate != null) {
+                    // A separated child has no summary to alert for it.
+                    // Notification has no setter; Builder owns the field.
+                    if (Build.VERSION.SDK_INT >= 26 &&
+                            notification.getGroupAlertBehavior() == Notification.GROUP_ALERT_SUMMARY) {
+                        try {
+                            java.lang.reflect.Field alert = Notification.class
+                                    .getDeclaredField("mGroupAlertBehavior");
+                            alert.setAccessible(true);
+                            alert.setInt(notification, Notification.GROUP_ALERT_ALL);
+                        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { }
+                    }
                     observation.separated = true;
                     observation.snapshot(userId,Event.message_separated);
                 }
