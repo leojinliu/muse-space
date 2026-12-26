@@ -8,6 +8,7 @@ import top.niunaijun.blackbox.BlackBoxCore;
 import java.util.*;
 import java.lang.reflect.*;
 import top.niunaijun.blackbox.SpacePin;
+import top.niunaijun.blackbox.SpaceBindPrompt;
 import top.niunaijun.blackbox.app.BActivityThread;
 import static android.content.Context.*;
 import static top.niunaijun.blackboxa.view.main.PinTest.*;
@@ -216,15 +217,12 @@ public final class SourceChecks {
             AuraMainActivity g=new AuraMainActivity();g.task=41+i;
             DualWatch.attach(g.task,BlackBoxCore.observer,doc.key);
             var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
-            DualWatch.event(g,1);DualWatch.event(g,2);DualWatch.event(g,3);
-            assert doc.key.startsWith("ms-space-") && AlertDialog.prompts==i;
+            DualWatch.event(g,1);DualWatch.event(g,2);
+            assert doc.key.startsWith("ms-space-") && AlertDialog.prompts==0;
             assert records.undecided(host,7,p.target.action);
             tabs(g,i,Math.max(2,i+1));
-            android.os.Handler.advance(120000); // no countdown between Home and next desktop tap
-            assert start(p.target).finished && am.moved.get(i)==g.task;
-            assert AlertDialog.prompts==i+1;
-            assert !extra.idle():android.util.Log.events;
-            DualWatch.event(g,2);
+            SpaceBindPrompt.button(g).run();
+            assert am.moved.isEmpty() && pins.requests==0 && pins.updates==0;
             android.os.Handler.advance(2700);
             var grant=records.load(host,7,p.target.action);
             assert extra.idle() && grant!=null:android.util.Log.events;
@@ -232,9 +230,9 @@ public final class SourceChecks {
             DualWatch.event(g,3);
 
         }
-        assert android.view.accessibility.AccessibilityNodeInfo.total==0 && AlertDialog.prompts==5;
+        assert android.view.accessibility.AccessibilityNodeInfo.total==0 && AlertDialog.prompts==0;
         assert DualLedger.read(host,0)==null && DualLedger.read(host,1)==null;
-        System.out.println("PASS A through E use identical registration, one confirmation per icon after two minutes, no slots");
+        System.out.println("PASS A through E use identical registration, one tap per icon in the first visit, no slots");
         System.out.println("PASS live locks block cold launches, registration performs no selection");
     }
 
@@ -1568,9 +1566,11 @@ public final class SourceChecks {
         }
         if(mode.equals("rejoinStale")){
             pin.target.putExtra(NONCE,java.util.UUID.randomUUID().toString());
-            AlertDialog.cancel=true;
-            assert first(pin)==null && start(pin.target).finished && AlertDialog.prompts==1;
-            assert am.moved.isEmpty() && extra.idle() && records.undecided(host,7,pin.target.action);
+            assert first(pin)==null && start(pin.target).finished && AlertDialog.prompts==0;
+            assert am.moved.equals(List.of(g.task)) && extra.idle();
+            DualWatch.event(g,2);android.os.Handler.advance(5000);
+            assert records.undecided(host,7,pin.target.action) && records.load(host,7,pin.target.action)==null;
+            assert android.view.accessibility.AccessibilityNodeInfo.total==0;
             System.out.println("PASS stale pin cannot silently enroll or select after manager loss");return;
         }
         if(mode.equals("rejoinChanged") || mode.equals("rejoinChangedAgain")){
@@ -1780,12 +1780,11 @@ public final class SourceChecks {
             return;
         }
         if(manual){
-            DualWatch.event(g,3);
-            assert start(p.target).finished && AlertDialog.prompts==1;
-            DualWatch.event(g,2);android.os.Handler.advance(3000);
+            SpaceBindPrompt.button(g).run();
+            android.os.Handler.advance(3000);
             assert extra.idle() && records.load(host,7,p.target.action)!=null;
             DualWatch.event(g,3);
-            assert start(p.target).finished && AlertDialog.prompts==1;
+            assert start(p.target).finished && AlertDialog.prompts==0;
             assert android.view.accessibility.AccessibilityNodeInfo.total==0;
             System.out.println("PASS legacy single-Space confirmation succeeds once, no repeat dialog");return;
         }
@@ -2659,55 +2658,85 @@ public final class SourceChecks {
     static void options()throws Exception{
         MarkChecks.setup();
         var p=publish(0);
-        assert start(p.target).finished && AlertDialog.prompts==0;
+        assert start(p.target).finished;
         var doc=Activity.launched.get(0);
         var g=new AuraMainActivity();g.task=41;
         var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
         DualWatch.attach(g.task,BlackBoxCore.observer,doc.key);
-        DualWatch.event(g,1);DualWatch.event(g,2);DualWatch.event(g,3);
+        DualWatch.event(g,1);
         String key=p.target.action;
-        AlertDialog.cancel=true;
-        assert start(p.target).finished && am.moved.isEmpty() && records.undecided(host,7,key);
-        AlertDialog.cancel=false;
-        AlertDialog.during=()->p.enabled=false;
-        assert start(p.target).finished && am.moved.isEmpty() && records.undecided(host,7,key);
-        p.enabled=true;
-        AlertDialog.during=()->p.label="Changed";
-        assert start(p.target).finished && am.moved.isEmpty() && records.undecided(host,7,key);
-        p.label="Same title";
-        AlertDialog.during=()->card.info.taskId=42;
-        assert start(p.target).finished && am.moved.isEmpty() && records.undecided(host,7,key);
-        card.info.taskId=41;
-        System.out.println("PASS cancel or changed pin, label or task during consent has no side effects");
-        AlertDialog.choice=1;
-        assert start(p.target).finished && am.moved.size()==1 && extra.idle();
-        DualWatch.event(g,2);DualWatch.event(g,3);
-        int prompts=AlertDialog.prompts;
-        assert MusePins.INSTANCE.repairOne(host,7,p,()->true)==MusePins.Result.CHECKED;
-        assert !records.undecided(host,7,key) && records.load(host,7,key)==null;
-        assert start(p.target).finished && am.moved.size()==2 && AlertDialog.prompts==prompts;
-        DualWatch.event(g,2);DualWatch.event(g,3);
-        assert !records.undecided(host,7,key) && records.load(host,7,key)==null;
+        tabs(g,0,3);
+        DualWatch.event(g,2);
+        Runnable old=SpaceBindPrompt.button(g);
+        SpaceBindPrompt.dismiss.run();
+        old.run();
+        android.os.Handler.advance(2000);
+        assert records.undecided(host,7,key);
+        DualWatch.event(g,3);
+        for(String mode:List.of("pin","label","task","user","tabs","pause","focus","touch","nonce","expiry","noTab","reset",
+                "tamper1","tamper2","tamper3","tamper4","tamper5","tamper6","tamper7","tamper8")){
+            assert start(p.target).finished;
+            tabs(g,mode.equals("noTab")?-1:0,3);
+            DualWatch.event(g,2);
+            Runnable bind=SpaceBindPrompt.button(g);
+            old.run();
+            if(mode.equals("expiry"))android.os.Handler.advance(120001);
+            if(mode.startsWith("tamper"))android.os.Messenger.markTamper=Integer.parseInt(mode.substring(6));
+            bind.run();
+            switch(mode){
+              case "pin": p.enabled=false;break;
+              case "label": p.label="Other";break;
+              case "task": card.info.taskId=42;break;
+              case "user": BActivityThread.user=8;break;
+              case "tabs": tabs(g,1,3);break;
+              case "pause": DualWatch.paused(g);break;
+              case "focus": g.window.decor.focus=false;break;
+              case "touch": g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());break;
+              case "nonce": p.target.putExtra(NONCE,UUID.randomUUID().toString());break;
+              case "reset": extra.reset(host,7,key);break;
+            }
+            android.os.Handler.advance(2200);
+            android.os.Messenger.markTamper=0;
+            BActivityThread.user=7;
+            g.window.decor.focus=true;
+            card.info.taskId=41;
+            p.enabled=true;
+            p.label="Same title";
+            if(mode.equals("nonce"))p.target.putExtra(NONCE,(String)null);
+            assert records.undecided(host,7,key):mode;
+            DualWatch.event(g,3);
+            assert SpaceBindPrompt.tap==null;
+            old=bind;
+            System.out.println("PASS inline bind refused "+mode);
+        }
+        records.decline(host,7,key);
+        assert start(p.target).finished;
+        DualWatch.event(g,2);android.os.Handler.advance(600);DualWatch.event(g,3);
+        assert SpaceBindPrompt.tap==null && !records.undecided(host,7,key) && records.load(host,7,key)==null;
         var other=publish(1);
         assert records.undecided(host,7,other.target.action);
         records.decline(host,7,other.target.action);
         extra.reset(host,7,key);
         assert records.undecided(host,7,key) && !records.undecided(host,7,other.target.action);
-        System.out.println("PASS decline is persistent, scoped to exact icon, individually reversible");
-        AlertDialog.choice=0;
+        System.out.println("PASS legacy decline is persistent, scoped to exact icon, individually reversible");
+        assert start(p.target).finished;
         tabs(g,-1,3);
-        assert start(p.target).finished && !extra.idle();
-        DualWatch.event(g,2);android.os.Handler.advance(2300);DualWatch.event(g,3);
-        assert extra.idle() && records.undecided(host,7,key);
-        android.os.Handler.advance(4200);
+        DualWatch.event(g,2);
+        SpaceBindPrompt.button(g).run();
+        android.os.Handler.advance(2000);
+        assert records.undecided(host,7,key);
         tabs(g,0,3);
-        assert start(p.target).finished && !extra.idle();
-        DualWatch.event(g,2);android.os.Handler.advance(2700);DualWatch.event(g,3);
+        Runnable bind=SpaceBindPrompt.button(g);
+        bind.run();bind.run();
+        android.os.Handler.advance(500);
+        assert records.undecided(host,7,key);
+        android.os.Handler.advance(2000);
         assert extra.idle() && records.load(host,7,key)!=null;
-        assert start(p.target).finished && AlertDialog.prompts==prompts+2;
+        DualWatch.event(g,3);
+        assert start(p.target).finished && AlertDialog.prompts==0;
         DualWatch.event(g,2);DualWatch.event(g,3);
-        assert android.view.accessibility.AccessibilityNodeInfo.total==0;
-        System.out.println("PASS no target leaves consent unset, next retry survives stale timer, then no further prompt");
+        assert android.view.accessibility.AccessibilityNodeInfo.total==0 && SpaceBindPrompt.tap==null;
+        System.out.println("PASS missing selection then retry and double tap, no Home or extra confirmation");
         extra.reset(host,7,key);
         assert records.undecided(host,7,key) && records.load(host,7,key)==null;
         assert !records.undecided(host,7,other.target.action);
@@ -2725,7 +2754,7 @@ public final class SourceChecks {
             ShortcutInfo p=source[i]=publish(i);
             assert start(p.target).finished;
             assert Activity.launched.size()==i+1:android.util.Log.events;
-            assert AlertDialog.prompts==Math.max(0,i-2) && pins.requests==0;
+            assert AlertDialog.prompts==0 && pins.requests==0;
             Intent wrapper=Activity.launched.get(i);
             assert wrapper.key.startsWith(i<2?"ms-dual-":"ms-space-");
             assert ((wrapper.flags&Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS)!=0)==(i<2);
@@ -2743,7 +2772,7 @@ public final class SourceChecks {
             DualWatch.event(g,2);DualWatch.event(g,3);
         }
         assert ColdCards.Companion.scan(host,null,null).getIssue().equals("docs_extra");
-        assert AlertDialog.prompts==3 && pins.requests==0 && pins.updates==0;
+        assert AlertDialog.prompts==0 && pins.requests==0 && pins.updates==0;
         System.out.println("PASS five distinct original icons, same label/user, zero slot prompts or extra pins");
         for(int i:new int[]{4,0,2,1,3,4,2,0,1}) {
             int n=am.moved.size();
@@ -2751,7 +2780,7 @@ public final class SourceChecks {
             assert am.moved.size()==n+1 && am.moved.get(n)==41+i:am.moved;
             DualWatch.event(guests[i],2);DualWatch.event(guests[i],3);
         }
-        assert BlackBoxCore.prepares==5 && AlertDialog.prompts==3;
+        assert BlackBoxCore.prepares==5 && AlertDialog.prompts==0;
         System.out.println("PASS warm E/A/C/B/D/E/C/A/B switch, no new launches");
         Field f=SpaceSessions.class.getDeclaredField("sessions");f.setAccessible(true);
         Map<?,?> sessions=(Map<?,?>)f.get(null);

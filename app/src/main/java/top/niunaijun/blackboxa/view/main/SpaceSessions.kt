@@ -107,7 +107,7 @@ internal object SpaceSessions {
         check(idle())
         exits.remove(source)
         SessionRecovery.reset(host,user,source)
-        sessions[source]?.apply { userTookOver = false; retry = null; failedFirst = false; predecessor = null }
+        sessions[source]?.apply { setupResume = null; userTookOver = false; retry = null; failedFirst = false; predecessor = null }
         // Keep the live page so the next visit can enroll it again.
     }
 
@@ -138,7 +138,8 @@ internal object SpaceSessions {
         var retry: PageGrant? = null
         var ticket: IBinder? = null
         var grant: PageGrant? = null
-        var enroll: String? = null
+        var setupResume: IBinder? = null
+        private var setupGeneration = 0L
         var runner: ColdDirect.Run? = null
         var interrupted = false
         private var observing = false
@@ -204,7 +205,6 @@ internal object SpaceSessions {
 
         fun finish(success: Boolean) {
             if (pending !== this) return
-            val learning = enroll != null
             val first = grant is FirstPage
             if (grant != null) {
                 userTookOver = !success && runner?.seenBeforeInput == true
@@ -226,12 +226,35 @@ internal object SpaceSessions {
             }
             else if (prior != null) note(prior.outcome)
             grant = null
-            enroll = null
             observing = false
-            // An interrupted final check cannot establish which page is
-            // visible. Only explicit "remember" operations need a toast.
-            if (learning) hint(BlackBoxCore.getContext(),if (success)
-                "Space saved. Use this shortcut after a restart." else "Space not saved. Open the target Space, press Home and tap the shortcut again.")
+        }
+
+        // An offer is not a grant. Only this visible document can complete it.
+        // A new lifecycle report, a reset or a competing launch retires the offer.
+        @RequiresApi(34)
+        private fun offerSetup(resume: IBinder?) {
+            if (resume == null || pending != null || retry != null || interrupted ||
+                userTookOver || failedFirst || grant != null || state.phase != Phase.VISIBLE) return
+            val app = BlackBoxCore.getContext()
+            if (!SessionRecovery.undecided(app,user,source)) return
+            val binding = DualBinding.forObservation(CHANNEL,state,key,proxy,null,null)
+            val current = attempt
+            val generation = ++setupGeneration
+            setupResume = resume
+            fun live() = generation == setupGeneration && setupResume === resume && sessions[source] === this && current == attempt &&
+                state.phase == Phase.VISIBLE && pending == null && retry == null && !interrupted &&
+                binding.confirms(state.task,user,state.process,state.instance) && task(app,true) != null
+            SessionRecovery.offer(app,source,binding,observer.binder,resume,::live) { ok ->
+                if (setupResume === resume) {
+                    setupResume = null
+                    note(if (ok) "verified" else "observe_failed")
+                    hint(app,if (ok) "已绑定当前 Space" else "未能确认，请切到目标 Space 后再点绑定")
+                    if (!ok) main.postDelayed({
+                        if (sessions[source] === this && setupResume == null && generation == setupGeneration && current == attempt &&
+                            state.phase == Phase.VISIBLE) runCatching { offerSetup(resume) }
+                    },350)
+                }
+            }
         }
 
         @RequiresApi(34)
@@ -248,11 +271,6 @@ internal object SpaceSessions {
             if (!live()) {
                 note("task_unverified")
                 return finish(false)
-            }
-            val life = enroll
-            if (life != null) {
-                SessionRecovery.observe(app,source,b,life,observer.binder,resume,::live,::finish)
-                return
             }
             val prior = requireNotNull(grant)
             // Index 0 is the target. Index 1 is the peer or single-Space proof. No slot is read or assigned.
@@ -315,6 +333,8 @@ internal object SpaceSessions {
                     note("tracking_paused")
                     return@Handler true
                 }
+                setupGeneration++
+                setupResume = null
                 val event = state.accept(message.what,message.arg1,message.arg2,
                     message.data.getBinder("process"),message.data.getBinder("instance"),null)
                 if (event == "created" || event == "resumed" || event == "restored") watchRoot()
@@ -329,6 +349,8 @@ internal object SpaceSessions {
                         note(if (event == "stopped") "stopped" else "session_lost")
                         finish(false)
                     }
+                } else if (Build.VERSION.SDK_INT >= 34 && (event == "resumed" || event == "restored")) {
+                    runCatching { offerSetup(message.data.getBinder("resume")) }
                 }
                 if (state.phase == Phase.INVALID) {
                     if (Build.VERSION.SDK_INT >= 34) runCatching { recordExit(message) }
@@ -643,7 +665,7 @@ internal object SpaceSessions {
         }
         if (s.state.phase != Phase.BACKGROUND) {
             note("not_stopped")
-            hint(host,"Press Home in the target Space, then tap this shortcut again.")
+            hint(host,"页面还在切换，请稍后再试。")
             return true
         }
         var needsObserver = rejoin
@@ -713,7 +735,6 @@ internal object SpaceSessions {
             if (ready()) hint(host,"Could not verify the original task. Check your recent apps.")
             return true
         }
-        var learning = false
         // A failed automatic attempt must not turn a chat task into a
         // successful warm restore. Keep the exact prior proof, never learn
         // the visible page. A new launcher tap is required for every retry.
@@ -779,28 +800,9 @@ internal object SpaceSessions {
             if (!valid() || !retry.valid(host)) return true
         }
         val ticket = retry?.let { Binder() }
-        if (retry == null && Build.VERSION.SDK_INT >= 34 && SessionRecovery.undecided(host,user,source) &&
-            !(s.userTookOver && FirstPage.find(host,user,source) != null)) {
-            val pin = MusePins.list(host).single { it.intent?.action == source }
-            val name = SessionRecovery.label(pin)
-            val choice = host.rememberPage(name) ?: return true
-            // Never keep a task handle across a dialog. Recheck all identities,
-            // including the displayed name, before consulting the guest.
-            if (!valid() || !idle() || s.task(host) == null ||
-                !proof.confirms(s.state.task,user,s.state.process,s.state.instance) ||
-                !SessionRecovery.undecided(host,user,source) ||
-                !SessionRecovery.safe(host,user,source) || name != SessionRecovery.label(
-                    MusePins.list(host).single { it.intent?.action == source })) return true
-            when (choice) {
-                1 -> learning = true
-                0 -> SessionRecovery.decline(host,user,source)
-                else -> return true
-            }
-        }
-        var life: String? = null
         val confirmed = if (ticket != null) DualLab.confirmRetry(proof,s.observer.binder,ticket,savedLife)
             else DualLab.confirmSession(proof,if (needsObserver) s.observer.binder else null,
-                if (learning) ({ value -> life = value }) else null)
+                null)
         if (!confirmed || !valid() || !idle() || s.state.phase != Phase.BACKGROUND ||
             (s.interrupted && savedLife == null) || (retry != null && (s.retry !== retry || !retry.valid(host))) ||
             (retry is SessionRecovery.ObservedRetry && (s.key != proof.key || s.proxy != proof.proxy)) ||
@@ -823,11 +825,7 @@ internal object SpaceSessions {
                     s.ticket = ticket
                     s.waitForProof(35000)
                     android.util.Log.i("MuseDual","event=retry_armed")
-                } else if (learning && life != null) {
-                    s.enroll = life
-                    s.waitForProof(8000)
-                } else if (learning) hint(host,"Could not verify Muse. Restore is still off.")
-                if (retry == null && !learning) note("resume_only")
+                } else note("resume_only")
                 if (s.interrupted) {
                     note("tracking_rechecked")
                     s.interrupted = false
@@ -884,11 +882,8 @@ internal object SpaceSessions {
         val exit = exits.remove(source)
         sessions[source] = s
         try {
-            if (saved == null) {
-                if (Build.VERSION.SDK_INT >= 34 && SessionRecovery.undecided(host,user,source)) {
-                    hint(host,"Open the target Space, press Home, then tap this shortcut and choose Remember and open.")
-                } else hint(host,"Press Home in the target Space, then tap this shortcut to return.")
-            }
+            if (saved == null && Build.VERSION.SDK_INT < 34)
+                hint(host,"Press Home in the target Space, then tap this shortcut to return.")
             s.detail("start_activity")
             host.startActivity(intent)
             s.timeout(30000)

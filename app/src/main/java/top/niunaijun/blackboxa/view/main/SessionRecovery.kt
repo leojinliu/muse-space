@@ -290,19 +290,33 @@ internal class SessionRecovery private constructor(override val user: Int, overr
         }
 
         // The visible guest has to prove the same unique selection twice, a second apart.
-        fun observe(app: Context, source: String, b: DualBinding, life: String, observer: IBinder,
+        fun offer(app: Context, source: String, b: DualBinding, observer: IBinder,
                     resume: IBinder, live: () -> Boolean, done: (Boolean) -> Unit) {
+            fun currentPin(): Pair<String,String?>? {
+                if (!undecided(app,b.user,source) || !safe(app,b.user,source)) return null
+                val pin = MusePins.list(app).single { it.intent?.action == source }
+                val nonce = pin.intent?.getStringExtra(PinCapture.EXTRA)
+                // A valid automatic proof always has priority over manual setup.
+                if (nonce != null && FirstPage.find(app,b.user,source) != null) return null
+                return label(pin) to nonce
+            }
+            val original = currentPin() ?: return
             val scope = owner(b.user)
             PinCapture.ensure(app,scope)
             val ticket = Binder()
-            val end = SystemClock.elapsedRealtime()+6200L
+            val end = SystemClock.elapsedRealtime()+120000L
+            var consumed = false
             val reply = Handler(Looper.getMainLooper()) { msg ->
-                if (!live()) return@Handler true
+                if (consumed || !runCatching { live() }.getOrDefault(false)) return@Handler true
+                consumed = true
                 val ok = runCatching {
                     val out = msg.data
                     check(msg.what == DualWatch.MARKS && SystemClock.elapsedRealtime() < end &&
                         b.confirms(msg.arg1,msg.arg2,out.getBinder("process"),out.getBinder("instance")) &&
                         out.getBinder("resume") === resume && out.getBinder("markTicket") === ticket)
+                    val life = requireNotNull(out.getString("bindLife"))
+                    val tapped = out.getLong("bindAt",-1L)
+                    check(tapped >= end-120000L && SystemClock.elapsedRealtime()-tapped in 0L..6200L)
                     fun n(k: String) = out.getInt("mark$k",-1)
                     val size = n("Count")
                     val at = n("Selected")
@@ -318,7 +332,8 @@ internal class SessionRecovery private constructor(override val user: Int, overr
                         requireNotNull(out.getByteArray("mark$i")).also { check(it.size==32 && !it.contentEquals(reserved)) }
                     }
                     check(marks.indices.all { i -> (0 until i).none { marks[i].contentEquals(marks[it]) } })
-                    check(owner(b.user)==scope && live() && SystemClock.elapsedRealtime()<end)
+                    check(owner(b.user)==scope && currentPin()==original && live() &&
+                        SystemClock.elapsedRealtime()<end && SystemClock.elapsedRealtime()-tapped in 0L..6200L)
                     val guard = if (size == 1) MarkKey.singleProof(tags,marks[at])
                         else marks[if (at==0) 1 else 0]
                     save(app,source,b,life,listOf(marks[at],guard))
@@ -326,8 +341,9 @@ internal class SessionRecovery private constructor(override val user: Int, overr
                 done(ok)
                 true
             }
-            Messenger(b.instance as IBinder).send(Message.obtain(null,DualWatch.READ_MARKS,b.task,b.user).apply {
+            Messenger(b.instance as IBinder).send(Message.obtain(null,DualWatch.OFFER_BIND,b.task,b.user).apply {
                 replyTo = Messenger(reply)
+                data.putString("bindLabel",original.first)
                 data.putBinder("markTicket",ticket)
                 data.putBinder("process",b.process as IBinder)
                 data.putBinder("instance",b.instance as IBinder)

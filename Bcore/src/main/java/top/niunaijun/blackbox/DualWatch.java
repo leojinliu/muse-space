@@ -708,7 +708,110 @@ public final class DualWatch {
         }
     }
 
+    // Unlike the laboratory read, an offer may wait for the user to change
+    // tabs. No input guard or accessibility query runs before the button tap.
+    public static final int OFFER_BIND = 23;
+    private BindOffer bindOffer;
+
+    private final class BindOffer implements Runnable {
+        final Message request;
+        final android.os.Bundle data;
+        final int id, user;
+        final long generation = epoch;
+        final long end, showBy;
+        final Activity activity;
+        final SpaceBindPrompt prompt = new SpaceBindPrompt();
+
+        BindOffer(Message m) {
+            request = Message.obtain(m);
+            data = request.getData();
+            id = m.arg1;
+            user = m.arg2;
+            end = data.getLong("end",0);
+            showBy = android.os.SystemClock.elapsedRealtime() + 15000L;
+            activity = owner == null ? null : owner.get();
+        }
+
+        boolean live() {
+            long left = end - android.os.SystemClock.elapsedRealtime();
+            return left > 0 && left <= 120000L && epoch == generation && resumed && !interrupted &&
+                    active.get(id) == DualWatch.this && activity != null && owner.get() == activity &&
+                    activity.getTaskId() == id && activity.isTaskRoot() && !activity.isDestroyed() &&
+                    !activity.isFinishing() && !activity.isChangingConfigurations() &&
+                    !activity.isInMultiWindowMode() && !activity.isInPictureInPictureMode() &&
+                    SpaceTrace.shortcuts() && user == BActivityThread.getUserId() &&
+                    "com.facebook.aura".equals(BActivityThread.getAppPackageName()) &&
+                    document != null && document.startsWith("ms-space-") && document.equals(data.getString("key")) &&
+                    process == data.getBinder("process") && instance == data.getBinder("instance") &&
+                    resume != null && resume == data.getBinder("resume") && host.getBinder().isBinderAlive() &&
+                    host.getBinder() == data.getBinder("observer") && data.getBinder("markTicket") != null &&
+                    request.replyTo != null && request.replyTo.getBinder().isBinderAlive() &&
+                    guard == null && coldRun == null && series == null && !consumed;
+        }
+
+        boolean focused() {
+            android.view.View decor = activity.getWindow().getDecorView();
+            return activity.hasWindowFocus() && decor.hasWindowFocus() && decor.isAttachedToWindow() &&
+                    decor.getWindowToken() != null && decor.getDisplay() != null &&
+                    decor.getDisplay().getDisplayId() == android.view.Display.DEFAULT_DISPLAY;
+        }
+
+        final Runnable timeout = this::close;
+        void close() {
+            if (bindOffer == this) bindOffer = null;
+            probe.removeCallbacks(this);
+            probe.removeCallbacks(timeout);
+            prompt.close();
+        }
+
+        @Override public void run() {
+            try {
+                if (bindOffer != this || !live()) { close(); return; }
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (!focused()) {
+                    if (now >= showBy || !probe.postDelayed(this,150)) close();
+                    return;
+                }
+                prompt.show(activity,data.getString("bindLabel"),this::tap,this::close);
+                if (!probe.postDelayed(timeout,end-now)) close();
+            } catch (Exception | LinkageError ignored) { close(); }
+        }
+
+        void tap() {
+            if (bindOffer != this) return;
+            close();
+            try {
+                if (!live() || !focused()) return;
+                long now = android.os.SystemClock.elapsedRealtime();
+                IBinder ticket = data.getBinder("markTicket");
+                startGuard(activity,ticket);
+                InputGuard g = guard;
+                Message reply = message(id,MARKS);
+                reply.getData().putBinder("resume",resume);
+                reply.getData().putBinder("markTicket",ticket);
+                // Do not touch a sent Message again. Messenger owns it.
+                android.os.Bundle result = reply.getData();
+                result.putLong("bindAt",now);
+                reply.getData().putString("bindLife",DualLife.hold());
+                data.putLong("end",Math.min(end,now+6200L));
+                // No grant to navigate. Read immediately on click and once
+                // more after a second. Input, focus loss or pause cancels it.
+                TabProbe.compareMarks(activity,request,reply,() ->
+                    g != null && g.current(activity) && epoch == generation && resumed &&
+                    active.get(id) == DualWatch.this && owner.get() == activity && activity.getTaskId() == id &&
+                    host.getBinder().isBinderAlive() && user == BActivityThread.getUserId() && SpaceTrace.shortcuts(),
+                    () -> {
+                        if (guard == g && g != null) releaseGuard();
+                        if (epoch == generation && resumed && !result.containsKey("markStatus")) {
+                            try { request.replyTo.send(reply); } catch (Exception ignored) {}
+                        }
+                    });
+            } catch (Exception | LinkageError ignored) { releaseGuard(); }
+        }
+    }
+
     private void endSeries() {
+        if (bindOffer != null) bindOffer.close();
         if (backOnly != null) backOnly.close();
         if (firstAttach != null) firstAttach.cancel();
         if (landingGuard != null) landingGuard.disarm();
@@ -1047,6 +1150,16 @@ public final class DualWatch {
     // Answer a one-shot challenge on the guest main thread, without inspecting the screen.
     private boolean check(Message request) {
         if (interrupted && request.what != CHECK) return true;
+        if (request.what == OFFER_BIND && android.os.Build.VERSION.SDK_INT >= 34) {
+            try {
+                BindOffer next = new BindOffer(request);
+                if (bindOffer == null && next.live() && next.data.getString("bindLabel") != null) {
+                    bindOffer = next;
+                    if (!probe.postDelayed(next,300L)) next.close();
+                }
+            } catch (Exception | LinkageError ignored) {}
+            return true;
+        }
         if (request.what == COLD_CONTINUE) {
             try { if (coldRun != null) coldRun.continueRead(request); }
             catch (Exception | LinkageError e) { endSeries(); }

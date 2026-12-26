@@ -246,40 +246,6 @@ class DualEntryActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun prompt(title: String, message: String, buttons: Map<Int,String>): Int? {
-        if (!foreground || isDestroyed || isFinishing || !hasWindowFocus()) return null
-        val result = kotlinx.coroutines.CompletableDeferred<Int?>()
-        val column = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            val pad = (20 * resources.displayMetrics.density).toInt()
-            setPadding(pad,pad,pad,pad)
-        }
-        column.addView(android.widget.TextView(this).apply { text = message; textSize = 16f })
-        val scroll = android.widget.ScrollView(this).apply { addView(column) }
-        val dialog = android.app.AlertDialog.Builder(this).setTitle(title).setView(scroll)
-            .setNegativeButton("Cancel") { _,_ -> result.complete(null) }
-            .setOnCancelListener { result.complete(null) }.create()
-        for ((index,label) in buttons) column.addView(android.widget.Button(this).apply {
-            text = label
-            isSingleLine = false
-            filterTouchesWhenObscured = true
-            setOnClickListener {
-                if (dialog.isShowing && dialog.window?.decorView?.hasWindowFocus() == true)
-                    result.complete(index)
-            }
-        })
-        dialog.show()
-        val selected = try { kotlinx.coroutines.withTimeoutOrNull(60000) { result.await() } }
-            finally { dialog.dismiss(); result.cancel() }
-        awaitEntryFocus()
-        return selected?.takeIf { foreground && hasWindowFocus() && !isFinishing && !isDestroyed }
-    }
-
-    // The user confirms the page they left via Home, never an inferred slug or slot.
-    internal suspend fun rememberPage(name: String) = prompt("Remember this Space?",
-        "Confirm only if you left “$name” open. This shortcut will try to restore that Space in this profile after a restart.\n\nBefore switching accounts, choose Reset shortcut, then Clear records.",
-        linkedMapOf(1 to "Remember and open", 0 to "Open only, don’t ask again"))
-
     internal suspend fun confirmCold(label: Char, replace: Boolean, retry: Boolean = false): Boolean {
         if (!foreground || isFinishing || isDestroyed || !hasWindowFocus()) return false
         val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()

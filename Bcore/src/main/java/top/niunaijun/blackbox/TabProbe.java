@@ -2041,7 +2041,7 @@ final class TabProbe {
         long end = input.getLong("end", 0);
         if (window == null || end - SystemClock.elapsedRealtime() > 6500) { done.run(); return; }
         Handler handler = new Handler(Looper.getMainLooper());
-        handler.postDelayed(new Runnable() {
+        Runnable read = new Runnable() {
             byte[][] first;
             int chosen, pagePosition;
             long capabilities;
@@ -2126,7 +2126,9 @@ final class TabProbe {
                     finish(1);
                 } catch (Exception | LinkageError e) { finish(4); }
             }
-        }, input.getInt("coldRead",0) == 1 ? 2500 : 1000);
+        };
+        if (request.what == DualWatch.OFFER_BIND) read.run();
+        else handler.postDelayed(read, input.getInt("coldRead",0) == 1 ? 2500 : 1000);
     }
 
     static void once(Activity activity, Message request, Message reply, BooleanSupplier live) {

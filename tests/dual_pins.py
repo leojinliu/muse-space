@@ -21,6 +21,20 @@ assert (compiled/pkg.replace(".", "/")/"DualLab.class").is_file(), "assembleRele
 def jar(artifact):
     return sorted(jars.glob(f"*/{artifact}/*/*/{artifact}-[0-9]*.jar"))[-1]
 stubs = {
+"top.niunaijun.blackbox.SpaceBindPrompt": """class SpaceBindPrompt {
+ public static Runnable tap,dismiss;
+ static android.app.Activity task;
+ public void show(android.app.Activity a,String label,Runnable bind,Runnable close){
+  assert tap==null && !label.isBlank();
+  tap=bind;dismiss=close;task=a;
+ }
+ public static Runnable button(android.app.Activity a){
+  android.os.Handler.advance(600);
+  assert tap!=null && task==a:android.util.Log.events;
+  return tap;
+ }
+ public void close(){tap=null;dismiss=null;task=null;}
+}""",
 "android.os.SystemClock": "class SystemClock {public static long now;public static long currentThreadTimeMillis(){return 0;} public static long uptimeMillis(){return now;} public static long base,originNanos; public static void beginHost(){base=now;originNanos=System.nanoTime();} public static void endHost(){now=elapsedRealtime();originNanos=0;} public static long elapsedRealtime(){return originNanos==0?now:base+(System.nanoTime()-originNanos)/1000000;}}",
 "android.app.Service": """class Service extends android.content.Context {
  public static int START_NOT_STICKY=2;
@@ -300,14 +314,15 @@ stubs = {
   if(badReady && m.what==14)m.b.putBinder("grant",new Binder());
   if(deferCold && m.what==15){delayedCold=()->h.c.handleMessage(m);return;}
   if(m.what==12){
-    for(Object value:m.b.values())assert !(value instanceof CharSequence);
+    for(var pair:m.b.entrySet())if(pair.getValue() instanceof CharSequence)
+      assert pair.getKey().equals("bindLife") && java.util.UUID.fromString(pair.getValue().toString())!=null;
     if(markTamper==1)m.b.putBinder("markTicket",new Binder());
     if(markTamper==2)m.b.putBinder("resume",new Binder());
     if(markTamper==3)m.b.putBinder("process",new Binder());
     if(markTamper==4)m.b.putBinder("instance",new Binder());
     if(markTamper==5)m.b.putInt("markSelected",7);
     if(markTamper==6)m.b.putInt("markFlags0",0);
-    if(markTamper==7)m.b.putInt("markCount",3);
+    if(markTamper==7)m.b.putInt("markCount",m.b.getInt("markCount",0)+1);
     if(markTamper==8)m.b.putByteArray("mark1",m.b.getByteArray("mark0"));
   }
   if(m.what==10){
@@ -1697,6 +1712,15 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False):
             subprocess.run(["java","-ea","-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        if os.environ.get("BIND_ONLY"):
+            for case in ("options","extraSeed","multiple","firstNormal","firstKept","firstTakeover",
+                         "firstRevoke","firstMissing","firstRetry","firstRetryInput","captureLimits",
+                         "firstSeed","twoProfiles","growthSeed","rejoinStale","singleManual"):
+                folder=t/case;folder.mkdir()
+                run_source(folder,case,"SourceChecks")
+                if case=="firstSeed":run_source(folder,"firstBoot","SourceChecks")
+                if case=="extraSeed":run_source(folder,"extraBootReverse","SourceChecks")
+            raise SystemExit(0)
         aliases_folder=t/"aliases";aliases_folder.mkdir()
         for case in ("historyAliases","historyReadAliases"):
             run_source(aliases_folder,case,"SourceChecks")
