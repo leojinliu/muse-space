@@ -48,7 +48,8 @@ final class NotificationKeeper {
     private boolean closed;
 
     NotificationKeeper(android.app.Service context, ScheduledExecutorService timer) {
-        this(context,timer,Executors.newFixedThreadPool(2));
+        // Muse initialization and GMS startup can block; leave room for both GMS roles and sampling.
+        this(context,timer,Executors.newFixedThreadPool(4));
     }
 
     NotificationKeeper(android.app.Service context, ScheduledExecutorService timer, ExecutorService workers) {
@@ -363,12 +364,13 @@ final class NotificationKeeper {
     private void scheduleGms(Attempt owner, String name, int failures, int delay, boolean retry) {
         GmsAttempt a = new GmsAttempt(owner, name, failures);
         gms.put(a.key(), a);
+        a.stage("attempt_scheduled");
         if (retry && delay > 0) NotificationChecks.record(delay == 5 ? Event.gms_retry_5s : delay == 20 ? Event.gms_retry_20s : delay == 60 ? Event.gms_retry_60s : Event.gms_retry_300s, owner.info.id);
         a.pending = timer.schedule(() -> {
             synchronized (NotificationKeeper.this) {
-                if (!a.current()) return;
+                if (!a.current()) { a.stage("attempt_stale"); return; }
                 try { workers.execute(a::begin); }
-                catch (java.util.concurrent.RejectedExecutionException ignored) {}
+                catch (java.util.concurrent.RejectedExecutionException ignored) { a.stage("attempt_rejected"); }
             }
         }, delay, TimeUnit.SECONDS);
     }
@@ -401,9 +403,10 @@ final class NotificationKeeper {
             NotificationChecks.record(Event.valueOf("gms_" + (name.equals(GMS) ? "main_" : "persistent_") + stage), owner.info.id);
         }
         void begin() {
+            stage("attempt_started");
             String failure = "start_exception";
             try {
-                synchronized (NotificationKeeper.this) { if (!current()) return; }
+                synchronized (NotificationKeeper.this) { if (!current()) { stage("attempt_stale"); return; } }
                 if (!installed(owner.info) || !BPackageManagerService.get().isInstalled(GMS, owner.info.id)) {
                     stage("start_unavailable"); fail(); return;
                 }
@@ -411,7 +414,7 @@ final class NotificationKeeper {
                 if (p == null) { stage("start_null"); fail(); return; }
                 if (p.userId != owner.info.id || !GMS.equals(p.getPackageName()) || !name.equals(p.processName)) { stage("start_mismatch"); fail(); return; }
                 if (!owner.live(p)) { stage("start_dead"); fail(); return; }
-                synchronized (NotificationKeeper.this) { if (!current()) return; }
+                synchronized (NotificationKeeper.this) { if (!current()) { stage("attempt_stale"); return; } }
                 failure = "bind_exception";
                 p.bActivityThread.bindApplication();
                 if (!installed(owner.info) || !BPackageManagerService.get().isInstalled(GMS, owner.info.id) ||
@@ -426,9 +429,11 @@ final class NotificationKeeper {
                 intent.putExtra("keep_slot", p.bpid);
                 if (Build.VERSION.SDK_INT >= 29) intent.setIdentifier(UUID.randomUUID().toString());
                 synchronized (NotificationKeeper.this) {
-                    if (!current()) return;
+                    if (!current()) { stage("attempt_stale"); return; }
                     process = p; expected = component; registered = true;
                     pending = timer.schedule(() -> { synchronized (NotificationKeeper.this) { if (!bound) fail(Event.gms_lease_timeout); } }, 30, TimeUnit.SECONDS);
+                    stage("lease_requested");
+                    // A lease bind is observed separately from startup; ANR exits alone do not establish causation.
                     NotificationChecks.process(Event.gms_lease_requested, owner.info.id, p.diagnosticNumber);
                     if (!context.bindService(intent, this, Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT)) fail(Event.gms_lease_declined);
                 }
@@ -445,6 +450,7 @@ final class NotificationKeeper {
                 });
                 if (!current()) return;
                 bound = true; since = SystemClock.elapsedRealtime();
+                stage("lease_bound");
                 NotificationChecks.process(Event.gms_lease_bound, owner.info.id, process.diagnosticNumber);
                 pending.cancel(false);
             }
@@ -461,6 +467,7 @@ final class NotificationKeeper {
         void fail(Event event) {
             synchronized (NotificationKeeper.this) {
                 if (!current()) return;
+                stage("lease_failed");
                 NotificationChecks.process(event, owner.info.id, process == null ? 0 : process.diagnosticNumber);
                 long alive = bound ? SystemClock.elapsedRealtime() - since : 0;
                 if (bound) NotificationChecks.process(alive < 10000 ? Event.gms_alive_lt10 : alive < 60000 ? Event.gms_alive_10_60 : alive < 300000 ? Event.gms_alive_60_300 : Event.gms_alive_over300, owner.info.id, process.diagnosticNumber);

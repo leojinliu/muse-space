@@ -62,7 +62,13 @@ public final class NotificationChecks {
         submit_started, submit_stopped, cancel_started, cancel_stopped,
         active_query_failed, active_query_unmapped, active_query_matched,
         group_summary, group_child, message_separated, message_separation_off,
-        row_present_30s, row_missing_30s, row_unknown_30s
+        row_present_30s, row_missing_30s, row_unknown_30s,
+        message_alert_behavior_set, message_alert_behavior_failed, message_alert_rerouted,
+        gms_main_attempt_scheduled, gms_persistent_attempt_scheduled,
+        gms_main_attempt_started, gms_persistent_attempt_started,
+        gms_main_attempt_stale, gms_persistent_attempt_stale,
+        gms_main_attempt_rejected, gms_persistent_attempt_rejected,
+        gms_main_lease_requested, gms_persistent_lease_requested, gms_main_lease_bound, gms_persistent_lease_bound, gms_main_lease_failed, gms_persistent_lease_failed
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();

@@ -508,26 +508,37 @@ public final class NotificationTests {
             if(i==1)n.flags|=Notification.FLAG_FOREGROUND_SERVICE;
             if(i==2)n.flags|=Notification.FLAG_ONGOING_EVENT;
             if(i==3)n.flags|=Notification.FLAG_NO_CLEAR;
+            if(i==4 || i==5)n.mGroupAlertBehavior=Notification.GROUP_ALERT_SUMMARY;
             if(i==4)NotificationChannel.quiet=true;
             if(i==5)nm.channels.get("chatTest@black-1").imp=2;
             if(i==8) assert BNotificationManagerService.separateMessages(ctx,false);
             service.enqueueNotificationWithTag(20+i,null,n,1,i==6?1:i==7?0:-1);
-            if(i==7) assert !n.getGroup().equals(summary.getGroup());
+            if(i==4 || i==5) {
+                assert !n.getGroup().equals(summary.getGroup()) && n.mGroupAlertBehavior==Notification.GROUP_ALERT_ALL;
+                assert n.id.equals("musespace-message-alerts@black-1");
+            } else if(i==7) assert !n.getGroup().equals(summary.getGroup());
             else assert n.getGroup().equals(summary.getGroup()):i;
             nm.channels.get("chatTest@black-1").imp=4;NotificationChannel.quiet=false;
         }
-        assert !BNotificationManagerService.separateMessages(ctx);
         assert BNotificationManagerService.separateMessages(ctx,true);
-        pass("silent, low, non-chat, persistent, foreground and opted-out rows unchanged; unknown-visibility push rows separated");
+        nm.channels.get("musespace-message-alerts@black-1").imp=2;
+        var lowered=message(); lowered.mGroupAlertBehavior=Notification.GROUP_ALERT_SUMMARY;
+        nm.channels.get("chatTest@black-1").imp=2;
+        service.enqueueNotificationWithTag(29,null,lowered,1,-1);
+        assert lowered.id.equals("musespace-message-alerts@black-1") && nm.channels.get(lowered.id).imp==2;
+        service.cancelNotificationWithTag(29,null,1,1);
+        nm.channels.get("chatTest@black-1").imp=4;
+        assert BNotificationManagerService.separateMessages(ctx);
+        pass("quiet and low suppressed messages rerouted; exclusions and unknown-visibility behavior preserved");
         var suffix=message();suffix.mGroupKey+="@black-group-1";
         service.enqueueNotificationWithTag(5,null,suffix,1,1);
         assert !summary.getGroup().equals(suffix.getGroup());
         service.cancelNotificationWithTag(1,"summary",1,1);
-        assert nm.rows.size()==5 && nm.rows.containsValue(update) && nm.rows.containsValue(second) &&
+        assert nm.rows.size()==7 && nm.rows.containsValue(update) && nm.rows.containsValue(second) &&
                 nm.rows.containsValue(muted) && nm.rows.containsValue(suffix);
         pass("summary sweep spares eligible messages and suffix-shaped guest groups");
         service.cancelNotificationWithTag(2,"same",1,1);
-        assert nm.rows.size()==4 && !nm.rows.containsValue(update);
+        assert nm.rows.size()==6 && !nm.rows.containsValue(update);
         service.cancelAllForCaller(1,1);
         clock.advance(35);assert nm.rows.isEmpty() && clock.jobs.isEmpty();
         pass("explicit one and all cancellation remain final, no replay");

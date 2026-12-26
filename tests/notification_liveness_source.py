@@ -22,6 +22,6 @@ assert 'NotificationChecks.replySince(callbackAt)' in delegate
 assert 'registration_no_reply_before_release' in delegate
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 480' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.50"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 481' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.51"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')

@@ -247,7 +247,6 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                                       NotificationChecks.Submission previous, String pkg,
                                       int user, String key, int id) {
         if (!"com.facebook.aura".equals(pkg) || (!post.background && (previous == null || !previous.separated))
-                || post.importance < NotificationManager.IMPORTANCE_DEFAULT || post.quiet
                 || !Notification.CATEGORY_MESSAGE.equals(n.category)
                 || (n.flags & (Notification.FLAG_GROUP_SUMMARY | Notification.FLAG_ONGOING_EVENT |
                     Notification.FLAG_FOREGROUND_SERVICE | Notification.FLAG_NO_CLEAR)) != 0) return null;
@@ -290,6 +289,8 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                 boolean scoped = scopeGroup(notification,pkg,userId,separate);
                 observation.snapshot(userId,scoped ? Event.group_scoped : Event.group_scope_failed);
                 if (scoped && separate != null) {
+                    boolean suppressed = notification.getGroupAlertBehavior() == Notification.GROUP_ALERT_SUMMARY;
+                    boolean reroute = suppressed && (observation.importance < NotificationManager.IMPORTANCE_DEFAULT || observation.quiet);
                     // A separated child has no summary to alert for it.
                     // Notification has no setter; Builder owns the field.
                     if (Build.VERSION.SDK_INT >= 26 &&
@@ -299,8 +300,14 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                                     .getDeclaredField("mGroupAlertBehavior");
                             alert.setAccessible(true);
                             alert.setInt(notification, Notification.GROUP_ALERT_ALL);
-                        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { }
+                            observation.snapshot(userId, notification.getGroupAlertBehavior() == Notification.GROUP_ALERT_ALL
+                                    ? Event.message_alert_behavior_set : Event.message_alert_behavior_failed);
+                        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                            observation.snapshot(userId,Event.message_alert_behavior_failed);
+                        }
                     }
+                    // Reroute failure must not drop the row: post on the original channel.
+                    if (reroute) routeMessageAlert(notification,userId,observation);
                     observation.separated = true;
                     observation.snapshot(userId,Event.message_separated);
                 }
@@ -378,6 +385,27 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         // Preserve ordinary legacy keys but distinguish "x" from "x@black-group-0".
         if (fields._check_mGroupKey() != null && fields.mGroupKey() != null)
             fields._set_mGroupKey(fields.mGroupKey() + GROUP_BLACK + userId);
+        return true;
+    }
+
+    @TargetApi(26)
+    private boolean routeMessageAlert(Notification notification, int userId, NotificationChecks.Submission observation) {
+        String id = getBlackChannelId("musespace-message-alerts",userId);
+        NotificationChannel channel = mRealNotificationManager.getNotificationChannel(id);
+        if (channel == null) {
+            channel = new NotificationChannel(id,"Space " + (userId + 1) + " Message Alerts",NotificationManager.IMPORTANCE_HIGH);
+            channel.setShowBadge(true);
+            channel.enableVibration(true);
+            mRealNotificationManager.createNotificationChannel(channel);
+            channel = mRealNotificationManager.getNotificationChannel(id);
+        }
+        if (channel == null || BRNotificationO.get(notification)._check_mChannelId() == null) {
+            record(Event.channel_failed,userId); return false;
+        }
+        BRNotificationO.get(notification)._set_mChannelId(id);
+        if (!id.equals(notification.getChannelId())) { record(Event.channel_failed,userId); return false; }
+        observation.importance = channel.getImportance();
+        observation.snapshot(userId,Event.message_alert_rerouted);
         return true;
     }
 

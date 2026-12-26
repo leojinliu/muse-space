@@ -88,7 +88,7 @@ stubs={
  public String getId(){return id;}public String getName(){return id;}public int getImportance(){return imp;}
  public void setGroup(String g){group=g;}public String getGroup(){return group;}
  public void setDescription(String d){} public String getDescription(){return "";}
- public void setShowBadge(boolean b){}public boolean canShowBadge(){return true;}
+ public void enableVibration(boolean b){} public void setShowBadge(boolean b){}public boolean canShowBadge(){return true;}
 }''',
 'android.app.NotificationChannelGroup':'class NotificationChannelGroup {public String id;public String getId(){return id;}public boolean isBlocked(){return true;}}',
 'android.service.notification.StatusBarNotification':'record StatusBarNotification(String getPackageName,String getOpPkg,int getId,String getTag,int uid,int pid,int score,Notification getNotification,int getUser,long getPostTime){public StatusBarNotification(String tag,int id){this("host","host",id,tag,1,0,0,null,0,42L);}}',
