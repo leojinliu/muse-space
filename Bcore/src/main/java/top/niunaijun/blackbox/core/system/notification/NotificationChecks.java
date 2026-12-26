@@ -23,6 +23,14 @@ public final class NotificationChecks {
         push_main_missing, push_aux_missing, push_queued, push_unavailable, push_no_match,
         route_main, route_aux, route_other, route_no_match, route_multiple, route_unknown, gms_installed, gms_absent,
         gms_live, gms_not_running, gms_started, gms_ended, gms_sample_live, gms_sample_idle, gms_sample_absent, gms_sample_unknown,
+        gms_lease_requested, gms_lease_bound, gms_lease_declined, gms_lease_null, gms_lease_timeout, gms_lease_disconnected, gms_lease_failed,
+        gms_alive_lt10, gms_alive_10_60, gms_alive_60_300, gms_alive_over300, gms_retry_5s, gms_retry_20s, gms_retry_60s, gms_retry_300s,
+        gms_started_main, gms_started_persistent, gms_started_other, gms_ended_main, gms_ended_persistent, gms_ended_other,
+        gms_exit_row_missing, gms_subreason_none, gms_subreason_unknown, gms_subreason_other,
+        gms_subreason_too_many_cached, gms_subreason_too_many_empty, gms_subreason_trim_empty, gms_subreason_trim_cached,
+        gms_subreason_excessive_cpu, gms_subreason_system_update_done, gms_subreason_kill_all_fg, gms_subreason_kill_all_bg,
+        gms_subreason_imperceptible, gms_subreason_remove_lru, gms_subreason_isolated_not_needed, gms_subreason_invalid_start,
+        gms_subreason_invalid_state, gms_subreason_invalid_pid, gms_subreason_invalid_uid, gms_subreason_undelivered_broadcast, gms_subreason_short_fgs_timeout,
         warm_serial, warm_slow,
         token_route_ready, token_route_none, token_route_other, token_route_unknown,
         token_no_match, token_ineligible, token_running, token_prepared, token_unavailable,
@@ -314,7 +322,9 @@ public final class NotificationChecks {
         notify_cancel_started, notify_cancel_stopped, notify_cancel_unknown,
         push_filtered_finished, push_filtered_unfinished, gms_filtered_finished, gms_filtered_unfinished,
         registration_reply_id_field, registration_reply_error_field, registration_reply_removed_field,
-        registration_reply_unknown, registration_reply_ambiguous, registration_reply_unreadable
+        registration_reply_unknown, registration_reply_ambiguous, registration_reply_unreadable,
+        registration_unbind_client, registration_unbind_cleanup,
+        registration_reply_before_release, registration_no_reply_before_release
     }
     private static volatile int clientProcess, providerProcess;
     // Independent quotas: routine binds and swipes must not evict a rare delivery.
@@ -357,8 +367,11 @@ public final class NotificationChecks {
     }
     // Observe field presence only on the actual registration reply path.
     // A field name is not proof of a valid token or backend enrollment.
+    private static volatile long lastReplyAt = -1;
+    public static boolean replySince(long elapsed) { return lastReplyAt >= 0 && elapsed >= 0 && lastReplyAt >= elapsed; }
     public static void reply(android.content.Intent intent) {
         if (intent == null || !"com.google.android.c2dm.intent.REGISTRATION".equals(intent.getAction())) return;
+        lastReplyAt = android.os.SystemClock.elapsedRealtime();
         client(Client.registration_response);
         try {
             int mask = (intent.hasExtra("registration_id") ? 1 : 0) |
