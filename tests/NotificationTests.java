@@ -472,6 +472,84 @@ public final class NotificationTests {
         pass("same request links stopped post to started cancel after 6668ms, no tags logged");
     }
 
+    static Notification message(){
+        Notification n=new Notification();
+        n.id="chatTest";n.mGroupKey="privateRoom";n.category=Notification.CATEGORY_MESSAGE;
+        n.flags=Notification.FLAG_ONLY_ALERT_ONCE;
+        return n;
+    }
+    static void backgroundMessages() throws Exception {
+        var clock=new Timer(); var service=PresenceFixture.make(clock);
+        var ctx=BlackBoxCore.getContext();var nm=ctx.manager;
+        nm.rows.clear();BProcessManagerService.p=new ProcessRecord(1);
+        assert BNotificationManagerService.separateMessages(ctx);
+        var summary=message();summary.flags=Notification.FLAG_GROUP_SUMMARY;
+        summary.behavior=Notification.GROUP_ALERT_CHILDREN;
+        service.enqueueNotificationWithTag(1,"summary",summary,1,-1);
+        var first=message();var second=message();
+        service.enqueueNotificationWithTag(2,"same",first,1,-1);
+        service.enqueueNotificationWithTag(3,"same",second,1,-1);
+        assert !first.getGroup().equals(summary.getGroup()) && !second.getGroup().equals(first.getGroup());
+        assert first.flags==Notification.FLAG_ONLY_ALERT_ONCE && first.id.equals("chatTest@black-1");
+        assert !first.getGroup().contains("privateRoom") && !first.getGroup().contains("same");
+        pass("stopped chat rows isolated by id with original alert-once flag and channel");
+        var update=message();
+        service.enqueueNotificationWithTag(2,"same",update,1,1);
+        assert first.getGroup().equals(update.getGroup()) && nm.rows.size()==3;
+        var rows=(List<android.service.notification.StatusBarNotification>)service.activeRows(1).getParcelable("rows");
+        assert rows.size()==3 && rows.stream().allMatch(row->"privateRoom".equals(row.getNotification().getGroup()));
+        pass("same-key update retains protection, guest still sees original groups");
+        var muted=message();muted.behavior=Notification.GROUP_ALERT_SUMMARY;
+        service.enqueueNotificationWithTag(4,null,muted,1,-1);
+        assert muted.getGroup().equals(summary.getGroup()) && muted.behavior==1;
+        for(int i=0;i<9;i++){
+            var n=message();
+            if(i==0)n.category=null;
+            if(i==1)n.flags|=Notification.FLAG_FOREGROUND_SERVICE;
+            if(i==2)n.flags|=Notification.FLAG_ONGOING_EVENT;
+            if(i==3)n.flags|=Notification.FLAG_NO_CLEAR;
+            if(i==4)NotificationChannel.quiet=true;
+            if(i==5)nm.channels.get("chatTest@black-1").imp=2;
+            if(i==8) assert BNotificationManagerService.separateMessages(ctx,false);
+            service.enqueueNotificationWithTag(20+i,null,n,1,i==6?1:i==7?0:-1);
+            assert n.getGroup().equals(summary.getGroup()):i;
+            nm.channels.get("chatTest@black-1").imp=4;NotificationChannel.quiet=false;
+        }
+        assert !BNotificationManagerService.separateMessages(ctx);
+        assert BNotificationManagerService.separateMessages(ctx,true);
+        pass("silent, low, suppressed, non-chat, persistent, foreground, unknown and opted-out rows unchanged");
+        var suffix=message();suffix.mGroupKey+="@black-group-1";
+        service.enqueueNotificationWithTag(5,null,suffix,1,1);
+        assert !summary.getGroup().equals(suffix.getGroup());
+        service.cancelNotificationWithTag(1,"summary",1,1);
+        assert nm.rows.size()==3 && nm.rows.containsValue(update) && nm.rows.containsValue(second) &&
+                nm.rows.containsValue(suffix);
+        pass("summary sweep spares eligible messages and suffix-shaped guest groups");
+        service.cancelNotificationWithTag(2,"same",1,1);
+        assert nm.rows.size()==2 && !nm.rows.containsValue(update);
+        service.cancelAllForCaller(1,1);
+        clock.advance(35);assert nm.rows.isEmpty() && clock.jobs.isEmpty();
+        pass("explicit one and all cancellation remain final, no replay");
+        for(int id=31;id<=35;id++) service.enqueueNotificationWithTag(id,null,message(),1,-1);
+        clock.advance(11);assert clock.jobs.size()==1;
+        nm.cancel(PresenceFixture.key(null),31);
+        service.cancelNotificationWithTag(32,null,1,0);
+        service.enqueueNotificationWithTag(33,null,new Notification(),1,1);
+        clock.advance(20);assert clock.jobs.isEmpty() && nm.rows.size()==3;
+        service.enqueueNotificationWithTag(36,null,message(),1,-1);
+        clock.advance(11);nm.noSnapshot=true;clock.advance(20);nm.noSnapshot=false;
+        String log="";
+        for(int i=0;i<200;i++){
+            Thread.sleep(10);log=NotificationChecks.diagnostics(ctx);
+            if(log.contains("row_unknown_30s"))break;
+        }
+        assert log.lines().filter(x->x.contains("row_present_30s")).count()==2:log;
+        assert log.lines().filter(x->x.contains("row_missing_30s")).count()==1:log;
+        assert log.contains("row_unknown_30s") && log.contains("message_separated") &&
+                !log.contains("privateRoom") && !log.contains("chatTest"):log;
+        pass("30s sample distinguishes missing, retained and unavailable, skips replaced or cancelled rows");
+    }
+
     static class Timer extends ScheduledThreadPoolExecutor {
         Timer(){super(1);}
         class Entry extends FutureTask<Void> implements ScheduledFuture<Void> {
@@ -705,7 +783,7 @@ public final class NotificationTests {
         pass("verified foreground resume replaces queued retry once without resetting failure budget");
     }
     public static void main(String[] args)throws Exception {
-        try { rows();queries();connections();warmups(); } catch(Throwable t){t.printStackTrace();System.exit(1);}
+        try { rows();queries();connections();warmups();backgroundMessages(); } catch(Throwable t){t.printStackTrace();System.exit(1);}
         System.exit(0);
     }
 }

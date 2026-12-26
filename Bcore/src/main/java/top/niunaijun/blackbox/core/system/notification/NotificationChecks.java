@@ -48,7 +48,9 @@ public final class NotificationChecks {
         row_still_active, row_disappeared, row_recheck_unavailable,
         channel_quiet, post_alert_once, group_alert_suppressed,
         submit_started, submit_stopped, cancel_started, cancel_stopped,
-        active_query_failed, active_query_unmapped, active_query_matched
+        active_query_failed, active_query_unmapped, active_query_matched,
+        group_summary, group_child, message_separated, message_separation_off,
+        row_present_30s, row_missing_30s, row_unknown_30s
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -67,6 +69,7 @@ public final class NotificationChecks {
     static final class Submission {
         final String number;
         int importance = -1;
+        boolean stopped, quiet, separated;
         long last = android.os.SystemClock.elapsedRealtime();
         Submission(int id) { number = "N"+id; }
         private String elapsed() {
@@ -89,6 +92,7 @@ public final class NotificationChecks {
         }
         void visibility(int user, boolean cancel, int state) {
             if (state == 1) snapshot(user,cancel ? Event.cancel_started : Event.submit_started);
+            if (!cancel) stopped = state == -1;
             if (state == -1) snapshot(user,cancel ? Event.cancel_stopped : Event.submit_stopped);
         }
         void cancelled(int user) { record(Event.cancel_after_submit,user,number + elapsed()); }
@@ -302,7 +306,9 @@ public final class NotificationChecks {
         back_focus_return, back_focus_restored, back_focus_mismatch,
         notify_post_started, notify_post_stopped, notify_post_unknown,
         notify_cancel_started, notify_cancel_stopped, notify_cancel_unknown,
-        push_filtered_finished, push_filtered_unfinished, gms_filtered_finished, gms_filtered_unfinished
+        push_filtered_finished, push_filtered_unfinished, gms_filtered_finished, gms_filtered_unfinished,
+        registration_reply_id_field, registration_reply_error_field, registration_reply_removed_field,
+        registration_reply_unknown, registration_reply_ambiguous, registration_reply_unreadable
     }
     private static volatile int clientProcess, providerProcess;
     // Independent quotas: routine binds and swipes must not evict a rare delivery.
@@ -343,8 +349,23 @@ public final class NotificationChecks {
         return "com.google.android.c2dm.intent.RECEIVE".equals(action) ||
                 "com.google.firebase.MESSAGING_EVENT".equals(action);
     }
+    // Observe field presence only on the actual registration reply path.
+    // A field name is not proof of a valid token or backend enrollment.
+    public static void reply(android.content.Intent intent) {
+        if (intent == null || !"com.google.android.c2dm.intent.REGISTRATION".equals(intent.getAction())) return;
+        client(Client.registration_response);
+        try {
+            int mask = (intent.hasExtra("registration_id") ? 1 : 0) |
+                    (intent.hasExtra("error") ? 2 : 0) | (intent.hasExtra("unregistered") ? 4 : 0);
+            client(mask == 1 ? Client.registration_reply_id_field :
+                    mask == 2 ? Client.registration_reply_error_field :
+                    mask == 4 ? Client.registration_reply_removed_field :
+                    mask == 0 ? Client.registration_reply_unknown : Client.registration_reply_ambiguous);
+        } catch (RuntimeException | LinkageError ignored) {
+            client(Client.registration_reply_unreadable);
+        }
+    }
     public static void delivery(String action, boolean service) {
-        if ("com.google.android.c2dm.intent.REGISTRATION".equals(action)) client(Client.registration_response);
         if ("com.google.firebase.INSTANCE_ID_EVENT".equals(action) ||
                 "com.google.firebase.messaging.NEW_TOKEN".equals(action)) client(Client.token_event);
         if (isPush(action))
@@ -364,7 +385,7 @@ public final class NotificationChecks {
             int code = event.ordinal();
             Ring ring = tag.startsWith("back_") ? Ring.BACK :
                     tag.startsWith("push_") || tag.startsWith("notify_") || event == Client.token_event ||
-                    event == Client.registration_response ? Ring.DELIVERY :
+                    event == Client.registration_response || tag.startsWith("registration_reply_") ? Ring.DELIVERY :
                     provider || tag.startsWith("registration_") ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];

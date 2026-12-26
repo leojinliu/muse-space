@@ -113,6 +113,7 @@ public class AppServiceDispatcher {
         ServiceRecord record = findRecord(stubRecord.mServiceIntent);
         record.setStartId(stubRecord.mStartId);
         try {
+            NotificationChecks.reply(stubRecord.mServiceIntent);
             NotificationChecks.delivery(stubRecord.mServiceIntent.getAction(),true);
             int i = service.onStartCommand(stubRecord.mServiceIntent, flags, stubRecord.mStartId);
             BlackBoxCore.getBActivityManager().onStartCommand(proxyIntent, stubRecord.mUserId);

@@ -60,11 +60,14 @@ public final class CameraRoute {
                     extras.putInt("owner", owner);
                     extras.putInt("number", number);
                     extras.putBoolean("preview", preview);
-                    if (!preview) extras.putBinder("target", new Target((Uri) output));
+                    ShareLaunch.record(preview ? camera_preview_request : camera_output_request, owner, number);
+                    if (!preview) extras.putBinder("target", new Target((Uri) output, owner, number));
                     Object[] call = args.clone();
                     call[1] = host;
                     if (pos == 3) call[2] = null;
-                    call[pos] = new Intent().setClassName(host, CameraCaptureActivity.class.getName()).putExtras(extras);
+                    Intent bridge = new Intent().setClassName(host, CameraCaptureActivity.class.getName()).putExtras(extras);
+                    bridge.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                    call[pos] = bridge;
                     ShareLaunch.record(camera_bridge, owner, number);
                     return call;
                 }
@@ -80,32 +83,42 @@ public final class CameraRoute {
         private final Uri uri;
         private final int user = BActivityThread.getUserId();
         private final AtomicBoolean used = new AtomicBoolean();
-        Target(Uri uri) { this.uri = uri; }
+        private final int owner, number;
+        Target(Uri uri, int owner, int number) {
+            this.uri = uri;
+            this.owner = owner;
+            this.number = number;
+        }
+
+        private boolean reject(ShareLaunch.Stage stage) {
+            ShareLaunch.record(stage, owner, number);
+            return false;
+        }
 
         // Runs on a guest Binder worker. Do not open the target until confirmation.
         @Override public boolean save(ParcelFileDescriptor source) {
             if (source == null) return false;
             try (ParcelFileDescriptor.AutoCloseInputStream in = new ParcelFileDescriptor.AutoCloseInputStream(source)) {
                 if (!used.compareAndSet(false,true) || user != BActivityThread.getUserId() ||
-                        !MUSE.equals(BActivityThread.getAppPackageName()) || !owns(uri)) return false;
+                        !MUSE.equals(BActivityThread.getAppPackageName()) || !owns(uri)) return reject(camera_target_changed);
                 long size = source.getStatSize();
                 if (!CaptureCopy.validSize(size)) return false;
                 Context app = BActivityThread.getApplication();
                 try (ParcelFileDescriptor fd = app.getContentResolver().openFileDescriptor(uri, "rw")) {
-                    if (fd == null) return false;
+                    if (fd == null) return reject(camera_target_unavailable);
                     StructStat st = Os.fstat(fd.getFileDescriptor());
-                    if (!OsConstants.S_ISREG(st.st_mode) || st.st_size != 0 || st.st_nlink != 1) return false;
+                    if (!OsConstants.S_ISREG(st.st_mode) || st.st_size != 0 || st.st_nlink != 1) return reject(camera_target_unsafe);
                     try (ParcelFileDescriptor.AutoCloseOutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(fd)) {
                         try {
                             CaptureCopy.write(in, out, size);
                         } catch (IOException failure) {
                             Os.ftruncate(fd.getFileDescriptor(), 0);
-                            throw failure;
+                            return reject(camera_write_failed);
                         }
                     }
                 }
                 return true;
-            } catch (Exception unavailable) { return false; }
+            } catch (Exception unavailable) { return reject(camera_target_unavailable); }
         }
     }
 }

@@ -41,7 +41,7 @@
         
         <activity android:name=".CameraCaptureActivity"
             android:exported="false"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+            android:theme="@style/MuseCameraRelay" />
 
         <provider
             android:name=".fake.provider.FileProvider"

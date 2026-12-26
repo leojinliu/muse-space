@@ -52,7 +52,17 @@ public class ContentProviderStub extends ClassInvocationStub implements BContent
         
         
         
-        if ("call".equals(methodName)) {
+        // ContentResolver uses openAssetFile for "rw" and openTypedAssetFile
+        // for reads. Their mode/MIME arguments must reach the provider intact.
+        // Before AttributionSource, only the leading String was the caller.
+        if ("openFile".equals(methodName) || "openAssetFile".equals(methodName)
+                || "openTypedAssetFile".equals(methodName)) {
+            if (args != null && args.length > 0 && args[0] instanceof String
+                    && method.getParameterTypes()[0] == String.class) {
+                args[0] = mAppPkg;
+            }
+            AttributionSourceUtils.fixAttributionSourceInArgs(args);
+        } else if ("call".equals(methodName)) {
             
             AttributionSourceUtils.fixAttributionSourceInArgs(args);
         } else {

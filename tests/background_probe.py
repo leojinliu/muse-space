@@ -5,7 +5,7 @@ root=Path(__file__).resolve().parents[1]
 b=root/'Bcore/src/main/java/top/niunaijun/blackbox'
 folder=b/'core/system/notification'
 checks=(folder/'NotificationChecks.java').read_text()
-push=checks[checks.index('public static boolean registration('):checks.index('public static void delivery(')].replace('android.os.', '').replace('5000L','5000')
+push=checks[checks.index('public static boolean registration('):checks.index('public static void delivery(')].replace('android.os.', '').replace('5000L','5000').replace('android.content.Intent','Intent')
 inner=(b/'fake/delegate/InnerReceiverDelegate.java').read_text()
 perform=inner[inner.index('public void performReceive('):]
 code='''
@@ -32,6 +32,7 @@ class Intent {
  Intent(String action){this.action=action;}
  void setExtrasClassLoader(Object o){} void setPackage(String s){pkg=s;}
  int getFlags(){return 19;} String getAction(){return action;} String getPackage(){return pkg;} Component getComponent(){return component;}
+ boolean hasExtra(String s){return fields.containsKey(s);}
  void putExtra(String s,Object v){fields.put(s,v);}
  Intent getParcelableExtra(String s){return (Intent)fields.get(s);}
  int getIntExtra(String s,int d){return fields.get(s) instanceof Integer i?i:d;}
@@ -131,7 +132,26 @@ class Run {
     assert !NotificationChecks.registration("unrelated","com.google.android.gms");
     events.clear();NotificationChecks.registrationResult(1);NotificationChecks.registrationResult(0);
     client.receive(new Intent("com.google.android.c2dm.intent.REGISTRATION"));
-    assert events.equals(List.of(Client.registration_bind_ok,Client.registration_bind_refused,Client.registration_response));
+    assert events.equals(List.of(Client.registration_bind_ok,Client.registration_bind_refused,Client.registration_response,Client.registration_reply_unknown));
+    String replyAction="com.google.android.c2dm.intent.REGISTRATION";
+    Intent reply=new Intent(replyAction);
+    for(String key:List.of("registration_id","error","unregistered")){
+        reply.fields.clear();reply.putExtra(key,new Object(){public String toString(){throw new AssertionError();}});
+        events.clear();client.receive(reply);
+        assert events.equals(List.of(Client.registration_response, key.equals("error")?Client.registration_reply_error_field:
+                key.equals("registration_id")?Client.registration_reply_id_field:Client.registration_reply_removed_field));
+    }
+    System.out.println("PASS reply field presence only, distinct error, removal and ID markers");
+    reply.putExtra("error",null);events.clear();client.receive(reply);
+    assert events.get(1)==Client.registration_reply_ambiguous;
+    int before=BRIIntentReceiver.deliveries;events.clear();
+    client.receive(new Intent(replyAction){boolean hasExtra(String k){throw new IllegalArgumentException();}});
+    assert events.get(1)==Client.registration_reply_unreadable && BRIIntentReceiver.deliveries==before+1;
+    System.out.println("PASS contradictory or unreadable reply never labeled success and still delivered");
+    events.clear();Intent foreign=new Intent("shadow");
+    ProxyBroadcastRecord.saveStub(foreign,reply,8);client.receive(foreign);
+    assert events.equals(List.of(Client.registration_profile_blocked));
+    System.out.println("PASS cross-profile reply rejected before classification");
     System.out.println("PASS registration classification, bind result and response marker");
     var ctx=new Context();Intent normal=new Intent("normal");
     ProxyBroadcastRecord.saveStub(normal,new Intent("normal"),7);

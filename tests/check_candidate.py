@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.41-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.44-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='471' versionName='1.3.41'" in info
+assert "package: name='com.local.musespace' versionCode='474' versionName='1.3.44'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -53,7 +53,7 @@ assert b"guest_lifecycle" in dex
 print('PASS no forced visibility in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','471'),('VERSION_NAME','"1.3.41"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','474'),('VERSION_NAME','"1.3.44"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -172,6 +172,8 @@ for word in ("back_wait_link","back_link_changed","back_window_changed","registr
     assert word.encode() in dex,word
 print("PASS service readiness, isolated histories, cancellation, group and provider markers")
 
+assert b"login.tailscale.com" in dex and b"admin/machines" in dex
+print("PASS device page host and path filter in release DEX")
 for word in ("root_binder_died","web_missing_target"):
     assert word.encode() in dex,word
 print("PASS cached-root death and incomplete virtual target markers")
@@ -193,6 +195,38 @@ print("PASS scoped guest query, request visibility and broadcast completion in r
 cam, = [x for x in re.split(r'^      E: ',xml,flags=re.M) if '"top.niunaijun.blackbox.CameraCaptureActivity"' in x]
 assert re.search(r'android:exported\(.*?\)=\(type 0x12\)0x0\b',cam)
 assert 'intent-filter' not in cam and 'android.media.action.IMAGE_CAPTURE' in xml
-for word in ('camera_request','camera_bridge','camera_permission','camera_saved','camera_copy_failed'):
+for word in ('camera_request','camera_bridge','camera_permission','camera_saved','camera_copy_failed',
+             'camera_result_ok','camera_output_request','camera_preview_request','camera_review_file',
+             'camera_review_accept','camera_review_drop','camera_bitmap_only','camera_invalid_image',
+             'camera_target_changed','camera_target_unavailable','camera_target_unsafe','camera_write_failed'):
     assert word.encode() in dex,word
 print('PASS private capture activity, camera visibility and redacted stages')
+
+for word in ("message_separated","message_separation_off","group_summary","group_child",
+             "row_present_30s","row_missing_30s","row_unknown_30s","keep-original-message-groups",
+             "registration_reply_id_field","registration_reply_error_field","registration_reply_removed_field",
+             "registration_reply_unknown","registration_reply_ambiguous","registration_reply_unreadable",
+             "android.settings.APP_NOTIFICATION_SETTINGS"):
+    assert word.encode() in dex,word
+# R8 may shorten resource paths. Resolve the actual compiled preferences by content.
+with zipfile.ZipFile(apk) as z:
+    screen,=[n for n in z.namelist() if n.endswith('.xml') and
+             any('battery_keep_alive'.encode(enc) in z.read(n) for enc in ('utf8','utf-16-le'))]
+settings=run('aapt','dump','xmltree',apk,screen)
+for key in ('separate_messages','notification_channels'):
+    assert key in settings,key
+print("PASS independent message grouping, settings, 30s retention and registration reply classes")
+
+# Check the release manifest's actual style ID, including after resource shrinking.
+theme=re.search(r'android:theme\(.*?\)=@(0x[0-9a-f]+)',cam).group(1)
+resources=run('aapt2','dump','resources',apk)
+relay,=[r for r in resources.split('    resource ') if r.startswith(theme+' style/MuseCameraRelay\n')]
+# Android framework attrs for translucent, preview, dim, animations, overlay,
+# window background and both system bars. 0x0106000d is android:color/transparent.
+for attr,value in {'01010058':'true','01010222':'true','0101021f':'false',
+                   '010100ae':'@null','01010059':'@null','01010054':'@0x0106000d',
+                   '01010451':'@0x0106000d','01010452':'@0x0106000d'}.items():
+    assert ('0x'+attr+'='+value) in relay,relay
+for method in ('overrideActivityTransition','overridePendingTransition'):
+    assert method.encode() in dex,method
+print("PASS transparent camera relay, no launch preview, dimming or relay animations in APK")

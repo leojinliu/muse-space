@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox;
 
 import android.content.*;
+import android.app.AlertDialog;
 import android.net.Uri;
 import android.os.*;
 import android.graphics.*;
@@ -29,7 +30,7 @@ public class CameraTest {
         for (int j=4;j<args.length;j++) assert args[j]==call[j];
         Intent bridge=(Intent)call[3];
         assert bridge.getComponent().equals(CameraCaptureActivity.class.getName());
-        assert bridge.clip==null && bridge.flags==0 && !bridge.hasExtra(EXTRA_OUTPUT);
+        assert bridge.clip==null && bridge.flags==Intent.FLAG_ACTIVITY_NO_ANIMATION && !bridge.hasExtra(EXTRA_OUTPUT);
         return bridge;
     }
     static CameraCaptureActivity create(Intent i) {
@@ -55,6 +56,15 @@ public class CameraTest {
     }
     static void ok(String s){System.out.println("PASS "+s);}
     public static void main(String[] args)throws Exception {
+        for(int sdk:new int[]{21,33,34,37}) {
+            Build.VERSION.SDK_INT=sdk;
+            var relay=launched();
+            assert relay.noMotion==(sdk>=34?3:0) && relay.legacy==0;
+            relay.onActivityResult(21,0,null);
+            done(relay,0,camera_cancelled);
+            assert relay.legacy==(sdk<34?1:0);
+            ok("API "+sdk+" relay-only no-animation entry and cancelled exit");
+        }
         assert route(new Intent("other"),1)==null && route(photo(),-1)==null;
         BActivityThread.pkg="other";assert route(photo(),1)==null;BActivityThread.pkg="com.facebook.aura";
         ok("other actions, no response expected and other packages unchanged");
@@ -73,7 +83,7 @@ public class CameraTest {
         var a=create(photo());a.permission=-1;a.onCreate(null);
         assert a.requests==1 && a.starts==0;
         a.onRequestPermissionsResult(20,new String[]{"camera"},new int[]{-1});
-        assert a.finished && a.starts==0 && ShareLaunch.last==camera_denied;
+        assert a.finished && a.starts==0 && ShareLaunch.last==camera_denied && a.noMotion==3;
         ok("denial returns cancelled without launching camera");
         a=create(photo());a.permission=-1;a.onCreate(null);
         a.onRequestPermissionsResult(20,new String[]{"camera"},new int[]{0});
@@ -90,7 +100,7 @@ public class CameraTest {
         Files.write(f.toPath(),image);
         Bundle state=new Bundle();a.onSaveInstanceState(state);a.onDestroy();
         var rotated=new CameraCaptureActivity();rotated.intent=a.intent;rotated.onCreate(state);
-        assert rotated.starts==0 && FileProvider.latest.equals(f);
+        assert rotated.starts==0 && FileProvider.latest.equals(f) && rotated.noMotion==3;
         rotated.onActivityResult(21,-1,null);done(rotated,-1,camera_saved);
         assert Arrays.equals(image,ParcelFileDescriptor.dest.toByteArray());
         assert Context.opened==1;
@@ -103,7 +113,7 @@ public class CameraTest {
         assert Context.opened==1;BActivityThread.user=1;
         ok("profile change aborts before opening destination");
         a=launched();Files.write(FileProvider.latest.toPath(),image);BitmapFactory.valid=false;
-        a.onActivityResult(21,-1,null);done(a,0,camera_copy_failed);BitmapFactory.valid=true;
+        a.onActivityResult(21,-1,null);done(a,0,camera_invalid_image);BitmapFactory.valid=true;
         assert Context.opened==1;
         ok("invalid bounds never touch destination");
         Os.stat.st_size=1;a=launched();Files.write(FileProvider.latest.toPath(),image);
@@ -115,6 +125,77 @@ public class CameraTest {
         Bitmap bmp=new Bitmap();a.onActivityResult(21,-1,new Intent().putExtra("data",bmp).putExtra("unrelated",guest));
         done(a,-1,camera_preview);assert a.reply.e.size()==1 && a.reply.e.get("data")==bmp;
         ok("preview forwards only thumbnail");
+        assert ShareLaunch.events.contains(camera_target_changed) && ShareLaunch.events.contains(camera_target_unsafe);
+        Os.stat.st_size=0;
+        Context.opened=0;
+        a=launched();Files.write(FileProvider.latest.toPath(),image);
+        a.onActivityResult(21,0,null);
+        assert !a.finished && Context.opened==0 && ShareLaunch.last==camera_review_file;
+        var dialog=AlertDialog.last;
+        dialog.no.onClick(dialog,0);dialog.yes.onClick(dialog,1);
+        done(a,0,camera_review_drop);assert Context.opened==0;
+        ok("camera cancelled with output, explicit discard never writes");
+        a=launched();Files.write(FileProvider.latest.toPath(),image);
+        a.onActivityResult(21,0,null);dialog=AlertDialog.last;
+        dialog.cancel.onCancel(dialog);done(a,0,camera_review_drop);assert Context.opened==0;
+        ok("back or dismiss during recovery discards");
+        a=launched();Files.write(FileProvider.latest.toPath(),image);
+        a.onActivityResult(21,0,null);dialog=AlertDialog.last;
+        a.onActivityResult(21,-1,null);
+        assert !a.finished && Context.opened==0;
+        state=new Bundle();a.onSaveInstanceState(state);a.onDestroy();
+        assert dialog.dismissed;dialog.yes.onClick(dialog,1);
+        rotated=new CameraCaptureActivity();rotated.intent=a.intent;rotated.onCreate(state);
+        assert rotated.starts==0 && AlertDialog.last!=dialog && Context.opened==0;
+        dialog=AlertDialog.last;
+        dialog.yes.onClick(dialog,1);dialog.yes.onClick(dialog,1);
+        done(rotated,-1,camera_saved);
+        assert Context.opened==1 && Arrays.equals(image,ParcelFileDescriptor.dest.toByteArray());
+        assert rotated.reply!=null && rotated.reply.clip==null && rotated.reply.flags==0 && rotated.reply.e.isEmpty();
+        ok("review survives rotation, explicit attach copies once without URI or extra grants");
+        a=launched();Files.write(FileProvider.latest.toPath(),image);
+        a.onActivityResult(21,0,null);dialog=AlertDialog.last;
+        BActivityThread.user=2;dialog.yes.onClick(dialog,1);done(a,0,camera_copy_failed);
+        BActivityThread.user=1;assert Context.opened==1;
+        ok("profile changed before explicit recovery cannot receive photo");
+        a=launched();Files.write(FileProvider.latest.toPath(),image);
+        a.onActivityResult(21,0,null);dialog=AlertDialog.last;
+        BitmapFactory.valid=false;dialog.yes.onClick(dialog,1);done(a,0,camera_invalid_image);BitmapFactory.valid=true;
+        assert Context.opened==1;
+        ok("discard corrupt file even after opt-in");
+        a=launched();a.onActivityResult(21,0,new Intent().putExtra("data",bmp));
+        done(a,0,camera_cancelled);assert Context.opened==1;
+        ok("cancelled empty capture ignores returned thumbnail");
+        a=launched();a.onActivityResult(21,-1,new Intent().putExtra("data",bmp).putExtra("secret",guest));
+        done(a,-1,camera_saved);
+        assert Context.opened==2 && Arrays.equals(new byte[]{1,2,3},ParcelFileDescriptor.dest.toByteArray());
+        assert ShareLaunch.events.contains(camera_bitmap_only) && a.reply.e.isEmpty();
+        ok("confirmed thumbnail-only response encoded into guest destination");
+        a=launched();Files.write(FileProvider.latest.toPath(),image);
+        a.onActivityResult(21,-1,new Intent().putExtra("data",bmp));done(a,-1,camera_saved);
+        assert Context.opened==3 && Arrays.equals(image,ParcelFileDescriptor.dest.toByteArray());
+        ok("full image always wins over thumbnail");
+        bmp.recycled=true;
+        a=launched();a.onActivityResult(21,-1,new Intent().putExtra("data",bmp));done(a,0,camera_empty);
+        bmp.recycled=false;bmp.width=999999;
+        a=launched();a.onActivityResult(21,-1,new Intent().putExtra("data",bmp));done(a,0,camera_empty);
+        bmp.width=48;bmp.broken=true;
+        a=launched();a.onActivityResult(21,-1,new Intent().putExtra("data",bmp));done(a,0,camera_invalid_image);
+        assert Context.opened==3;
+        ok("invalid, oversized and failed thumbnail conversions do not open destination");
+        Context.missingProvider=true;
+        a=launched();Files.write(FileProvider.latest.toPath(),image);a.onActivityResult(21,-1,null);
+        done(a,0,camera_copy_failed);assert ShareLaunch.events.contains(camera_target_unavailable);
+        Context.missingProvider=false;
+        ok("unavailable guest provider fails closed with a distinct diagnostic");
+        for(String mode:new String[]{"r","w","rw","rwt","wa","wt","unknown"}) {
+            assert PhotoFiles.proxy.openFile("guest","feature",guest,mode,null).equals("host|feature|"+mode);
+        }
+        ok("legacy openFile changes caller only, preserves tag and mode including invalid inputs");
+        for(String mime:new String[]{"*/*","image/*","image/jpeg"}) {
+            assert mime.equals(PhotoFiles.proxy.openTypedAssetFile(new Object(),guest,mime,null,null));
+        }
+        ok("guest attachment read keeps MIME filter for preview and upload");
         assert !CaptureCopy.validSize(0) && !CaptureCopy.validSize((64L<<20)+1);
         for(long size:new long[]{3,5}) {
             try {CaptureCopy.write(new ByteArrayInputStream(new byte[4]),new ByteArrayOutputStream(),size);throw new AssertionError();}

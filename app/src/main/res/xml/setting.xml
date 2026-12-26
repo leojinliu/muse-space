@@ -15,6 +15,17 @@
             android:title="@string/battery_keep_alive" />
 
         <SwitchPreferenceCompat
+            app:key="separate_messages"
+            app:persistent="false"
+            app:title="@string/separate_messages"
+            app:summary="@string/separate_messages_summary" />
+
+        <Preference
+            app:key="notification_channels"
+            app:title="@string/notification_channels"
+            app:summary="@string/notification_channels_summary" />
+
+        <SwitchPreferenceCompat
             app:key="root_hide"
             app:title="@string/hide_root" />
 

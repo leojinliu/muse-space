@@ -2,6 +2,8 @@ package top.niunaijun.blackbox;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import java.io.FileOutputStream;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
@@ -30,6 +32,8 @@ public final class CameraCaptureActivity extends Activity {
     private Uri grant;
     private CopyJob job;
     private boolean preview;
+    private AlertDialog review;
+    private boolean reviewing;
 
     private void note(ShareLaunch.Stage stage) {
         ShareLaunch.record(stage, getIntent().getIntExtra("owner",0), getIntent().getIntExtra("number",0));
@@ -37,6 +41,12 @@ public final class CameraCaptureActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // Suppress only the relay's own transitions. Leave the camera and
+        // permission UI in control of their windows and result lifecycles.
+        if (Build.VERSION.SDK_INT >= 34) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0);
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0);
+        }
         setResult(RESULT_CANCELED);
         Bundle args = getIntent().getExtras();
         if (args == null || args.getInt("number") <= 0) { finish(); return; }
@@ -53,6 +63,10 @@ public final class CameraCaptureActivity extends Activity {
             }
             // Do not launch again on rotation, permission UI or process recreation.
             if (state.getBoolean("copying")) fail(camera_copy_failed);
+            else if (state.getBoolean("reviewing")) {
+                revoke();
+                confirmFile();
+            }
             return;
         }
         if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -101,26 +115,82 @@ public final class CameraCaptureActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != CAPTURE || job != null || isFinishing()) return;
+        if (request != CAPTURE || job != null || reviewing || isFinishing()) return;
         revoke();
-        if (result != RESULT_OK) { fail(camera_cancelled); return; }
-        if (preview) {
-            try {
-                Object bitmap = data == null ? null : data.getParcelableExtra("data");
-                if (bitmap instanceof Bitmap) {
-                    setResult(RESULT_OK,new Intent().putExtra("data",(Bitmap)bitmap));
-                    note(camera_preview);
-                    finish();
-                    return;
-                }
-            } catch (RuntimeException ignored) {}
-            fail(camera_empty);
+        if (result != RESULT_OK) {
+            // Some cameras write the requested file but report cancellation.
+            // Never treat those bytes as permission to attach a photo.
+            if (result == RESULT_CANCELED && !preview && image != null &&
+                    CaptureCopy.validSize(image.length())) confirmFile();
+            else fail(camera_cancelled);
             return;
         }
-        if (image == null || !CaptureCopy.validSize(image.length())) { fail(camera_empty); return; }
-        job = new CopyJob(image, target);
+        note(camera_result_ok);
+        if (preview) {
+            Bitmap small = thumbnail(data);
+            if (small == null) { fail(camera_empty); return; }
+            setResult(RESULT_OK,new Intent().putExtra("data",small));
+            note(camera_preview);
+            finish();
+            return;
+        }
+        if (image == null) { fail(camera_empty); return; }
+        Bitmap fallback = null;
+        if (image.length() == 0) {
+            // Only consume an in-memory thumbnail from a confirmed capture.
+            // Never follow an arbitrary URI supplied by another application.
+            fallback = thumbnail(data);
+            if (fallback == null) { fail(camera_empty); return; }
+            note(camera_bitmap_only);
+        } else if (!CaptureCopy.validSize(image.length())) { fail(camera_empty); return; }
+        copy(fallback);
+    }
+
+    private static Bitmap thumbnail(Intent data) {
+        try {
+            Object value = data == null ? null : data.getParcelableExtra("data");
+            if (value instanceof Bitmap) {
+                Bitmap bitmap = (Bitmap)value;
+                if (!bitmap.isRecycled() && bitmap.getWidth() > 0 && bitmap.getHeight() > 0 &&
+                        (long)bitmap.getWidth()*bitmap.getHeight() <= 4194304L) return bitmap;
+            }
+        } catch (RuntimeException ignored) {}
+        return null;
+    }
+
+    private void confirmFile() {
+        if (image == null || !CaptureCopy.validSize(image.length())) { fail(camera_cancelled); return; }
+        reviewing = true;
+        note(camera_review_file);
+        boolean zh = "zh".equals(java.util.Locale.getDefault().getLanguage());
+        review = new AlertDialog.Builder(this)
+                .setTitle(zh ? "要把刚拍的照片附到聊天吗？" : "Attach this photo to the chat?")
+                .setMessage(zh ? "相机返回了取消，但留下了照片文件。丢弃后将删除临时照片。" :
+                        "The camera reported cancellation but left a photo file. Discard deletes the temporary photo.")
+                .setNegativeButton(zh ? "丢弃" : "Discard", (dialog, which) -> decide(false))
+                .setPositiveButton(zh ? "添加到聊天" : "Attach", (dialog, which) -> decide(true))
+                .setOnCancelListener(dialog -> decide(false))
+                .show();
+    }
+
+    private void decide(boolean attach) {
+        if (!reviewing || isFinishing()) return;
+        reviewing = false;
+        if (!attach) { fail(camera_review_drop); return; }
+        note(camera_review_accept);
+        copy(null);
+    }
+
+    private void copy(Bitmap fallback) {
+        job = new CopyJob(image, target, fallback);
         job.attach(this);
         new Thread(job, "CameraReturn").start();
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void finish() {
+        super.finish();
+        if (Build.VERSION.SDK_INT < 34) overridePendingTransition(0, 0);
     }
 
     private void revoke() {
@@ -136,11 +206,14 @@ public final class CameraCaptureActivity extends Activity {
         super.onSaveInstanceState(state);
         if (image != null) state.putString("photo",image.getName());
         state.putBoolean("copying",job != null);
+        state.putBoolean("reviewing",reviewing);
     }
 
     @Override public Object onRetainNonConfigurationInstance() { return job; }
 
     @Override protected void onDestroy() {
+        reviewing = false;
+        if (review != null) review.dismiss();
         if (job != null) job.detach(this);
         if (isFinishing()) {
             revoke();
@@ -154,30 +227,45 @@ public final class CameraCaptureActivity extends Activity {
         final File image;
         final ICameraTarget target;
         private CameraCaptureActivity owner;
-        private Boolean saved;
-        CopyJob(File file, ICameraTarget target) { this.image = file; this.target = target; }
+        private final Bitmap fallback;
+        private ShareLaunch.Stage outcome;
+        CopyJob(File file, ICameraTarget target, Bitmap fallback) {
+            this.image = file;
+            this.target = target;
+            this.fallback = fallback;
+        }
         void detach(CameraCaptureActivity activity) { if (owner == activity) owner = null; }
         void attach(CameraCaptureActivity activity) { owner = activity; deliver(); }
         void deliver() {
-            if (owner == null || saved == null || owner.isFinishing()) return;
-            owner.note(saved ? camera_saved : camera_copy_failed);
-            if (saved) owner.setResult(RESULT_OK);
+            if (owner == null || outcome == null || owner.isFinishing()) return;
+            owner.note(outcome);
+            if (outcome == camera_saved) owner.setResult(RESULT_OK, new Intent());
             owner.finish();
             owner = null;
         }
-        public void run() {
-            boolean ok = false;
-            try (ParcelFileDescriptor in = ParcelFileDescriptor.open(image, ParcelFileDescriptor.MODE_READ_ONLY)) {
-                BitmapFactory.Options bounds = new BitmapFactory.Options();
-                bounds.inJustDecodeBounds = true;
-                BitmapFactory.decodeFile(image.getAbsolutePath(), bounds);
-                if (bounds.outWidth > 0 && bounds.outHeight > 0) ok = target.save(in);
-            } catch (Exception ignored) {
-            } finally {
-                image.delete();
+        private ShareLaunch.Stage write() throws Exception {
+            if (fallback != null) {
+                try (FileOutputStream out = new FileOutputStream(image)) {
+                    if (!fallback.compress(Bitmap.CompressFormat.JPEG, 95, out)) return camera_invalid_image;
+                }
             }
-            final boolean done = ok;
-            new Handler(Looper.getMainLooper()).post(() -> { saved = done; deliver(); });
+            if (!CaptureCopy.validSize(image.length())) return camera_invalid_image;
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(image.getAbsolutePath(), bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return camera_invalid_image;
+            try (ParcelFileDescriptor in = ParcelFileDescriptor.open(image, ParcelFileDescriptor.MODE_READ_ONLY)) {
+                return target.save(in) ? camera_saved : camera_copy_failed;
+            }
+        }
+
+        public void run() {
+            ShareLaunch.Stage result;
+            try { result = write(); }
+            catch (Exception failure) { result = camera_copy_failed; }
+            finally { image.delete(); }
+            final ShareLaunch.Stage done = result;
+            new Handler(Looper.getMainLooper()).post(() -> { outcome = done; deliver(); });
         }
     }
 }

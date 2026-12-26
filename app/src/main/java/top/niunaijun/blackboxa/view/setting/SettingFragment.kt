@@ -10,6 +10,8 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SwitchPreferenceCompat
+import top.niunaijun.blackbox.core.system.notification.BNotificationManagerService
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.core.system.DaemonService
 import top.niunaijun.blackboxa.R
@@ -24,6 +26,28 @@ class SettingFragment : PreferenceFragmentCompat() {
 
         initGms()
         initBatteryKeepAlive()
+        val ctx = requireContext().applicationContext
+        findPreference<SwitchPreferenceCompat>("separate_messages")?.apply {
+            isVisible = Build.VERSION.SDK_INT >= 26
+            isChecked = BNotificationManagerService.separateMessages(ctx)
+            setOnPreferenceChangeListener { _, enabled ->
+                val saved = BNotificationManagerService.separateMessages(ctx, enabled == true)
+                if (!saved) toast(R.string.notification_pref_failure)
+                saved
+            }
+        }
+        findPreference<Preference>("notification_channels")?.apply {
+            isVisible = Build.VERSION.SDK_INT >= 26
+            setOnPreferenceClickListener {
+                if (Build.VERSION.SDK_INT >= 26) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+                    } catch (_: Exception) { toast(R.string.notification_pref_failure) }
+                }
+                true
+            }
+        }
 
         invalidHideState {
             val rootHidePreference: Preference = findPreference("root_hide")!!

@@ -53,4 +53,9 @@
     <string name="help_title">說明</string>
     <string name="help_version">版本 %1$s（建置編號 %2$d）</string>
     <string name="help_no_browser">無法開啟連結，請長按網址複製。</string>
+    <string name="separate_messages">保護背景訊息</string>
+    <string name="separate_messages_summary">將允許提醒的 Muse 背景聊天訊息單獨分組，避免隨摘要一起消失。靜音和低優先權訊息保留原分組。</string>
+    <string name="notification_channels">通知管道</string>
+    <string name="notification_channels_summary">在系統設定中檢查各管道的聲音和提醒方式</string>
+    <string name="notification_pref_failure">無法套用設定</string>
 </resources>

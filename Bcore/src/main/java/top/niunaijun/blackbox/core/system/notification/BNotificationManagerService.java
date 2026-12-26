@@ -205,9 +205,9 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
 
     // Android uses the host package and group for summary cancellation. Tags
     // alone cannot keep one profile's summary from dismissing another's children.
-    private static boolean scopeGroup(Notification n, String pkg, int user) {
+    private static boolean scopeGroup(Notification n, String pkg, int user, String independentKey) {
         if (Build.VERSION.SDK_INT < 21 || n.getGroup() == null) return true;
-        String key = NotificationRoute.tag(pkg,user,n.getGroup());
+        String key = independentKey != null ? independentKey : NotificationRoute.tag(pkg,user,n.getGroup());
         try {
             java.lang.reflect.Field field = Notification.class.getDeclaredField("mGroupKey");
             field.setAccessible(true);
@@ -216,6 +216,47 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
             return false;
         }
+    }
+
+    // The manager and the notification service are different processes.
+    // A single app-private marker provides an immediate, reversible opt-out.
+    private static java.io.File groupingPreference(android.content.Context context) {
+        return new java.io.File(context.getNoBackupFilesDir(),"keep-original-message-groups");
+    }
+
+    public static boolean separateMessages(android.content.Context context) {
+        try { return !groupingPreference(context).exists(); }
+        catch (RuntimeException unavailable) { return false; }
+    }
+
+    public static boolean separateMessages(android.content.Context context, boolean enable) {
+        try {
+            java.io.File marker = groupingPreference(context);
+            if (enable) marker.delete(); else marker.createNewFile();
+            return marker.exists() != enable;
+        } catch (java.io.IOException | RuntimeException unavailable) { return false; }
+    }
+
+    // Do not move explicitly silent children: changing their group could leave them
+    // without the summary they depend on for an alert. Keep the original tag/id,
+    // channel, timeout, ONLY_ALERT_ONCE, intents and all explicit cancellation paths.
+    @TargetApi(26)
+    private static String separateKey(Notification n, NotificationChecks.Submission post,
+                                      NotificationChecks.Submission previous, String pkg,
+                                      int user, String key, int id) {
+        if (!"com.facebook.aura".equals(pkg) || (!post.stopped && (previous == null || !previous.separated))
+                || post.importance < NotificationManager.IMPORTANCE_DEFAULT || post.quiet
+                || !Notification.CATEGORY_MESSAGE.equals(n.category)
+                || (n.flags & (Notification.FLAG_GROUP_SUMMARY | Notification.FLAG_ONGOING_EVENT |
+                    Notification.FLAG_FOREGROUND_SERVICE | Notification.FLAG_NO_CLEAR)) != 0
+                || n.getGroupAlertBehavior() == Notification.GROUP_ALERT_SUMMARY) return null;
+        if (!separateMessages(BlackBoxCore.getContext())) {
+            post.snapshot(user,Event.message_separation_off);
+            return null;
+        }
+        // Disjoint from the hash-only namespace of normal groups. One stable
+        // group per row also prevents Android's automatic ungrouped bundling.
+        return key + ":message:" + id;
     }
 
     @Override
@@ -240,15 +281,23 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         }
         try {
             String key = NotificationRoute.tag(pkg, userId, tag);
-            if (Build.VERSION.SDK_INT >= 21 && notification.getGroup() != null)
-                observation.snapshot(userId,scopeGroup(notification,pkg,userId) ? Event.group_scoped : Event.group_scope_failed);
+            NotificationRecord state = getNotificationRecord(pkg, userId);
+            Pair<String,Integer> row = Pair.create(key,id);
+            if (Build.VERSION.SDK_INT >= 21 && group != null) {
+                String separate = Build.VERSION.SDK_INT >= 26 ? separateKey(notification,observation,
+                        state.timing.get(row),pkg,userId,key,id) : null;
+                boolean scoped = scopeGroup(notification,pkg,userId,separate);
+                observation.snapshot(userId,scoped ? Event.group_scoped : Event.group_scope_failed);
+                if (scoped && separate != null) {
+                    observation.separated = true;
+                    observation.snapshot(userId,Event.message_separated);
+                }
+            }
             if (Build.VERSION.SDK_INT >= 26 && notification.getTimeoutAfter() > 0 && notification.getTimeoutAfter() <= 10000)
                 observation.snapshot(userId,Event.post_timeout_short);
             if (Build.VERSION.SDK_INT >= 26) alertPolicy(notification,observation,userId);
             sanitizeSmallIcon(notification);
             mRealNotificationManager.notify(key, id, notification);
-            NotificationRecord state = getNotificationRecord(pkg, userId);
-            Pair<String,Integer> row = Pair.create(key,id);
             state.names.remove(row);
             if ((tag == null || tag.length() <= 1024) && (group == null || group.length() <= 1024)) {
                 state.names.put(row,Pair.create(tag,group));
@@ -279,6 +328,7 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                 request.snapshot(user,Event.post_alert_once);
             if (n.getGroup() == null) return;
             boolean summary = (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
+            request.snapshot(user,summary ? Event.group_summary : Event.group_child);
             if (n.getGroupAlertBehavior() == (summary ? Notification.GROUP_ALERT_CHILDREN : Notification.GROUP_ALERT_SUMMARY))
                 request.snapshot(user,Event.group_alert_suppressed);
         } catch (RuntimeException | LinkageError ignored) { }
@@ -305,15 +355,17 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             if (observation.importance == NotificationManager.IMPORTANCE_NONE ||
                     groupBlocked(channel)) { record(Event.channel_blocked,userId); return false; }
             try {
-                if (channel.getSound() == null && !channel.shouldVibrate())
-                    observation.snapshot(userId,Event.channel_quiet);
-            } catch (RuntimeException | LinkageError ignored) { }
+                observation.quiet = channel.getSound() == null && !channel.shouldVibrate();
+                if (observation.quiet) observation.snapshot(userId,Event.channel_quiet);
+            } catch (RuntimeException | LinkageError ignored) { observation.quiet = true; }
             if (fields._check_mChannelId() == null) { record(Event.channel_failed,userId); return false; }
             fields._set_mChannelId(id);
             if (!id.equals(notification.getChannelId())) { record(Event.channel_failed,userId); return false; }
         }
+        // This key is supplied by the guest, never a pre-scoped channel group.
+        // Preserve ordinary legacy keys but distinguish "x" from "x@black-group-0".
         if (fields._check_mGroupKey() != null && fields.mGroupKey() != null)
-            fields._set_mGroupKey(getBlackGroupId(fields.mGroupKey(), userId));
+            fields._set_mGroupKey(fields.mGroupKey() + GROUP_BLACK + userId);
         return true;
     }
 

@@ -15,7 +15,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** Only ordinary, implicit article links may bypass a catch-all virtual viewer. */
+/** Route eligible implicit links without letting a virtual viewer swallow them. */
 public final class WebRoute {
     private WebRoute() {}
 
@@ -52,6 +52,18 @@ public final class WebRoute {
     private static final Pattern TITLE = Pattern.compile(
             "^/(?:articles?|news|blog|posts?)/[a-z0-9]+(?:-[a-z0-9]+)+/?$");
 
+    // Device sign-in opens a web page. Never forward arbitrary login flows,
+    // callback parameters, encoded separators, fragments, ports or lookalike hosts.
+    private static final Pattern DEVICE_PATH = Pattern.compile(
+            "/(?:a/[A-Za-z0-9_-]{1,256}|admin/machines(?:/[A-Za-z0-9_-]{1,256})?)/?");
+
+    private static boolean devicePage(URI uri) {
+        return "https".equalsIgnoreCase(uri.getScheme()) &&
+                "login.tailscale.com".equalsIgnoreCase(uri.getRawAuthority()) &&
+                uri.getRawQuery() == null && uri.getRawFragment() == null &&
+                DEVICE_PATH.matcher(uri.getRawPath()).matches();
+    }
+
     private static Stage exclude(Intent intent, String type, int requestCode) {
         if (requestCode != -1) return Stage.web_result;
         if (type != null) return Stage.web_type;
@@ -73,6 +85,7 @@ public final class WebRoute {
         for (String domain : INTERNAL) {
             if (host.equals(domain) || host.endsWith("." + domain)) return Stage.web_internal;
         }
+        if (devicePage(uri)) return null;
         String decoded = uri.getSchemeSpecificPart() + "#" + uri.getFragment();
         if (decoded.indexOf('%') >= 0 || decoded.indexOf('\\') >= 0) return Stage.web_encoding;
         String path = uri.getRawPath().toLowerCase(Locale.ROOT);
@@ -143,11 +156,12 @@ public final class WebRoute {
     public static boolean preferSystem(Intent intent, ResolveInfo match) {
         try {
             URI uri = URI.create(intent.getDataString());
+            if (devicePage(uri)) return true;
             if (publicPost(uri)) {
                 ShareLaunch.webReason(intent,Stage.web_public_post);
                 return true;
             }
-            // Only eligible implicit articles reach this method. An empty
+            // Only eligible implicit links reach this method. An empty
             // resolution from another profile cannot supply a component.
             if (match == null || match.activityInfo == null || match.activityInfo.packageName == null ||
                     match.activityInfo.packageName.isEmpty() || match.activityInfo.name == null ||

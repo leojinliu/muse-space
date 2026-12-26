@@ -1200,6 +1200,7 @@ public class BActivityThread extends IBActivityThread.Stub {
 
                 mReceiver = (BroadcastReceiver) classLoader.loadClass(activityInfo.name).newInstance();
                 BRBroadcastReceiver.get(mReceiver).setPendingResult(pendingResult);
+                NotificationChecks.reply(intent);
                 NotificationChecks.delivery(intent.getAction(),false);
                 mReceiver.onReceive(baseContext, intent);
                 if (NotificationChecks.isPush(intent.getAction()))

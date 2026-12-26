@@ -32,7 +32,7 @@ final class NotificationPresence {
     }
 
     // Called under the same server monitor as enqueue/cancel/clear. Limit queued work
-    // to one initial batch, a missing-row retry and one retention sample per row. Never capture a Notification.
+    // to one initial batch, a missing-row retry and up to two retention samples per row. Never capture a Notification.
     void schedule(Object lock, NotificationManager manager, NotificationRecord state,
                   Pair<String,Integer> key, NotificationChecks.Submission request, int user) {
         try {
@@ -84,8 +84,8 @@ final class NotificationPresence {
         // and explicit cancels invalidate the old observation, even during IPC.
         if (!seen.isEmpty()) {
             try {
-                worker.schedule(() -> retained(lock,manager,seen),finalCheck ? 5000 : 8500,TimeUnit.MILLISECONDS);
-            } catch (RuntimeException ignored) { retained(lock,null,seen); }
+                worker.schedule(() -> retained(lock,manager,seen,false),finalCheck ? 5000 : 8500,TimeUnit.MILLISECONDS);
+            } catch (RuntimeException ignored) { retained(lock,null,seen,false); }
         }
         if (missing.isEmpty()) return;
         try {
@@ -101,7 +101,7 @@ final class NotificationPresence {
     }
 
     private void retained(Object lock, NotificationManager manager,
-                          LinkedHashMap<Pair<String,Integer>,Probe> seen) {
+                          LinkedHashMap<Pair<String,Integer>,Probe> seen, boolean last) {
         synchronized (lock) {
             seen.entrySet().removeIf(e -> e.getValue().state.timing.get(e.getKey()) != e.getValue().request);
         }
@@ -109,15 +109,27 @@ final class NotificationPresence {
         StatusBarNotification[] rows = null;
         try { if (manager != null) rows = manager.getActiveNotifications(); }
         catch (RuntimeException | LinkageError ignored) { }
+        LinkedHashMap<Pair<String,Integer>,Probe> follow = new LinkedHashMap<>();
         synchronized (lock) {
             for (java.util.Map.Entry<Pair<String,Integer>,Probe> entry : seen.entrySet()) {
                 Pair<String,Integer> key = entry.getKey();
                 Probe probe = entry.getValue();
                 if (probe.state.timing.get(key) != probe.request) continue;
                 Event result = presence(rows,key.first,key.second);
-                probe.request.snapshot(probe.user, result == Event.active ? Event.row_still_active :
-                        result == Event.not_active ? Event.row_disappeared : Event.row_recheck_unavailable);
+                if (last) {
+                    probe.request.snapshot(probe.user,result == Event.active ? Event.row_present_30s :
+                            result == Event.not_active ? Event.row_missing_30s : Event.row_unknown_30s);
+                } else {
+                    probe.request.snapshot(probe.user, result == Event.active ? Event.row_still_active :
+                            result == Event.not_active ? Event.row_disappeared : Event.row_recheck_unavailable);
+                    if (probe.request.stopped && result == Event.active) follow.put(key,probe);
+                }
             }
+        }
+        // One more passive sample only for stopped posts still present near 10s.
+        if (!follow.isEmpty()) {
+            try { worker.schedule(() -> retained(lock,manager,follow,true),20,TimeUnit.SECONDS); }
+            catch (RuntimeException rejected) { retained(lock,null,follow,true); }
         }
     }
 

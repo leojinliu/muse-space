@@ -6,7 +6,45 @@ import subprocess
 root = Path(__file__).resolve().parents[1]
 b = root/'Bcore/src/main/java/top/niunaijun/blackbox'
 pkg = 'top.niunaijun.blackbox.'
+providers = 'fake/service/context/providers/'
 stubs = {
+'android.os.IInterface':'interface IInterface {}',
+'black.android.content.BRAttributionSource':'class BRAttributionSource {}',
+pkg+'utils.compat.ContextCompat':'class ContextCompat {}',
+pkg+'utils.Slog':'class Slog {public static void w(String t,String s){} public static void d(String t,String s){}}',
+pkg+'fake.hook.ClassInvocationStub':'''abstract class ClassInvocationStub implements java.lang.reflect.InvocationHandler {
+ protected abstract Object getWho();
+ protected abstract void inject(Object base,Object proxy);
+ protected abstract void onBindMethod();
+ public abstract boolean isBadEnv();
+ public void injectHook(){}
+ public Object getProxyInvocation(){
+   Object base=getWho();
+   return java.lang.reflect.Proxy.newProxyInstance(base.getClass().getClassLoader(),base.getClass().getInterfaces(),this);
+ }
+}''',
+'android.content.CaptureProvider':'''interface CaptureProvider extends android.os.IInterface {
+ android.os.ParcelFileDescriptor openAssetFile(Object attribution,android.net.Uri uri,String mode,Object cancel);
+ String openFile(String pkg,String tag,android.net.Uri uri,String mode,Object cancel);
+ String openTypedAssetFile(Object attribution,android.net.Uri uri,String mime,android.os.Bundle options,Object cancel);
+}''',
+'android.content.PhotoFiles':'''class PhotoFiles implements CaptureProvider {
+ public static final CaptureProvider proxy=(CaptureProvider)new top.niunaijun.blackbox.fake.service.context.providers.ContentProviderStub().wrapper(new PhotoFiles(),"host");
+ public android.os.ParcelFileDescriptor openAssetFile(Object attribution,android.net.Uri uri,String mode,Object cancel) {
+   if(!"rw".equals(mode)) {
+     System.err.println("Provider rejected mode: "+mode);
+     throw new IllegalArgumentException("invalid file mode");
+   }
+   Context.opened++;
+   return Context.missingProvider?null:new android.os.ParcelFileDescriptor();
+ }
+ public String openFile(String pkg,String tag,android.net.Uri uri,String mode,Object cancel) {
+   return pkg+"|"+tag+"|"+mode;
+ }
+ public String openTypedAssetFile(Object attribution,android.net.Uri uri,String mime,android.os.Bundle options,Object cancel) {
+   return mime;
+ }
+}''',
 'android.Manifest': 'class Manifest {public static class permission {public static String CAMERA="camera";}}',
 'android.provider.MediaStore':'class MediaStore {public static String ACTION_IMAGE_CAPTURE="android.media.action.IMAGE_CAPTURE",EXTRA_OUTPUT="output";}',
 'android.os.Build':'class Build {public static class VERSION {public static int SDK_INT=37;}}',
@@ -39,9 +77,9 @@ stubs = {
 'android.content.pm.ProviderInfo':'class ProviderInfo {public String authority="guest.images",packageName="com.facebook.aura";public boolean grantUriPermissions=true,exported;}',
 'android.content.Context':'''class Context {
  public java.io.File getCacheDir(){return new java.io.File(".");}public String getPackageName(){return "host";}
- public Context getContentResolver(){return this;} public static int opened;
+ public Context getContentResolver(){return this;} public static int opened;public static boolean missingProvider;
  public android.os.ParcelFileDescriptor openFileDescriptor(android.net.Uri uri,String mode){
-  assert uri.getAuthority().equals("guest.images") && mode.equals("rw");opened++;return new android.os.ParcelFileDescriptor();}
+  assert uri.getAuthority().equals("guest.images") && mode.equals("rw");return PhotoFiles.proxy.openAssetFile(new Object(),uri,mode,null);}
 }''',
 'android.content.ClipData':'''class ClipData {
  public android.net.Uri uri; public int count=1; public int getItemCount(){return count;}
@@ -52,7 +90,7 @@ stubs = {
 'android.content.Intent':'''class Intent {
  public String action,component,pkg; public int flags; public ClipData clip;
  public android.os.Bundle e=new android.os.Bundle();
- public static final int FLAG_GRANT_READ_URI_PERMISSION=1,FLAG_GRANT_WRITE_URI_PERMISSION=2;
+ public static final int FLAG_GRANT_READ_URI_PERMISSION=1,FLAG_GRANT_WRITE_URI_PERMISSION=2,FLAG_ACTIVITY_NO_ANIMATION=0x10000;
  public Intent(){}public Intent(String a){action=a;}public String getAction(){return action;}
  public String getComponent(){return component;} public String getPackage(){return pkg;}
  public Object getSelector(){return null;}public Object getData(){return null;} public String getType(){return null;}
@@ -63,7 +101,34 @@ stubs = {
  public boolean hasExtra(String k){return e.containsKey(k);}public Intent putExtra(String k,Object v){e.put(k,v);return this;}
  public Object getParcelableExtra(String k){return e.get(k);}public int getIntExtra(String k,int d){return e.getInt(k);}
 }''',
-'android.graphics.Bitmap':'class Bitmap {}',
+'android.graphics.Bitmap':'''class Bitmap {
+ public enum CompressFormat {JPEG}
+ public boolean recycled,broken;public int width=48;
+ public int getWidth(){return width;} public int getHeight(){return 48;} public boolean isRecycled(){return recycled;}
+ public boolean compress(CompressFormat format,int quality,java.io.OutputStream out) throws java.io.IOException {
+  assert format==CompressFormat.JPEG && quality==95;
+  if(broken)return false;out.write(new byte[]{1,2,3});return true;
+ }
+}''',
+'android.content.DialogInterface':'''interface DialogInterface {
+ interface OnClickListener {void onClick(DialogInterface d,int which);}
+ interface OnCancelListener {void onCancel(DialogInterface d);}
+}''',
+'android.app.AlertDialog':'''class AlertDialog implements android.content.DialogInterface {
+ public static AlertDialog last; public OnClickListener yes,no; public OnCancelListener cancel;
+ public boolean dismissed;
+ public void dismiss(){dismissed=true;}
+ public static class Builder {
+  private final AlertDialog d=new AlertDialog();
+  public Builder(Activity a){}
+  public Builder setTitle(CharSequence title){return this;}
+  public Builder setMessage(CharSequence msg){return this;}
+  public Builder setNegativeButton(CharSequence label,OnClickListener l){d.no=l;return this;}
+  public Builder setPositiveButton(CharSequence label,OnClickListener l){d.yes=l;return this;}
+  public Builder setOnCancelListener(OnCancelListener l){d.cancel=l;return this;}
+  public AlertDialog show(){return last=d;}
+ }
+}''',
 'android.graphics.BitmapFactory':'''class BitmapFactory {
  public static class Options {public boolean inJustDecodeBounds;public int outWidth,outHeight;}
  public static boolean valid=true;
@@ -73,6 +138,18 @@ stubs = {
  public static final int RESULT_CANCELED=0,RESULT_OK=-1;
  public android.content.Intent intent,sent,reply;public int permission,requests,code,starts,revokes;
  public boolean missing;public volatile boolean finished;
+ public static final int OVERRIDE_TRANSITION_OPEN=0,OVERRIDE_TRANSITION_CLOSE=1;
+ public int noMotion,legacy;
+ public void overrideActivityTransition(int kind,int enter,int exit) {
+  assert android.os.Build.VERSION.SDK_INT>=34 && enter==0 && exit==0;
+  assert !finished && starts==0 && requests==0 && (kind==0 || kind==1);
+  assert (noMotion & (1<<kind))==0;
+  noMotion |= 1<<kind;
+ }
+ public void overridePendingTransition(int enter,int exit) {
+  assert android.os.Build.VERSION.SDK_INT<34 && enter==0 && exit==0 && finished;
+  legacy++;
+ }
  public void onCreate(android.os.Bundle state){}public void onDestroy(){}public void onSaveInstanceState(android.os.Bundle state){}
  public void onActivityResult(int r,int s,android.content.Intent i){}public Object getLastNonConfigurationInstance(){return null;}
  public Object onRetainNonConfigurationInstance(){return null;}
@@ -86,7 +163,7 @@ stubs = {
   assert r==21; starts++;if(missing)throw new android.content.ActivityNotFoundException();sent=i;}
 }'''.replace('public void onCreate','protected void onCreate').replace('public void onDestroy','protected void onDestroy').replace('public void onSave','protected void onSave').replace('public void onActivityResult','protected void onActivityResult'),
 pkg+'utils.compat.BuildCompat':'class BuildCompat {public static boolean isR(){return true;}}',
-pkg+'BlackBoxCore':'class BlackBoxCore {public static String getHostPkg(){return "host";}}',
+pkg+'BlackBoxCore':'class BlackBoxCore {public static int getHostUid(){return 1234;} public static String getHostPkg(){return "host";}}',
 pkg+'app.BActivityThread':'''class BActivityThread {
  public static int user=1; public static String pkg="com.facebook.aura"; public static String getAppPackageName(){return pkg;}
  public static int getUserId(){return user;}public static android.content.Context getApplication(){return new android.content.Context();}
@@ -103,7 +180,7 @@ pkg+'ICameraTarget':'''interface ICameraTarget {boolean save(android.os.ParcelFi
 pkg+'ShareLaunch':'''class ShareLaunch {
  static int cameraOwner(){return 5;} static int cameraAttempt(){return 4;}
  enum Stage {'''+(b/'ShareLaunch.java').read_text().split('enum Stage {',1)[1].split('}',1)[0]+'''}
- static Stage last;static void record(Stage s,int p,int n){assert p==5&&n==4;last=s;}
+ static java.util.List<Stage> events=new java.util.ArrayList<>();static Stage last;static void record(Stage s,int p,int n){assert p==5&&n==4;events.add(s);last=s;}
 }''',
 }
 with TemporaryDirectory() as tmp:
@@ -111,6 +188,6 @@ with TemporaryDirectory() as tmp:
  for k,body in stubs.items():
     prefix,name=k.rsplit('.',1)
     (t/(name+'.java')).write_text('package '+prefix+'; public '+body)
- sources=[b/(name+'.java') for name in ['CameraRoute','CameraCaptureActivity','CaptureCopy','utils/compat/StartActivityCompat']]
+ sources=[b/(name+'.java') for name in ['CameraRoute','CameraCaptureActivity','CaptureCopy','utils/compat/StartActivityCompat',providers+'ContentProviderStub',providers+'BContentProvider','utils/AttributionSourceUtils']]
  subprocess.run(['javac','-sourcepath','','-d',t,*sources,*t.glob('*.java'),root/'tests/CameraTest.java'],cwd=t,check=True)
  subprocess.run(['java','-ea','-cp',t,pkg+'CameraTest'],cwd=t,check=True,timeout=20)

@@ -529,6 +529,7 @@ stubs = {
  public java.util.Map<String,String> extras=new java.util.HashMap<>();
  public Intent putExtra(String k,String v){extras.put(k,v);return this;}
  public String getStringExtra(String k){return extras.get(k);}
+ public boolean hasExtra(String k){return extras.containsKey(k);}
  public int getIntExtra(String k,int fallback){return k.equals("userId")?uid:fallback;}
  public String getDataString(){return uri;}
  public android.os.Bundle getExtras(){return null;}

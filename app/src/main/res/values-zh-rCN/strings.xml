@@ -53,4 +53,9 @@
     <string name="help_title">帮助</string>
     <string name="help_version">版本 %1$s（构建号 %2$d）</string>
     <string name="help_no_browser">无法打开链接，请长按地址复制。</string>
+    <string name="separate_messages">保护后台消息</string>
+    <string name="separate_messages_summary">将允许提醒的 Muse 后台聊天消息单独分组，避免随摘要一起消失。静音和低优先级消息保留原分组。</string>
+    <string name="notification_channels">通知渠道</string>
+    <string name="notification_channels_summary">在系统设置中检查各渠道的声音和提醒方式</string>
+    <string name="notification_pref_failure">未能应用设置</string>
 </resources>

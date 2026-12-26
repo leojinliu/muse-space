@@ -74,6 +74,7 @@ pkg+'core.system.notification.NotificationChecks':'''class NotificationChecks {
  public static void client(Client e){last=e;history+=e.name()+" ";if(e==Client.gms_bind_setup_slow)slowSetup++;if(e==Client.gms_bind_call_slow)slowCall++;}
  public static boolean registration(String a,String p){return a.equals("register");}
  public static boolean isPush(String a){return false;}
+ public static void reply(android.content.Intent i){}
  public static void delivery(String a,boolean s){}
 }''',
 }

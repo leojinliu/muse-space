@@ -55,6 +55,9 @@ stubs={
  public String getGroup(){return mGroupKey;}
  public long getTimeoutAfter(){return 0;}
  public int flags,behavior;
+ public String category;
+ public static final String CATEGORY_MESSAGE="msg";
+ public static final int FLAG_ONGOING_EVENT=2, FLAG_FOREGROUND_SERVICE=64, FLAG_NO_CLEAR=32;
  public static final int FLAG_GROUP_SUMMARY=512, FLAG_ONLY_ALERT_ONCE=8, GROUP_ALERT_CHILDREN=2, GROUP_ALERT_SUMMARY=1;
  public int getGroupAlertBehavior(){return behavior;}
  public int icon;
@@ -73,13 +76,17 @@ stubs={
 'android.app.NotificationChannelGroup':'class NotificationChannelGroup {public String id;public String getId(){return id;}public boolean isBlocked(){return true;}}',
 'android.service.notification.StatusBarNotification':'record StatusBarNotification(String getPackageName,String getOpPkg,int getId,String getTag,int uid,int pid,int score,Notification getNotification,int getUser,long getPostTime){public StatusBarNotification(String tag,int id){this("host","host",id,tag,1,0,0,null,0,42L);}}',
 'android.app.NotificationManager':'''class NotificationManager {
- public static int IMPORTANCE_NONE=0, IMPORTANCE_HIGH=4;
+ public static int IMPORTANCE_NONE=0, IMPORTANCE_DEFAULT=3, IMPORTANCE_HIGH=4;
  public boolean enabled=true, bad, noSnapshot;
  public final java.util.Map<String,NotificationChannel> channels=new java.util.HashMap<>();
  public final java.util.Map<android.service.notification.StatusBarNotification,Notification> rows=new java.util.HashMap<>();
  public boolean areNotificationsEnabled(){return enabled;}
  public void notify(String tag,int id,Notification n){if(bad)throw new IllegalStateException("secret");rows.put(new android.service.notification.StatusBarNotification(tag,id),n);}
- public void cancel(String tag,int id){rows.remove(new android.service.notification.StatusBarNotification(tag,id));}
+ public void cancel(String tag,int id){
+  var old=rows.remove(new android.service.notification.StatusBarNotification(tag,id));
+  if(old!=null && old.mGroupKey!=null && (old.flags & Notification.FLAG_GROUP_SUMMARY)!=0)
+    rows.values().removeIf(x->old.mGroupKey.equals(x.mGroupKey));
+ }
  public android.service.notification.StatusBarNotification[] getActiveNotifications(){
   if(noSnapshot)throw new IllegalStateException();
   var result = new ArrayList<android.service.notification.StatusBarNotification>();
@@ -103,6 +110,7 @@ stubs={
 }''',
 'android.content.ComponentName':'record ComponentName(String getPackageName,String getClassName){}',
 'android.content.Intent':'''class Intent {public Intent(String s){}public ComponentName cmp;
+ public String getAction(){return null;} public boolean hasExtra(String k){throw new AssertionError();}
  public void setComponent(ComponentName n){cmp=n;} public void setIdentifier(String s){}
  public void putExtra(String k,int i){}}''',
 'android.content.ServiceConnection':'''interface ServiceConnection {void onServiceConnected(ComponentName c,android.os.IBinder b);
@@ -169,7 +177,7 @@ for name in ('Notification','NotificationChannel','NotificationChannelGroup'):
  stubs['black.android.app.'+ctx]='class '+ctx+' { public '+name+''' n;
  public String mId(){return n.id;} public void _set_mId(String s){n.id=s;}
  public Object _check_mChannelId(){return this;}public void _set_mChannelId(String s){n.id=s;}
- public Object _check_mGroupKey(){return null;} public String mGroupKey(){return null;} public void _set_mGroupKey(String g){}
+ public Object _check_mGroupKey(){return this;} public String mGroupKey(){return ((Notification)(Object)n).mGroupKey;} public void _set_mGroupKey(String g){((Notification)(Object)n).mGroupKey=g;}
  public List<NotificationChannel> mChannels(){return null;} }'''
  key='BR'+ctx[:-7]
  stubs['black.android.app.'+key]='class '+key+' {public static '+ctx+' get('+name+' n){var c=new '+ctx+'();c.n=n;return c;}}'

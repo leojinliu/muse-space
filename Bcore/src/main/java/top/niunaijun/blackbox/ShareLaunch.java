@@ -39,7 +39,11 @@ public final class ShareLaunch {
         web_non_browser, web_default_only, web_both_required, web_no_match, web_browser_retry,
         camera_request, camera_original, camera_bridge, camera_permission, camera_denied,
         camera_dispatched, camera_unavailable, camera_failed, camera_cancelled,
-        camera_empty, camera_copy_failed, camera_saved, camera_preview
+        camera_empty, camera_copy_failed, camera_saved, camera_preview,
+        camera_output_request, camera_preview_request, camera_result_ok,
+        camera_review_file, camera_review_accept, camera_review_drop,
+        camera_bitmap_only, camera_invalid_image, camera_target_unavailable,
+        camera_target_unsafe, camera_write_failed, camera_target_changed
     }
 
     private static boolean implicit(Intent intent) {
