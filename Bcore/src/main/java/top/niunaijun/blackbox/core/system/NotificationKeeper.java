@@ -35,6 +35,8 @@ final class NotificationKeeper {
     private final ExecutorService workers;
     private final Map<Integer,Attempt> running = new HashMap<>();
     private final Set<Integer> stopped = new HashSet<>();
+    private final Map<Integer,GmsAttempt> gms = new HashMap<>();
+    private static final String GMS = "com.google.android.gms";
     // Keep the 1.3.12 interval between background initializations. Never sleep
     // on the scheduler or delay a foreground resume behind an idle profile.
     private static final long GAP_MS = 600;
@@ -157,7 +159,7 @@ final class NotificationKeeper {
                 if (closed || stopped.contains(user) || running.get(user) != old) return;
                 if (old != null && !old.bound && !old.notStarted()) return;
                 int failures = old != null && old.notStarted() ? old.failures : 0;
-                if (old != null) old.detach();
+                if (old != null) { stopGms(user); old.detach(); }
                 next = new Attempt(info,failures);
                 next.started = true;
                 running.put(user,next);
@@ -175,6 +177,7 @@ final class NotificationKeeper {
 
     synchronized void stop(int user) {
         stopped.add(user);
+        stopGms(user);
         Attempt a = running.remove(user);
         if (a != null) a.detach();
     }
@@ -184,6 +187,8 @@ final class NotificationKeeper {
         if (scan != null) scan.cancel(false);
         if (slow != null) slow.cancel(false);
         if (wake != null) wake.cancel(false);
+        for (GmsAttempt a : gms.values()) a.detach();
+        gms.clear();
         waiting.clear();
         initializing = null;
         for (Attempt a : running.values()) a.detach();
@@ -279,6 +284,7 @@ final class NotificationKeeper {
                 pending.cancel(false);
                 NotificationChecks.process(Event.bound,info.id,process.diagnosticNumber);
                 queueSample();
+                startGms(this);
                 try { workers.execute(() -> PushReceiver.inspect(process)); }
                 catch (java.util.concurrent.RejectedExecutionException ignored) {}
             }
@@ -318,6 +324,7 @@ final class NotificationKeeper {
             synchronized (NotificationKeeper.this) {
                 if (!current()) return;
                 running.remove(info.id);
+                stopGms(info.id);
                 NotificationChecks.record(event,info.id);
                 detach();
                 int count=bound && SystemClock.elapsedRealtime()-since>=60000 ? 0 : failures;
@@ -330,4 +337,110 @@ final class NotificationKeeper {
             }
         }
     }
+    // A GMS lease exists only while the matching Muse lease is confirmed.
+    private void startGms(Attempt owner) {
+        if (!owner.current() || !owner.bound || gms.containsKey(owner.info.id)) return;
+        try {
+            if (!BPackageManagerService.get().isInstalled(GMS, owner.info.id)) return;
+        } catch (RuntimeException | LinkageError unavailable) { return; }
+        scheduleGms(owner, 0, 0);
+    }
+
+    private void scheduleGms(Attempt owner, int failures, int delay) {
+        GmsAttempt a = new GmsAttempt(owner, failures);
+        gms.put(owner.info.id, a);
+        a.pending = timer.schedule(() -> {
+            synchronized (NotificationKeeper.this) {
+                if (!a.current()) return;
+                try { workers.execute(a::begin); }
+                catch (java.util.concurrent.RejectedExecutionException ignored) {}
+            }
+        }, delay, TimeUnit.SECONDS);
+    }
+
+    private void stopGms(int user) {
+        GmsAttempt a = gms.remove(user);
+        if (a != null) a.detach();
+    }
+
+    private final class GmsAttempt implements ServiceConnection {
+        final Attempt owner;
+        final int failures;
+        ProcessRecord process;
+        ComponentName expected;
+        ScheduledFuture<?> pending;
+        GuestWatch death;
+        boolean registered, bound;
+        long since;
+
+        GmsAttempt(Attempt owner, int failures) { this.owner = owner; this.failures = failures; }
+        boolean current() {
+            return !closed && !stopped.contains(owner.info.id) && owner.current() && owner.bound
+                    && gms.get(owner.info.id) == this;
+        }
+        void begin() {
+            try {
+                synchronized (NotificationKeeper.this) { if (!current()) return; }
+                if (!installed(owner.info) || !BPackageManagerService.get().isInstalled(GMS, owner.info.id)) {
+                    fail(); return;
+                }
+                ProcessRecord p = BProcessManagerService.get().startProcessLocked(GMS, GMS, owner.info.id, -1, -1);
+                if (p == null || p.userId != owner.info.id || !GMS.equals(p.getPackageName()) ||
+                        !GMS.equals(p.processName) || !owner.live(p)) { fail(); return; }
+                synchronized (NotificationKeeper.this) { if (!current()) return; }
+                p.bActivityThread.bindApplication();
+                if (!installed(owner.info) || !BPackageManagerService.get().isInstalled(GMS, owner.info.id) ||
+                        !owner.live(p) || BProcessManagerService.get().findProcessRecord(GMS, GMS, owner.info.id) != p) {
+                    fail(); return;
+                }
+                Intent intent = new Intent(ProxyService.ACTION_KEEP_ALIVE);
+                ComponentName component = new ComponentName(BlackBoxCore.getHostPkg(), ProxyManifest.getProxyService(p.bpid));
+                intent.setComponent(component);
+                intent.putExtra("keep_user", owner.info.id);
+                intent.putExtra("keep_slot", p.bpid);
+                if (Build.VERSION.SDK_INT >= 29) intent.setIdentifier(UUID.randomUUID().toString());
+                synchronized (NotificationKeeper.this) {
+                    if (!current()) return;
+                    process = p; expected = component; registered = true;
+                    pending = timer.schedule(() -> { synchronized (NotificationKeeper.this) { if (!bound) fail(); } }, 30, TimeUnit.SECONDS);
+                    if (!context.bindService(intent, this, Context.BIND_AUTO_CREATE)) fail();
+                }
+            } catch (Exception | LinkageError error) { fail(); }
+        }
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            synchronized (NotificationKeeper.this) {
+                if (!current() || !registered || bound) return;
+                if (name == null || !expected.equals(name) || binder == null || !binder.isBinderAlive() ||
+                        !owner.live(process) || BProcessManagerService.get().findProcessRecord(GMS, GMS, owner.info.id) != process) { fail(); return; }
+                IBinder endpoint = process.bActivityThread.asBinder();
+                death = GuestWatch.start(endpoint, workers, () -> {
+                    synchronized (NotificationKeeper.this) { if (current() && !endpoint.isBinderAlive()) fail(); }
+                });
+                if (!current()) return;
+                bound = true; since = SystemClock.elapsedRealtime();
+                pending.cancel(false);
+            }
+        }
+        @Override public void onServiceDisconnected(ComponentName name) { fail(); }
+        @Override public void onBindingDied(ComponentName name) { fail(); }
+        @Override public void onNullBinding(ComponentName name) { fail(); }
+        void detach() {
+            if (pending != null) pending.cancel(false);
+            if (death != null) { death.close(); death = null; }
+            if (registered) { registered = false; try { context.unbindService(this); } catch (RuntimeException ignored) {} }
+        }
+        void fail() {
+            synchronized (NotificationKeeper.this) {
+                if (!current()) return;
+                gms.remove(owner.info.id);
+                detach();
+                int count = bound && SystemClock.elapsedRealtime() - since >= 60000 ? 0 : failures;
+                // Push dies with GMS, so never give up entirely: after the
+                // short backoff, keep retrying at a long interval.
+                if (count < BACKOFF.length) scheduleGms(owner, count + 1, BACKOFF[count]);
+                else scheduleGms(owner, BACKOFF.length, 300);
+            }
+        }
+    }
+
 }
