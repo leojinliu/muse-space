@@ -31,7 +31,9 @@ public class ProxyService extends Service {
             top.niunaijun.blackbox.entity.AppConfig config = BActivityThread.getAppConfig();
             if (config == null || !("com.facebook.aura".equals(config.packageName)
                     || "com.google.android.gms".equals(config.packageName))
-                    || !config.packageName.equals(config.processName)
+                    || config.processName == null
+                    || !(config.packageName.equals(config.processName) ||
+                    ("com.google.android.gms".equals(config.packageName) && config.processName.startsWith(config.packageName + ":")))
                     || config.userId != intent.getIntExtra("keep_user", -1)
                     || config.bpid != intent.getIntExtra("keep_slot", -1)) return null;
             return mKeepAliveBinder;
