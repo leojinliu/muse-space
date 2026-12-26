@@ -8,6 +8,8 @@ import java.util.List;
 
 public class TaskRecord {
     public int id;
+    // Server-owned. Never inferred from guest intent extras.
+    boolean spaceDocument;
     public int userId;
     public String taskAffinity;
     public Intent rootIntent;
