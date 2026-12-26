@@ -40,7 +40,7 @@ for name in ['android.os.Bundle', 'android.os.Looper', 'android.os.Message', 'an
     'Binder':'public static int getCallingPid(){return 1;}',
     'ActivityManager':'''public static class RecentTaskInfo {public int id; RecentTaskInfo(int i){id=i;}}
         public static int reads;public java.util.List<RecentTaskInfo> getRecentTasks(int a,int b){reads++;return java.util.List.of(new RecentTaskInfo(2),new RecentTaskInfo(1));}
-        public void moveTaskToFront(int id,int flags){}''',
+        public static int front;public void moveTaskToFront(int id,int flags){front=id;}''',
     'Context':'''public static String ACTIVITY_SERVICE=""; public Object getSystemService(String s){return new android.app.ActivityManager();}
         public void startActivity(Intent i){Intent.started=i;}''',
     'ComponentInfo':'public String packageName="guest",name,processName;',
@@ -58,7 +58,7 @@ for name in ['android.os.Bundle', 'android.os.Looper', 'android.os.Message', 'an
     'Intent':'''public static final int FLAG_ACTIVITY_SINGLE_TOP=0x20000000,FLAG_ACTIVITY_NEW_TASK=0x10000000,
         FLAG_ACTIVITY_CLEAR_TOP=0x04000000,FLAG_ACTIVITY_CLEAR_TASK=0x8000,FLAG_ACTIVITY_MULTIPLE_TASK=0x08000000,
         FLAG_ACTIVITY_NEW_DOCUMENT=0x80000;
-        public static final String ACTION_VIEW="VIEW"; public static Intent started;
+        public static final String ACTION_VIEW="VIEW",ACTION_MAIN="MAIN"; public static Intent started;
         public Intent target; public Object record; public int user,flags; public String data,action,extra;
         public ComponentName component; public ComponentName getComponent(){return component;}
         public void setComponent(ComponentName c){component=c;} public int getFlags(){return flags;}
@@ -99,6 +99,9 @@ for name in ['android.os.Bundle', 'android.os.Looper', 'android.os.Message', 'an
         r.activityInfo=new ActivityInfo();r.activityInfo.name=i.component.name();
         if ("SpaceHandler".equals(r.activityInfo.name)) r.activityInfo.launchMode=ActivityInfo.LAUNCH_SINGLE_INSTANCE;
         if ("SpaceMain".equals(r.activityInfo.name)) r.activityInfo.launchMode=ActivityInfo.LAUNCH_SINGLE_TOP;
+        if ("com.facebook.aura.AuraMainActivity".equals(r.activityInfo.name)){
+            r.activityInfo.packageName="com.facebook.aura";r.activityInfo.launchMode=ActivityInfo.LAUNCH_SINGLE_TOP;
+        }
         return r;}''',
     'PackageManagerCompat':'public static android.content.res.Resources getResources(Object... a){ProcessRecord.run(true);if(ProcessRecord.broken)throw new RuntimeException("fallback");return new android.content.res.Resources();}',
     'ProxyActivity':'public static class P0{}',
@@ -280,6 +283,39 @@ stub(base+'.core.system.am.Smoke', '''class Smoke {
             catch(RuntimeException expected){} finally{ProcessRecord.fail=false;}
             break;
         }
+        case "profileHome": case "profileResume": {
+            String name="com.facebook.aura.AuraMainActivity";
+            Intent home=view(name,null,0x10000000); home.action=Intent.ACTION_MAIN;
+            ActivityInfo ai=new ActivityInfo(); ai.name=name; ai.packageName="com.facebook.aura";
+            ai.launchMode=ActivityInfo.LAUNCH_SINGLE_TOP;
+            ActivityRecord space=stack.newActivityRecord(home,ai,null,7);
+            stack.startDualActivityProcess(7,home,ai,space);
+            int profile=test.equals("profileResume")?2:1;
+            int doc=3-profile;
+            stack.onActivityCreated(new ProcessRecord(),doc,new Binder(),space);
+            IBinder root;
+            if(profile==2){
+                root=new Binder();
+                stack.onActivityCreated(new ProcessRecord(),profile,root,ActivityRecord.create(home,ai,null,7));
+            }else{
+                android.app.ActivityManager.front=-1;
+                start(home,null);
+                assert android.app.ActivityManager.front==-1 && Intent.started!=null;
+                assert (Intent.started.flags&Intent.FLAG_ACTIVITY_MULTIPLE_TASK)!=0;
+                root=created(home,profile);
+            }
+            for(int i=0;i<3;i++){
+                android.app.ActivityManager.front=-1;
+                start(home,null);
+                assert android.app.ActivityManager.front==profile && Intent.started==null;
+                assert !space.finished && space.task.id==doc && space.task.getTopActivityRecord()==space;
+            }
+            assert !events.contains(space.token);
+            stack.onFinishActivity(7,root);
+            start(home,null);
+            assert Intent.started!=null && !space.finished;
+            break;
+        }
         case "launcher":
             Intent app=view("Main",null,0x10000000);app.action="MAIN";
             start(app,null);created(app);start(app,null);assert Intent.started==null&&events.isEmpty(); break;
@@ -287,7 +323,7 @@ stub(base+'.core.system.am.Smoke', '''class Smoke {
     }
     public static void main(String[] args){
         int failed=0;
-        for(String test:"isolatedCold staleHandlerTask liveHandler isolatedSwitch sameSpaceTwice cold background switch handoff finishing duplicates otherTask otherUser launcher dualTheme recentMuse recentWrong recentFinished recentNotTop recentOtherUser claimedRoot changedRoot wrongCaller wrongToken finishedRoot ordinaryRoot".split(" ")){
+        for(String test:"isolatedCold staleHandlerTask liveHandler isolatedSwitch sameSpaceTwice cold background switch handoff finishing duplicates otherTask otherUser launcher profileHome profileResume dualTheme recentMuse recentWrong recentFinished recentNotTop recentOtherUser claimedRoot changedRoot wrongCaller wrongToken finishedRoot ordinaryRoot".split(" ")){
             try{run(test);System.out.println("PASS "+test);}
             catch(AssertionError e){failed++;System.out.println("FAIL "+test);}
         }
