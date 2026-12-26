@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.40-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.41-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='470' versionName='1.3.40'" in info
+assert "package: name='com.local.musespace' versionCode='471' versionName='1.3.41'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -53,7 +53,7 @@ assert b"guest_lifecycle" in dex
 print('PASS no forced visibility in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','470'),('VERSION_NAME','"1.3.40"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','471'),('VERSION_NAME','"1.3.41"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -189,3 +189,10 @@ for word in ("getAppActiveNotifications","activeRows","active_query_matched","ac
              "mAssumeDelivered","finishFiltered","push_filtered_finished","gms_filtered_unfinished"):
     assert word.encode() in dex,word
 print("PASS scoped guest query, request visibility and broadcast completion in release DEX")
+
+cam, = [x for x in re.split(r'^      E: ',xml,flags=re.M) if '"top.niunaijun.blackbox.CameraCaptureActivity"' in x]
+assert re.search(r'android:exported\(.*?\)=\(type 0x12\)0x0\b',cam)
+assert 'intent-filter' not in cam and 'android.media.action.IMAGE_CAPTURE' in xml
+for word in ('camera_request','camera_bridge','camera_permission','camera_saved','camera_copy_failed'):
+    assert word.encode() in dex,word
+print('PASS private capture activity, camera visibility and redacted stages')

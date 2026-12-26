@@ -39,6 +39,10 @@
             android:process="@string/black_box_service_name" />
 
         
+        <activity android:name=".CameraCaptureActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
         <provider
             android:name=".fake.provider.FileProvider"
             android:authorities="${applicationId}.blackbox.FileProvider"

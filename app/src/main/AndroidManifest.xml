@@ -3,6 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
         <package android:name="com.facebook.aura" />
         <package android:name="com.google.android.gms" />
         <package android:name="com.google.android.gsf" />

@@ -39,6 +39,10 @@ public class ActivityManagerCommonProxy {
             Intent intent = getIntent(args);
             // Attribute only a recognised Muse text chooser to this APK's real
             // context. Other calls keep the existing package resolution path.
+            if (intent != null && "android.media.action.IMAGE_CAPTURE".equals(intent.getAction())) {
+                Object[] capture = top.niunaijun.blackbox.CameraRoute.prepare(intent, args);
+                if (capture != null) return method.invoke(who, capture);
+            }
             boolean chooser = ShareLaunch.systemChooser(intent);
             if (!chooser || !ShareLaunch.attribute(intent,method,args)) {
                 MethodParameterUtils.replaceFirstAppPkg(args);

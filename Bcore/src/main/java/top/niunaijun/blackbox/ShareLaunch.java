@@ -36,7 +36,10 @@ public final class ShareLaunch {
         text_preview_removed, text_grants_removed, share_original, web_request, web_targeted, web_system, web_preserved, web_missing_target,
         web_result, web_type, web_flags, web_identifier, web_category, web_local,
         web_internal, web_auth, web_encoding, web_changed, web_unknown, web_compat_flags, web_public_post, web_virtual_rejected,
-        web_non_browser, web_default_only, web_both_required, web_no_match, web_browser_retry
+        web_non_browser, web_default_only, web_both_required, web_no_match, web_browser_retry,
+        camera_request, camera_original, camera_bridge, camera_permission, camera_denied,
+        camera_dispatched, camera_unavailable, camera_failed, camera_cancelled,
+        camera_empty, camera_copy_failed, camera_saved, camera_preview
     }
 
     private static boolean implicit(Intent intent) {
@@ -320,7 +323,10 @@ public final class ShareLaunch {
     private static final int ROWS = 48, SLOT = 64;
     private static File journal(Context ctx) { return new File(ctx.getNoBackupFilesDir(),"share-checks-v1"); }
 
-    private static void record(Stage stage,int owner,int attempt) {
+    static int cameraOwner() { return process; }
+    static int cameraAttempt() { return 1 + (sequence.getAndIncrement() & 0x7fffffff) % 999999; }
+
+    static void record(Stage stage,int owner,int attempt) {
         try (RandomAccessFile out = new RandomAccessFile(journal(BlackBoxCore.getContext()),"rw");
              FileLock lock = out.getChannel().tryLock()) {
             if (lock == null) return;
