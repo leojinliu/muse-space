@@ -1372,18 +1372,20 @@ public final class SourceChecks {
     static FirstPage first(ShortcutInfo p){
         return FirstPage.Companion.find(host,7,p.target.action);
     }
-    static void makeFresh(boolean persist)throws Exception{
+    static void makeFresh(boolean persist,boolean menu)throws Exception{
         var current=new AuraMainActivity();current.task=17;
         DualWatch.event(current,2);
         var list=new ArrayList<String>();
         for(int i=0;i<5;i++){
             tabs(current,i,5);
+            if(menu) current.window.decor.focus(false);
             assert nonce(request(i,true))==null;
             var pin=request(i,false);
             assert nonce(pin)!=null:"no observed selection at pin index "+i;
             assert first(pin)==null:"an unconfirmed request is not an icon";
             pins.saved.put(pin.id,pin);
             assert first(pin)!=null;
+            if(menu) current.window.decor.focus(true);
             tabs(current,(i+1)%5,5);
             var update=request(i,true);
             assert nonce(update).equals(nonce(pin));
@@ -1391,7 +1393,7 @@ public final class SourceChecks {
             original[i]=update;
             list.add(nonce(update));
         }
-        assert current.window.decor.queries.size()==10;
+        assert current.window.decor.queries.size()==(menu?20:10);
         DualWatch.paused(current);
         assert android.view.accessibility.AccessibilityNodeInfo.total==0;
         if(persist)java.nio.file.Files.write(host.getNoBackupFilesDir().toPath().resolve("test-launcher"),list);
@@ -1399,13 +1401,14 @@ public final class SourceChecks {
     }
     static void firstRun(String mode)throws Exception{
         MarkChecks.setup();
-        if(mode.equals("firstBoot")){
+        if(mode.equals("firstBoot")||mode.equals("firstMenuBoot")){
             android.provider.Settings.Global.count++;
             var saved=java.nio.file.Files.readAllLines(host.getNoBackupFilesDir().toPath().resolve("test-launcher"));
             for(int i=0;i<5;i++)publish(i).target.putExtra(NONCE,saved.get(i));
         } else {
-            makeFresh(mode.equals("firstSeed"));
-            if(mode.equals("firstSeed"))return;
+            boolean seed=mode.equals("firstSeed")||mode.equals("firstMenuSeed");
+            makeFresh(seed,mode.equals("firstMenu")||mode.equals("firstMenuSeed"));
+            if(seed)return;
         }
         for(int i:new int[]{3,2,0,4,1}){
             var p=original[i];
@@ -2556,6 +2559,7 @@ public final class SourceChecks {
             BActivityThread.user=7+i;
             var src=new AuraMainActivity();src.task=19+i;DualWatch.event(src,2);
             tabs(src,0,i==0?3:1);
+            if(Boolean.getBoolean("test.popup"))src.window.decor.focus(false);
             var pin=profiles[i]=request(0,false); // same shortcut id, URI, title and target tag
             pins.saved.put(pin.id,pin);DualWatch.paused(src);
             assert nonce(pin)!=null && FirstPage.Companion.find(host,7+i,pin.target.action)!=null;
@@ -2609,13 +2613,57 @@ public final class SourceChecks {
         System.out.println("PASS two virtual users, identical URI/id/title/tag, 3 vs 1 tabs, swapped nonce rejected, independent tasks");
     }
 
+    static void menuLimits()throws Exception{
+        MarkChecks.setup();
+        var g=new AuraMainActivity();g.task=17;
+        var v=g.window.decor;
+        DualWatch.event(g,2);
+        for(String mode:new String[]{"chat","switched","drift","token","time","task","paused","other","profile"}){
+            v.focus(true);
+            tabs(g,1,3);
+            v.focus(false);
+            switch(mode){
+                case "chat": tabs(g,-1,3);break;
+                case "switched": tabs(g,2,3);break;
+                case "drift": tabs(g,1,4);break;
+                case "token": v.token=new android.os.Binder();break;
+                case "time": android.os.SystemClock.now+=10001;break;
+                case "task": g.task++;break;
+                case "paused": DualWatch.paused(g);break;
+                case "other": DualWatch.event(new AuraMainActivity(),2);break;
+                case "profile": BActivityThread.user=8;break;
+            }
+            assert nonce(request(0,false))==null:mode;
+            BActivityThread.user=7;
+            DualWatch.paused(g);
+            assert v.observer.pinListener==null;
+            g.task=17;
+            v.focus(true);
+            DualWatch.event(g,2);
+        }
+        tabs(g,1,3);
+        v.focus(false);
+        var cancelled=request(0,false);
+        assert nonce(cancelled)!=null && first(cancelled)==null;
+        assert nonce(request(1,false))==null;
+        v.focus(true);tabs(g,2,3);v.focus(false);
+        var next=request(0,false);
+        assert nonce(next)!=null && !nonce(cancelled).equals(nonce(next));
+        pins.saved.put(cancelled.id,cancelled);
+        assert first(cancelled)==null;
+        pins.saved.put(next.id,next);
+        assert first(next)!=null;
+        DualWatch.paused(g);
+        assert v.observer.pinListener==null;
+        System.out.println("PASS popup same window only, switch, drift, task, token, user, expiry, pause, replay and cancellation");
+    }
     static void captureLimits()throws Exception{
         MarkChecks.setup();
         var g=new AuraMainActivity();g.task=17;
         tabs(g,1,3);
         assert nonce(request(0,false))==null;
+        g.window.decor.focus(false); // never focused during this resume
         DualWatch.event(g,2);
-        g.window.decor.focus(false);
         assert nonce(request(0,false))==null;
         g.window.decor.focus(true);
         tabs(g,-1,3);
@@ -2929,6 +2977,7 @@ public final class SourceChecks {
         if(args[0].startsWith("growth")){growing(args[0]);return;}
         if(args[0].equals("twoProfiles") || args[0].equals("lostProfile")){twoProfiles(args[0].equals("lostProfile"));return;}
         if(args[0].startsWith("first")){firstRun(args[0]);return;}
+        if(args[0].equals("menuLimits")){menuLimits();return;}
         if(args[0].equals("captureLimits")){captureLimits();return;}
         if(args[0].equals("options")){options();return;}
         if(args[0].equals("extraSeed")){seedExtras();return;}
