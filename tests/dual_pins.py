@@ -728,10 +728,15 @@ stubs = {
  public void addOnWindowAttachListener(OnWindowAttachListener l){assert attachListener==null;attachListener=l;}
  public void removeOnWindowAttachListener(OnWindowAttachListener l){if(attachListener==l)attachListener=null;}
  public interface OnWindowFocusChangeListener {void onWindowFocusChanged(boolean f);}
- public OnWindowFocusChangeListener listener;
+ // Track the short-lived Back listener separately from the resumed pin observer.
+ public OnWindowFocusChangeListener listener,pinListener;
  public boolean isAlive(){return true;}
- public void addOnWindowFocusChangeListener(OnWindowFocusChangeListener l){assert listener==null;listener=l;}
- public void removeOnWindowFocusChangeListener(OnWindowFocusChangeListener l){if(listener==l)listener=null;}
+ public void addOnWindowFocusChangeListener(OnWindowFocusChangeListener l){
+   if(l.getClass().getEnclosingClass()==top.niunaijun.blackbox.PinCapture.class){
+     assert pinListener==null;pinListener=l;
+   }else {assert listener==null;listener=l;}
+ }
+ public void removeOnWindowFocusChangeListener(OnWindowFocusChangeListener l){if(listener==l)listener=null;if(pinListener==l)pinListener=null;}
 }""",
 "android.util.DisplayMetrics":"""class DisplayMetrics {public float density=1;}""",
 "android.content.res.Resources":"""class Resources {
@@ -775,7 +780,7 @@ stubs = {
  public ViewTreeObserver getViewTreeObserver(){return observer;}
  public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){assert attachment==null;attachment=l;}
  public void removeOnAttachStateChangeListener(OnAttachStateChangeListener l){if(attachment==l)attachment=null;}
- public void focus(boolean value){focus=value;if(observer.listener!=null)observer.listener.onWindowFocusChanged(value);}
+ public void focus(boolean value){focus=value;if(observer.pinListener!=null)observer.pinListener.onWindowFocusChanged(value);if(observer.listener!=null)observer.listener.onWindowFocusChanged(value);}
  public java.util.List<Long> queries=new java.util.ArrayList<>();
  public android.os.IBinder token=new android.os.Binder();
  public boolean focus=true;public Runnable frame;
@@ -1709,16 +1714,20 @@ class Rewrite {
                         "-cp",cp,pkg+".PermitChecks","hotOnly"],check=True)
     if os.environ.get("SOURCE_ONLY"):
         assert not baseline
-        def run_source(dest,mode,clazz="PermitChecks",alias=False):
-            subprocess.run(["java","-ea","-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
+        def run_source(dest,mode,clazz="PermitChecks",alias=False,popup=False):
+            subprocess.run(["java","-ea","-Dtest.popup="+str(popup).lower(),"-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
         if os.environ.get("BIND_ONLY"):
             for case in ("options","extraSeed","multiple","firstNormal","firstKept","firstTakeover",
-                         "firstRevoke","firstMissing","firstRetry","firstRetryInput","captureLimits",
-                         "firstSeed","twoProfiles","growthSeed","rejoinStale","singleManual"):
+                         "firstRevoke","firstMissing","firstRetry","firstRetryInput","menuLimits","firstMenu","captureLimits",
+                         "firstMenuSeed","firstSeed","twoProfiles","growthSeed","rejoinStale","singleManual"):
                 folder=t/case;folder.mkdir()
                 run_source(folder,case,"SourceChecks")
                 if case=="firstSeed":run_source(folder,"firstBoot","SourceChecks")
+                if case=="firstMenuSeed":run_source(folder,"firstMenuBoot","SourceChecks")
+                if case=="twoProfiles":
+                    popup=t/"popupProfiles";popup.mkdir()
+                    run_source(popup,case,"SourceChecks",popup=True)
                 if case=="extraSeed":run_source(folder,"extraBootReverse","SourceChecks")
             raise SystemExit(0)
         aliases_folder=t/"aliases";aliases_folder.mkdir()
@@ -1782,7 +1791,7 @@ class Rewrite {
                 shutil.copytree(folder,copy)
                 run_source(copy,"growthCrash","SourceChecks")
                 run_source(folder,"growthBoot","SourceChecks")
-        for first in ("firstNormal","firstKept","firstTakeover","firstRevoke","firstMissing","firstRetry","firstRetryInput","captureLimits","firstSeed"):
+        for first in ("firstNormal","firstKept","firstTakeover","firstRevoke","firstMissing","firstRetry","firstRetryInput","menuLimits","firstMenu","captureLimits","firstSeed"):
             dest=t/first;dest.mkdir()
             run_source(dest,first,"SourceChecks")
             if first=="firstSeed":
