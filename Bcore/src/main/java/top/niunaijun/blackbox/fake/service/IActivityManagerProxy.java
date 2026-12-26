@@ -468,7 +468,7 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             return method.invoke(who, args);
         } finally {
             if (tracked && fresh && !committed) {
-                if (scoped != null) scoped.releaseRegistration();
+                if (scoped != null) scoped.releaseRegistration(false);
                 try { BlackBoxCore.getBActivityManager().unbindService(original, profile); }
                 catch (RuntimeException ignored) {}
             }
