@@ -67,8 +67,17 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
         });
     }
 
-    public void releaseRegistration() {
+    public void releaseRegistration() { releaseRegistration(true); }
+    // client=true: guest called unbindService. false: bind never committed,
+    // sandbox cleanup. Distinguishes who tore the registration bind down.
+    public void releaseRegistration(boolean client) {
         if (!registration) return;
+        NotificationChecks.client(client ? Client.registration_unbind_client
+                : Client.registration_unbind_cleanup);
+        if (callbackAt >= 0) NotificationChecks.client(
+                NotificationChecks.replySince(callbackAt)
+                        ? Client.registration_reply_before_release
+                        : Client.registration_no_reply_before_release);
         release();
         long start = callbackAt;
         if (accepted && !callbackSeen) NotificationChecks.client(Client.registration_released_pending);
