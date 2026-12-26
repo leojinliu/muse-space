@@ -239,7 +239,7 @@ public final class NotificationTests {
         Notification grouped=new Notification();
         NotificationChannel.quiet=true;
         grouped.mGroupKey="privateGroup";
-        grouped.behavior=Notification.GROUP_ALERT_SUMMARY;
+        grouped.mGroupAlertBehavior=Notification.GROUP_ALERT_SUMMARY;
         grouped.flags=Notification.FLAG_ONLY_ALERT_ONCE;
         server.enqueueNotificationWithTag(421,"one",grouped,1,0);
         NotificationChannel.quiet=false;
@@ -484,7 +484,7 @@ public final class NotificationTests {
         nm.rows.clear();BProcessManagerService.p=new ProcessRecord(1);
         assert BNotificationManagerService.separateMessages(ctx);
         var summary=message();summary.flags=Notification.FLAG_GROUP_SUMMARY;
-        summary.behavior=Notification.GROUP_ALERT_CHILDREN;
+        summary.mGroupAlertBehavior=Notification.GROUP_ALERT_CHILDREN;
         service.enqueueNotificationWithTag(1,"summary",summary,1,-1);
         var first=message();var second=message();
         service.enqueueNotificationWithTag(2,"same",first,1,-1);
@@ -499,9 +499,9 @@ public final class NotificationTests {
         var rows=(List<android.service.notification.StatusBarNotification>)service.activeRows(1).getParcelable("rows");
         assert rows.size()==3 && rows.stream().allMatch(row->"privateRoom".equals(row.getNotification().getGroup()));
         pass("same-key update retains protection, guest still sees original groups");
-        var muted=message();muted.behavior=Notification.GROUP_ALERT_SUMMARY;
+        var muted=message();muted.mGroupAlertBehavior=Notification.GROUP_ALERT_SUMMARY;
         service.enqueueNotificationWithTag(4,null,muted,1,-1);
-        assert muted.getGroup().equals(summary.getGroup()) && muted.behavior==1;
+        assert !muted.getGroup().equals(summary.getGroup()) && muted.mGroupAlertBehavior==Notification.GROUP_ALERT_ALL;
         for(int i=0;i<9;i++){
             var n=message();
             if(i==0)n.category=null;
@@ -512,21 +512,22 @@ public final class NotificationTests {
             if(i==5)nm.channels.get("chatTest@black-1").imp=2;
             if(i==8) assert BNotificationManagerService.separateMessages(ctx,false);
             service.enqueueNotificationWithTag(20+i,null,n,1,i==6?1:i==7?0:-1);
-            assert n.getGroup().equals(summary.getGroup()):i;
+            if(i==7) assert !n.getGroup().equals(summary.getGroup());
+            else assert n.getGroup().equals(summary.getGroup()):i;
             nm.channels.get("chatTest@black-1").imp=4;NotificationChannel.quiet=false;
         }
         assert !BNotificationManagerService.separateMessages(ctx);
         assert BNotificationManagerService.separateMessages(ctx,true);
-        pass("silent, low, suppressed, non-chat, persistent, foreground, unknown and opted-out rows unchanged");
+        pass("silent, low, non-chat, persistent, foreground and opted-out rows unchanged; unknown-visibility push rows separated");
         var suffix=message();suffix.mGroupKey+="@black-group-1";
         service.enqueueNotificationWithTag(5,null,suffix,1,1);
         assert !summary.getGroup().equals(suffix.getGroup());
         service.cancelNotificationWithTag(1,"summary",1,1);
-        assert nm.rows.size()==3 && nm.rows.containsValue(update) && nm.rows.containsValue(second) &&
-                nm.rows.containsValue(suffix);
+        assert nm.rows.size()==5 && nm.rows.containsValue(update) && nm.rows.containsValue(second) &&
+                nm.rows.containsValue(muted) && nm.rows.containsValue(suffix);
         pass("summary sweep spares eligible messages and suffix-shaped guest groups");
         service.cancelNotificationWithTag(2,"same",1,1);
-        assert nm.rows.size()==2 && !nm.rows.containsValue(update);
+        assert nm.rows.size()==4 && !nm.rows.containsValue(update);
         service.cancelAllForCaller(1,1);
         clock.advance(35);assert nm.rows.isEmpty() && clock.jobs.isEmpty();
         pass("explicit one and all cancellation remain final, no replay");
