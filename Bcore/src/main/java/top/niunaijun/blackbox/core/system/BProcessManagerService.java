@@ -104,8 +104,10 @@ public class BProcessManagerService implements ISystemService {
             } else {
                 if (app.pid <= 0)
                     app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
-                if ("com.google.android.gms".equals(packageName))
+                if ("com.google.android.gms".equals(packageName)) {
                     NotificationChecks.process(NotificationChecks.Event.gms_started,userId,app.diagnosticNumber);
+                    NotificationChecks.process(gmsClass(true, app.processName),userId,app.diagnosticNumber);
+                }
             }
         }
         return app;
@@ -219,6 +221,12 @@ public class BProcessManagerService implements ISystemService {
         BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);
     }
 
+    private static NotificationChecks.Event gmsClass(boolean started, String name) {
+        String suffix = "com.google.android.gms".equals(name) ? "main" :
+                "com.google.android.gms:persistent".equals(name) ? "persistent" : "other";
+        return NotificationChecks.Event.valueOf("gms_" + (started ? "started_" : "ended_") + suffix);
+    }
+
     public void onProcessDie(ProcessRecord record) {
         synchronized (mProcessLock) {
             // Death can arrive after a replacement has claimed a slot. Never
@@ -234,6 +242,7 @@ public class BProcessManagerService implements ISystemService {
             if (!current) return;
             if ("com.google.android.gms".equals(record.getPackageName())) {
                 NotificationChecks.process(NotificationChecks.Event.gms_ended,record.userId,record.diagnosticNumber);
+                NotificationChecks.process(gmsClass(false, record.processName),record.userId,record.diagnosticNumber);
                 try { ExitDiagnostics.providerEnded(record); } catch (RuntimeException | LinkageError ignored) {}
             }
             onNotificationProcessExit(record);
