@@ -46,12 +46,12 @@ stubs={
 'top.niunaijun.blackbox.utils.compat.BuildCompat':'class BuildCompat {public static boolean isOreo(){return true;}}',
 'top.niunaijun.blackbox.core.GmsCore':'class GmsCore {public static boolean isBlockedGmsBloatService(String p,String n){return false;}}',
 'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'''class NotificationChecks{
- public enum Client {registration_bind,registration_resolved,registration_unresolved,registration_filtered,registration_route_missing,registration_bind_error,registration_unbound,registration_callback_error,registration_dead,registration_null,registration_connected,registration_wait_5s,registration_released_pending,registration_callback_enter,registration_release_fast,registration_release_later}
+ public enum Client {registration_bind,registration_resolved,registration_unresolved,registration_filtered,registration_route_missing,registration_bind_error,registration_unbound,registration_callback_error,registration_dead,registration_null,registration_connected,registration_wait_5s,registration_released_pending,registration_callback_enter,registration_release_fast,registration_release_later,registration_unbind_client,registration_unbind_cleanup,registration_reply_before_release,registration_no_reply_before_release}
  public static Runnable pending; public static void afterBind(Runnable sample){pending=sample;}
  public static Client last,previous;
  public static void client(Client c){previous=last;last=c;}
  public static boolean registration(String a,String p){return p.equals("com.google.android.gms");}
- public static void registrationResult(Object r){}
+ public static void registrationResult(Object r){} public static boolean replySince(long e){return false;}
 }'''
 }
 test="""
