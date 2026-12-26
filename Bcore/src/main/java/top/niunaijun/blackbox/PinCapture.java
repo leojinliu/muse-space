@@ -11,6 +11,7 @@ import android.security.keystore.KeyProperties;
 import android.util.AtomicFile;
 import android.view.Display;
 import android.view.View;
+import android.view.ViewTreeObserver;
 
 import java.io.*;
 import java.lang.ref.WeakReference;
@@ -31,10 +32,67 @@ public final class PinCapture {
     public static final String EXTRA = "com.local.musespace.FIRST.v1";
     private static volatile WeakReference<Activity> top = new WeakReference<>(null);
 
+    // UI thread only. Opening a popup can take window focus without pausing
+    // the Activity. Never use a cached target on its own, even for the same task.
+    private static Menu menu;
+    private static final class Menu implements ViewTreeObserver.OnWindowFocusChangeListener {
+        final WeakReference<Activity> ref;
+        final WeakReference<View> root;
+        final int user, task;
+        boolean focused;
+        IBinder token;
+        long since;
+        byte[] stamp;
+
+        Menu(WeakReference<Activity> ref,Activity a,View v) {
+            this.ref=ref;
+            root=new WeakReference<>(v);
+            user=BActivityThread.getUserId();
+            task=a.getTaskId();
+            focused=a.hasWindowFocus() && v.hasWindowFocus();
+        }
+
+        void detach() {
+            stamp=null;
+            token=null;
+            View v=root.get();
+            if (v!=null && v.getViewTreeObserver().isAlive())
+                v.getViewTreeObserver().removeOnWindowFocusChangeListener(this);
+        }
+
+        @Override public void onWindowFocusChanged(boolean gain) {
+            boolean prior=focused;
+            focused=gain;
+            stamp=null;
+            token=null;
+            if (gain || !prior || menu!=this) return;
+            try {
+                Activity a=ref.get();
+                View v=root.get();
+                if (a==null || v==null || task<0 || task!=a.getTaskId()) return;
+                token=v.getWindowToken();
+                since=SystemClock.elapsedRealtime();
+                stamp=TabProbe.menuWitness(v,()->menu==this && !focused &&
+                        current(ref,a,v,token,user,false));
+            } catch (Exception | LinkageError ignored) { stamp=null; }
+        }
+    }
+
     static void lifecycle(Activity a, int phase) {
-        if (phase == DualWatch.RESUMED) {
-            top = new WeakReference<>(a.getClass().getName().endsWith(".AuraMainActivity") ? a : null);
-        } else if (top.get() == a) top = new WeakReference<>(null);
+        if (phase!=DualWatch.RESUMED && top.get()!=a) return;
+        Menu old=menu;
+        menu=null;
+        top=new WeakReference<>(phase==DualWatch.RESUMED &&
+                a.getClass().getName().endsWith(".AuraMainActivity") ? a : null);
+        try {
+            if (old!=null) old.detach();
+            if (top.get()!=a || !SpaceTrace.shortcuts() ||
+                    !SpacePin.MUSE.equals(BActivityThread.getAppPackageName())) return;
+            View v=a.getWindow().getDecorView();
+            Menu next=new Menu(top,a,v);
+            v.getViewTreeObserver().addOnWindowFocusChangeListener(next);
+            menu=next;
+        } catch (Exception | LinkageError ignored) { /* Focused capture still works. */ }
     }
 
     public static String scope(int user) throws IOException {
@@ -60,13 +118,13 @@ public final class PinCapture {
         }
     }
 
-    private static boolean current(WeakReference<Activity> ref,Activity a,View decor,IBinder token,int user) {
+    private static boolean current(WeakReference<Activity> ref,Activity a,View decor,IBinder token,int user,boolean focus) {
         return top==ref && ref.get()==a && SpaceTrace.shortcuts() &&
                 user==BActivityThread.getUserId() && SpacePin.MUSE.equals(BActivityThread.getAppPackageName()) &&
                 !a.isFinishing() && !a.isDestroyed() && !a.isChangingConfigurations() &&
-                !a.isInMultiWindowMode() && !a.isInPictureInPictureMode() && a.hasWindowFocus() &&
+                !a.isInMultiWindowMode() && !a.isInPictureInPictureMode() && a.hasWindowFocus()==focus &&
                 a.getWindow().getDecorView()==decor && decor.getRootView()==decor && decor.isAttachedToWindow() &&
-                token!=null && token==decor.getWindowToken() && decor.hasWindowFocus() &&
+                token!=null && token==decor.getWindowToken() && decor.hasWindowFocus()==focus &&
                 decor.getDisplay()!=null && decor.getDisplay().getDisplayId()==Display.DEFAULT_DISPLAY;
     }
 
@@ -75,8 +133,21 @@ public final class PinCapture {
         if (a==null || top!=ref) return null;
         View decor=a.getWindow().getDecorView();
         IBinder token=decor.getWindowToken();
-        if (!current(ref,a,decor,token,user)) return null;
-        return TabProbe.pinSelection(decor,key,()->current(ref,a,decor,token,user));
+        Menu m=menu;
+        byte[] prior=m==null ? null : m.stamp;
+        if (m!=null) m.stamp=null; // one request, including a failed comparison
+        if (current(ref,a,decor,token,user,true))
+            return TabProbe.pinSelection(decor,key,()->current(ref,a,decor,token,user,true),null);
+        if (prior==null || m.ref!=ref || m.root.get()!=decor || m.user!=user ||
+                m.token!=token || m.task!=a.getTaskId()) return null;
+        byte[][] check=new byte[1][];
+        byte[] body=TabProbe.pinSelection(decor,key,()->{
+            long age=SystemClock.elapsedRealtime()-m.since;
+            return menu==m && !m.focused && m.token==token && age>=0 && age<=10000 &&
+                    current(ref,a,decor,token,user,false);
+        },check);
+        return body!=null && m.task==a.getTaskId() &&
+                MessageDigest.isEqual(prior,check[0]) ? body : null;
     }
 
     private static AtomicFile file(Context app,int user,String source) {
