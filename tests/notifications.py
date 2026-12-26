@@ -152,7 +152,7 @@ pkg+'.user.BUserManagerService':'''class BUserManagerService {
  public BUserInfo getUserInfo(int id){for(var u:users)if(u.id==id)return u;return null;}}''',
 pkg+'.pm.BPackageManagerService':'''class BPackageManagerService {
  public static boolean available=true;public static BPackageManagerService get(){return new BPackageManagerService();}
- public boolean isInstalled(String p,int u){return available;}}''',
+ public boolean isInstalled(String p,int u){return available && !p.equals("com.google.android.gms");}}''',
 pkg+'.ProcessRecord':'''class ProcessRecord {
  public String processName="com.facebook.aura"; public int userId,bpid,buid=33,diagnosticNumber=1;public static boolean bad;
  public ProcessRecord(int u){userId=u;bpid=u;}
