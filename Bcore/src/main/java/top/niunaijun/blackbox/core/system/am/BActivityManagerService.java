@@ -167,6 +167,13 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
     }
 
     @Override
+    public void onRegistrationBind(int userId, String processName) {
+        ProcessRecord caller = BProcessManagerService.get().findProcessByPid(Binder.getCallingPid());
+        top.niunaijun.blackbox.core.system.DaemonService.registrationBindClient(
+                caller, userId, processName);
+    }
+
+    @Override
     public ComponentName startService(Intent intent, String resolvedType, boolean requireForeground, int userId) {
         registrationReplyIf(intent, userId);
         UserSpace userSpace = getOrCreateSpaceLocked(userId);

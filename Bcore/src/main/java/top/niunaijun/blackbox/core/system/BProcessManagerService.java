@@ -390,6 +390,24 @@ public class BProcessManagerService implements ISystemService {
         }
     }
 
+    // Any live process record for a package+user, preferring a
+    // non-persistent process (the registration worker) over :persistent,
+    // which already has its own lease. Used only as a lease-trigger
+    // fallback when the resolved process name has no live record.
+    public ProcessRecord findAnyProcessRecord(String packageName, int userId) {
+        synchronized (mPidsSelfLocked) {
+            ProcessRecord fallback = null;
+            for (ProcessRecord p : mPidsSelfLocked) {
+                if (p.userId != userId || !packageName.equals(p.getPackageName())
+                        || p.bActivityThread == null
+                        || !p.bActivityThread.asBinder().isBinderAlive()) continue;
+                if (p.processName != null && !p.processName.endsWith(":persistent")) return p;
+                if (fallback == null) fallback = p;
+            }
+            return fallback;
+        }
+    }
+
     public void killAllByPackageName(String packageName) {
         synchronized (mProcessLock) {
             cancelStarts(packageName, -1);

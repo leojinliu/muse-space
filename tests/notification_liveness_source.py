@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 492' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.62"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 493' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.63"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.62'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.63'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -70,3 +70,35 @@ assert 'probeConnectivity' in (base / 'fake/service/IConnectivityManagerProxy.ja
 assert 'probeAlarmSet' in (base / 'fake/service/IAlarmManagerProxy.java').read_text()
 assert 'probeWakeLockAcquire' in (base / 'fake/service/IPowerManagerProxy.java').read_text()
 print('1.3.60 registration lease source checks passed')
+
+# 1.3.63 registration-lease gate probes and client trigger must stay wired.
+daemon = (base / 'core/system/DaemonService.java').read_text()
+aidl = (root / 'Bcore/src/main/aidl/top/niunaijun/blackbox/core/system/am/IBActivityManagerService.aidl').read_text()
+proxy_am = (base / 'fake/service/IActivityManagerProxy.java').read_text()
+for event in ('reg_gate_bind_known_gms','reg_gate_bind_known_other','reg_gate_bind_unknown_gms',
+              'reg_gate_bind_unresolved','reg_gate_bind_no_process','reg_gate_name_null',
+              'reg_gate_daemon_absent','reg_gate_keeper_absent','reg_gate_daemon_destroyed',
+              'reg_gate_keeper_closed','reg_gate_keeper_stopped','reg_gate_process_null',
+              'reg_gate_client_caller_unknown','reg_gate_client_caller_not_main',
+              'reg_gate_client_user_mismatch','reg_gate_client_name_invalid',
+              'reg_gate_client_no_gms_process','reg_gate_client_fallback_process',
+              'reg_gate_client_triggered'):
+    assert event in checks, event
+assert 'entry.event.name().startsWith("reg_gate_")' in checks
+assert 'reg_gate_bind_unresolved' in active_services
+assert 'registrationBindClient' in daemon and 'MuseProcesses.isMain(caller, caller.userId)' in daemon
+assert 'findAnyProcessRecord' in daemon
+assert 'void onRegistrationBind(int userId, String processName);' in aidl
+assert aidl.rstrip().endswith('}')
+assert aidl.index('void onGuestBackground();') < aidl.index('void onRegistrationBind')
+assert 'void onRegistrationBind(int userId, String processName)' in ams
+assert 'onRegistrationBind(userId,' in proxy_am
+# Client trigger fires only after the server bindService call returned.
+assert proxy_am.index('BlackBoxCore.getBActivityManager().bindService(') < proxy_am.index('onRegistrationBind(userId,')
+assert proxy_am.index('onRegistrationBind(userId,') < proxy_am.index('Object result = method.invoke(who, args);')
+# Keeper records gates before early return and falls back on null name.
+assert keeper.index('reg_gate_process_null') < keeper.index('reg_proc_main')
+assert 'process.processName != null ? process.processName : process.getPackageName()' in keeper
+for client in ('gms_bind_keep_reject_init','gms_bind_keep_reject_config'):
+    assert client in checks and client in proxy_service, client
+print('1.3.63 registration gate source checks passed')

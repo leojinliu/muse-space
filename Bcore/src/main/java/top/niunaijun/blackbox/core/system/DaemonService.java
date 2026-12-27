@@ -160,8 +160,69 @@ public class DaemonService extends Service {
 
     public static void registrationBind(int user, String processName, ProcessRecord process) {
         DaemonService service = active;
-        if (service != null && service.keeper != null && !service.mDestroyed)
-            service.keeper.registrationBind(user, processName, process);
+        if (service == null) {
+            // Server-side single writer: both callers (ActiveServices and
+            // the client-trigger binder method) run in the :black server
+            // process, so recording here cannot race a guest writer. The
+            // isServerProcess guard keeps that invariant explicit; if this
+            // ever ran elsewhere the probe is dropped rather than written
+            // concurrently to notification-checks-v1.
+            if (BlackBoxCore.get().isServerProcess())
+                NotificationChecks.record(Event.reg_gate_daemon_absent, user);
+            return;
+        }
+        if (service.mDestroyed) {
+            NotificationChecks.record(Event.reg_gate_daemon_destroyed, user);
+            return;
+        }
+        if (service.keeper == null) {
+            NotificationChecks.record(Event.reg_gate_keeper_absent, user);
+            return;
+        }
+        service.keeper.registrationBind(user, processName, process);
+    }
+
+    // 1.3.63 reliable trigger: the guest Muse main process reports a
+    // tracked registration bind after the server bindService call has
+    // returned (so no ActiveServices lock is held and startProcessLocked
+    // has already run). Caller identity comes from the Binder pid only;
+    // the supplied process name is validated and never trusted for user
+    // or package. Enum probes only.
+    public static void registrationBindClient(ProcessRecord caller, int user, String processName) {
+        if (caller == null) {
+            NotificationChecks.record(Event.reg_gate_client_caller_unknown, user);
+            return;
+        }
+        if (!MuseProcesses.isMain(caller, caller.userId)) {
+            NotificationChecks.process(Event.reg_gate_client_caller_not_main, user,
+                    caller.diagnosticNumber);
+            return;
+        }
+        if (caller.userId != user) {
+            NotificationChecks.process(Event.reg_gate_client_user_mismatch, user,
+                    caller.diagnosticNumber);
+            return;
+        }
+        String gms = "com.google.android.gms";
+        boolean nameValid = processName != null && (gms.equals(processName)
+                || processName.startsWith(gms + ":") || processName.startsWith(gms + "."));
+        if (!nameValid)
+            NotificationChecks.record(Event.reg_gate_client_name_invalid, user);
+        ProcessRecord process = nameValid
+                ? BProcessManagerService.get().findProcessRecord(gms, processName, user) : null;
+        if (process == null) {
+            process = BProcessManagerService.get().findAnyProcessRecord(gms, user);
+            if (process != null)
+                NotificationChecks.process(Event.reg_gate_client_fallback_process, user,
+                        process.diagnosticNumber);
+        }
+        if (process == null) {
+            NotificationChecks.record(Event.reg_gate_client_no_gms_process, user);
+            return;
+        }
+        NotificationChecks.process(Event.reg_gate_client_triggered, user,
+                process.diagnosticNumber);
+        registrationBind(user, process.processName, process);
     }
 
     public static void registrationReply(int user) {

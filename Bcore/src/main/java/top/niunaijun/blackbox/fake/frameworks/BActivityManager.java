@@ -368,6 +368,14 @@ public class BActivityManager extends BlackManager<IBActivityManagerService> {
         }
     }
 
+    public void onRegistrationBind(int userId, String processName) {
+        try {
+            IBActivityManagerService service = getService();
+            if (service != null) service.onRegistrationBind(userId, processName);
+        } catch (RemoteException | RuntimeException ignored) {
+        }
+    }
+
     public void onActivityDestroyed(IBinder token) {
         try {
             IBActivityManagerService service = getService();

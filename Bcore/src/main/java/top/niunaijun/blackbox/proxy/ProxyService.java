@@ -26,6 +26,9 @@ public class ProxyService extends Service {
     public IBinder onBind(Intent intent) {
         if (intent != null && ACTION_KEEP_ALIVE.equals(intent.getAction())) {
             if (!BActivityThread.currentActivityThread().isInit()) {
+                // Enum only, guest ring (provider number via gms_bind_).
+                top.niunaijun.blackbox.core.system.notification.NotificationChecks.client(
+                        top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client.gms_bind_keep_reject_init);
                 return null;
             }
             top.niunaijun.blackbox.entity.AppConfig config = BActivityThread.getAppConfig();
@@ -40,7 +43,11 @@ public class ProxyService extends Service {
                             (config.processName.startsWith(config.packageName + ":") ||
                             config.processName.startsWith(config.packageName + "."))))
                     || config.userId != intent.getIntExtra("keep_user", -1)
-                    || config.bpid != intent.getIntExtra("keep_slot", -1)) return null;
+                    || config.bpid != intent.getIntExtra("keep_slot", -1)) {
+                top.niunaijun.blackbox.core.system.notification.NotificationChecks.client(
+                        top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client.gms_bind_keep_reject_config);
+                return null;
+            }
             return mKeepAliveBinder;
         }
         return AppServiceDispatcher.get().onBind(intent);

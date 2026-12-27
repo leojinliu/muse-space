@@ -428,6 +428,15 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                     NotificationChecks.client(Client.registration_route_missing);
                     return 0;
                 }
+                // 1.3.63 reliable lease trigger. The server bindService
+                // call above has returned, so its ActiveServices lock is
+                // released and startProcessLocked has already run; this
+                // binder call cannot deadlock against that lock, and the
+                // keeper only schedules async work. Failure here must
+                // never break the guest bind (wrapper swallows errors).
+                if (tracked)
+                    BlackBoxCore.getBActivityManager().onRegistrationBind(userId,
+                            resolveInfo.serviceInfo.processName);
                 if (connection != null) {
                     if (intent.getComponent() == null && resolveInfo != null) {
                         intent.setComponent(new ComponentName(resolveInfo.serviceInfo.packageName, resolveInfo.serviceInfo.name));

@@ -69,4 +69,8 @@ interface IBActivityManagerService {
     // Append only: transaction codes of existing methods must not shift.
     // Caller identity comes from the Binder pid, never from arguments.
     void onGuestBackground();
+    // Append only. Guest Muse main reports a tracked GMS registration
+    // bind so the server can lease the registration process; caller
+    // identity comes from the Binder pid, the name is only a hint.
+    void onRegistrationBind(int userId, String processName);
 }

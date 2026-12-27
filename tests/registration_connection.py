@@ -84,7 +84,7 @@ public class ServiceTest {
    WeakReference<?> mDispatcher(){return null;}
  }
  static class BRLoadedApkServiceDispatcher {static BRLoadedApkServiceDispatcher get(Object arg){return null;}void _set_mConnection(Object o){}}
- static class ResolveInfo{ResolveInfo serviceInfo=this;String packageName="com.google.android.gms",name="service";}
+ static class ResolveInfo{ResolveInfo serviceInfo=this;String packageName="com.google.android.gms",name="service",processName="com.google.android.gms";}
  static class BlackBoxCore {
   static IBinder key;
   static boolean missing;
@@ -98,6 +98,8 @@ public class ServiceTest {
     Intent out=new Intent();out.setComponent(new ComponentName("host","local"));return out;
   }
   void unbindService(IBinder b,int u){assert key==b && u==8;key=null;}
+  static int leaseTriggers;
+  void onRegistrationBind(int u,String name){assert u==8 && "com.google.android.gms".equals(name);leaseTriggers++;}
  }
 """+methods+"""
  private static class PrivateDispatcher extends IServiceConnection.Stub {
@@ -155,6 +157,9 @@ public class ServiceTest {
           assert NotificationChecks.previous==(prior==0?Client.registration_release_fast:Client.registration_release_later);
        }
        assert original.recipient==null && BlackBoxCore.key==null && ServiceConnectionDelegate.getDelegate(original)==null;
+       // Lease trigger fires once per tracked bind whose server route
+       // resolved (not when the proxy route is missing, result==2).
+       assert BlackBoxCore.leaseTriggers==(result==2?4:prior+1);
        System.out.println("PASS registration "+result+" clean state, no replay");
     }
  }

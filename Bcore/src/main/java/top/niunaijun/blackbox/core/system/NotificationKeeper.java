@@ -542,10 +542,28 @@ final class NotificationKeeper {
     // Lease the resolved registration slot from the server until a reply
     // or NEW_TOKEN is observed, the process dies, or 120s pass.
     synchronized void registrationBind(int user, String processName, ProcessRecord process) {
-        if (closed || stopped.contains(user) || process == null || processName == null) return;
+        // 1.3.63: record the gate outcome before any early return; the
+        // 1.3.62 log had no reg_* events at all, so a silent return here
+        // was indistinguishable from never being called.
+        if (process == null) {
+            NotificationChecks.record(Event.reg_gate_process_null, user);
+            return;
+        }
+        if (processName == null) {
+            NotificationChecks.process(Event.reg_gate_name_null, user, process.diagnosticNumber);
+            processName = process.processName != null ? process.processName : process.getPackageName();
+        }
         Event category = GMS.equals(processName) ? Event.reg_proc_main :
                 (GMS + ":persistent").equals(processName) ? Event.reg_proc_persistent : Event.reg_proc_other;
         NotificationChecks.process(category, user, process.diagnosticNumber);
+        if (closed) {
+            NotificationChecks.process(Event.reg_gate_keeper_closed, user, process.diagnosticNumber);
+            return;
+        }
+        if (stopped.contains(user)) {
+            NotificationChecks.process(Event.reg_gate_keeper_stopped, user, process.diagnosticNumber);
+            return;
+        }
         String key = user + "/" + processName;
         RegLease existing = regLeases.get(key);
         if (existing != null && existing.process == process && !existing.released) {

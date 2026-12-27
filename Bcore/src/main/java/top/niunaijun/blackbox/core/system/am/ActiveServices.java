@@ -22,6 +22,7 @@ import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.core.IEmpty;
 import top.niunaijun.blackbox.core.system.BProcessManagerService;
 import top.niunaijun.blackbox.core.system.ProcessRecord;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.entity.UnbindRecord;
 import top.niunaijun.blackbox.entity.am.RunningServiceInfo;
@@ -99,10 +100,30 @@ public class ActiveServices {
     }
 
     public Intent bindService(Intent intent, final IBinder binder, String resolvedType, int userId) {
+        // 1.3.63 gate probes: the 1.3.62 device log showed bind_register on
+        // the client but no reg_lease_* at all, so every gate on this path
+        // records an enum (deduped per profile) instead of failing silently.
+        boolean knownAction = NotificationChecks.knownRegistrationAction(intent.getAction());
         ResolveInfo resolveInfo = resolveService(intent, resolvedType, userId);
-        if (resolveInfo == null)
+        if (resolveInfo == null) {
+            if (knownAction)
+                NotificationChecks.record(NotificationChecks.Event.reg_gate_bind_unresolved, userId);
             return intent;
+        }
         ServiceInfo serviceInfo = resolveInfo.serviceInfo;
+        boolean targetGms = "com.google.android.gms".equals(serviceInfo.packageName);
+        if (knownAction || targetGms) {
+            NotificationChecks.record(knownAction
+                    ? (targetGms ? NotificationChecks.Event.reg_gate_bind_known_gms
+                            : NotificationChecks.Event.reg_gate_bind_known_other)
+                    : NotificationChecks.Event.reg_gate_bind_unknown_gms, userId);
+            String name = serviceInfo.processName;
+            NotificationChecks.record(name == null ? NotificationChecks.Event.reg_gate_name_null
+                    : "com.google.android.gms".equals(name) ? NotificationChecks.Event.reg_gate_name_main
+                    : "com.google.android.gms:persistent".equals(name)
+                            ? NotificationChecks.Event.reg_gate_name_persistent
+                            : NotificationChecks.Event.reg_gate_name_other, userId);
+        }
         ProcessRecord processRecord = BProcessManagerService.get().startProcessLocked(
                 serviceInfo.packageName,
                 serviceInfo.processName,
@@ -110,13 +131,14 @@ public class ActiveServices {
                 -1, Binder.getCallingPid());
 
         if (processRecord == null) {
+            if (knownAction)
+                NotificationChecks.record(NotificationChecks.Event.reg_gate_bind_no_process, userId);
             throw new RuntimeException("Unable to create " + serviceInfo.name);
         }
 
         // Hold the resolved GMS registration process from the server
         // until its async reply lands (see NotificationKeeper).
-        if (top.niunaijun.blackbox.core.system.notification.NotificationChecks
-                .registration(intent.getAction(), serviceInfo.packageName))
+        if (NotificationChecks.registration(intent.getAction(), serviceInfo.packageName))
             top.niunaijun.blackbox.core.system.DaemonService.registrationBind(
                     userId, serviceInfo.processName, processRecord);
 

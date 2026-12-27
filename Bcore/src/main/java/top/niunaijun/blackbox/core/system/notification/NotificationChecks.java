@@ -79,7 +79,18 @@ public final class NotificationChecks {
         reg_lease_timeout, reg_lease_released_reply, reg_lease_released_death, reg_lease_failed,
         bg_transition, bg_sample_15, bg_sample_90, bg_sample_300,
         bg_main_live, bg_main_idle, bg_persistent_live, bg_persistent_idle,
-        bg_other_live, bg_other_idle
+        bg_other_live, bg_other_idle,
+        // 1.3.63: registration-lease gate probes. Append only; deduped per
+        // profile in append() so repeated binds cannot flood the history.
+        reg_gate_bind_known_gms, reg_gate_bind_known_other, reg_gate_bind_unknown_gms,
+        reg_gate_bind_unresolved, reg_gate_bind_no_process,
+        reg_gate_name_main, reg_gate_name_persistent, reg_gate_name_other, reg_gate_name_null,
+        reg_gate_daemon_absent, reg_gate_keeper_absent, reg_gate_daemon_destroyed,
+        reg_gate_keeper_closed, reg_gate_keeper_stopped, reg_gate_process_null,
+        reg_gate_client_caller_unknown, reg_gate_client_caller_not_main,
+        reg_gate_client_user_mismatch, reg_gate_client_name_invalid,
+        reg_gate_client_no_gms_process, reg_gate_client_fallback_process,
+        reg_gate_client_triggered
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -159,6 +170,10 @@ public final class NotificationChecks {
     private static void append(ArrayDeque<Entry> entries, Entry entry) {
         // Retain the latest lifecycle marker per profile and stage, within a bounded reserve.
         if (entry.event.name().startsWith("gms_persistent_"))
+            entries.removeIf(old -> old.event == entry.event && old.alias.equals(entry.alias));
+        // Gate probes repeat on every registration bind; keep only the
+        // latest marker per profile and gate.
+        if (entry.event.name().startsWith("reg_gate_"))
             entries.removeIf(old -> old.event == entry.event && old.alias.equals(entry.alias));
         if (entry.event == Event.active_query_failed || entry.event == Event.active_query_matched ||
                 entry.event == Event.active_query_unmapped)
@@ -363,7 +378,10 @@ public final class NotificationChecks {
         gms_grace_cancel_start, gms_grace_cancel_stop, gms_grace_cancel_replaced,
         gms_grace_skip_record, gms_grace_skip_started, gms_grace_skip_connected,
         gms_conn_cb_ok, gms_conn_cb_fail,
-        back_resume_candidate, back_resume_reverified
+        back_resume_candidate, back_resume_reverified,
+        // 1.3.63: keep-alive onBind rejection reasons (guest ring; the
+        // gms_bind_ prefix routes these to the provider process number).
+        gms_bind_keep_reject_init, gms_bind_keep_reject_config
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
