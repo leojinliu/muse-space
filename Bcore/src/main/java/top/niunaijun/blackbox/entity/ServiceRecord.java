@@ -102,6 +102,13 @@ public class ServiceRecord {
         return false;
     }
 
+    public boolean hasConnections() {
+        for (BoundInfo bound : mBounds.values()) {
+            if (bound.mBindCount.get() > 0) return true;
+        }
+        return false;
+    }
+
     public BoundInfo getOrCreateBoundInfo(Intent intent) {
         Intent.FilterComparison filterComparison = new Intent.FilterComparison(intent);
         BoundInfo boundInfo = mBounds.get(filterComparison);

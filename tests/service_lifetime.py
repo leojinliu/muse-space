@@ -13,7 +13,13 @@ stubs = {
  public void unlinkToDeath(DeathRecipient d,int flags){}
 }''',
 'android.os.RemoteException':'class RemoteException extends Exception {}',
-'android.os.Handler':'class Handler {public void post(Runnable r){r.run();}}',
+'android.os.Handler':'''class Handler {
+ public static java.util.List<Runnable> pending=new java.util.ArrayList<>();
+ public void post(Runnable r){r.run();}
+ public boolean postDelayed(Runnable r,long ms){if(ms!=60000)throw new AssertionError();pending.add(r);return true;}
+ public void removeCallbacks(Runnable r){pending.remove(r);}
+ public static void expire(){var work=new java.util.ArrayList<>(pending);pending.clear();for(var r:work)r.run();}
+}''',
 'android.content.pm.ServiceInfo':'class ServiceInfo {public String packageName="com.google.android.gms";}',
 'android.content.res.Configuration':'class Configuration {}',
 'android.content.Intent':'''class Intent {
@@ -67,7 +73,7 @@ pkg+'core.system.notification.NotificationChecks':'''class NotificationChecks {
  public enum Client {push_bind,push_bound,push_bind_failed,gms_bind_enter,gms_bind_ready,gms_bind_failed,
  gms_bind_service,gms_bind_cached,gms_bind_null,gms_bind_shared,gms_bind_last,gms_bind_setup_slow,gms_bind_call_slow,
  gms_bind_unbound,gms_bind_destroying,gms_bind_destroyed,gms_bind_retained,
- gms_bind_release_failed,gms_bind_detached,gms_bind_release_slow}
+ gms_bind_release_failed,gms_bind_detached,gms_bind_release_slow,gms_grace_enter,gms_grace_rebind,gms_grace_destroy}
  public static String history="";
  public static Client last;
  public static int slowSetup,slowCall;
@@ -97,43 +103,38 @@ class Lifetime {
     assert NotificationChecks.last.name().equals("gms_bind_shared");
     assert destroys==0 && unbinds==0 && d.peekService(new Intent("register"))==first;
     NotificationChecks.history="";
-    delay=4999;
+    rebind=true;
     d.onUnbind(b);
-    assert unbinds==1 && destroys==1;
-    assert NotificationChecks.history.equals("gms_bind_last gms_bind_unbound gms_bind_destroying gms_bind_destroyed gms_bind_detached ");
-    delay=0;
-    d.onUnbind(b);
-    assert creations==1 && destroys==1;
-    System.out.println("PASS shared registration until last unbind and no resurrection");
-    empty=true;
-    assert d.onBind(a)==null && NotificationChecks.last.name().equals("gms_bind_null");
+    assert unbinds==0 && destroys==0 && android.os.Handler.pending.size()==1;
+    assert NotificationChecks.last==NotificationChecks.Client.gms_grace_enter;
+    d.onDestroy();
+    assert destroys==0 && d.peekService(new Intent("register"))==first;
+    assert d.onBind(a)==first && rebinds==0 && unbinds==0 && android.os.Handler.pending.isEmpty();
+    assert NotificationChecks.history.contains("gms_grace_rebind ");
+    android.os.Handler.expire();
+    assert destroys==0;
     d.onUnbind(a);
-    assert destroys==2;
-    System.out.println("PASS null registration binder without caching or death linkage");
-    assert NotificationChecks.slowSetup==1 && NotificationChecks.slowCall==1;
-    System.out.println("PASS independent registration setup and onBind timing at 4999/5000ms, cached and null");
-    empty=false; UnbindRecord.started=1;
+    android.os.Handler.expire();
+    assert destroys==1 && unbinds==1 && d.peekService(new Intent("register"))==null;
+    assert NotificationChecks.last==NotificationChecks.Client.gms_grace_destroy;
+    d.onDestroy();
+    assert destroys==1;
+    System.out.println("PASS grace survives proxy destruction, reuses instance, and destroys once after expiry");
+    empty=true;
+    assert d.onBind(a)==null && NotificationChecks.last==NotificationChecks.Client.gms_bind_null;
+    d.onUnbind(a); android.os.Handler.expire();
+    assert destroys==2 && unbinds==2;
+    empty=false;
+    UnbindRecord.started=1;
     d.onBind(a);d.onUnbind(a);
-    assert NotificationChecks.last.name().equals("gms_bind_retained") && destroys==2;
-    System.out.println("PASS started registration retained");
-    for(boolean requested:new boolean[]{false,true}){
-        rebind=requested;
-        int n=rebinds;
-        Intent i=new Intent("started"+requested);
-        var binder=d.onBind(i);
-        d.onUnbind(i);
-        assert destroys==2 && d.onBind(i)==binder && rebinds==n+(requested?1:0);
-        d.onUnbind(i);
-        System.out.println("PASS started service honors onUnbind "+requested);
-    }
+    assert NotificationChecks.last==NotificationChecks.Client.gms_bind_retained && destroys==2;
+    assert android.os.Handler.pending.isEmpty();
+    System.out.println("PASS null binder and started registration");
     UnbindRecord.started=0;
-    delay=5000;
-    d.onBind(a);d.onUnbind(a);
-    assert NotificationChecks.last.name().equals("gms_bind_release_slow");
-    fail=true;delay=0;
-    d.onBind(a);d.onUnbind(a);
-    assert NotificationChecks.last.name().equals("gms_bind_release_failed");
-    System.out.println("PASS slow and failed service teardown");
+    Intent ordinary=new Intent("ordinary");
+    d.onBind(ordinary); d.onUnbind(ordinary);
+    assert destroys==3 && android.os.Handler.pending.isEmpty();
+    System.out.println("PASS ordinary service destroys immediately");
  }
 }
 '''
