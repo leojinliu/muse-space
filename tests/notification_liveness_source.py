@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 497' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.67"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 498' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.68"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.67'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.68'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -141,7 +141,7 @@ assert 'static void registrationEnded' in exit_diag and 'classifyRegistration' i
 assert 'REASON_EXIT_SELF' in exit_diag and 'REASON_LOW_MEMORY' in exit_diag
 print('1.3.65 hold and exit-reason source checks passed')
 
-# 1.3.67 foreground-service hold + exit details inside the reg budget.
+# 1.3.66 foreground-service hold + exit details inside the reg budget.
 for event in ('reg_hold_fgs_ok','reg_hold_fgs_failed','reg_hold_fgs_stopped',
               'reg_hold_fgs_stop_failed','reg_signal_9','reg_signal_other',
               'reg_signal_unknown','reg_importance_foreground',
@@ -164,7 +164,7 @@ assert 'regSubreason(row)' in exit_diag and 'regImportance(row)' in exit_diag
 assert 'Event.reg_signal_9' in exit_diag
 manifest = (root / 'Bcore/src/main/AndroidManifest.xml').read_text()
 assert 'FOREGROUND_SERVICE_DATA_SYNC' in manifest and 'dataSync' in manifest
-print('1.3.67 foreground hold and exit-detail source checks passed')
+print('1.3.66 foreground hold and exit-detail source checks passed')
 
 # 1.3.67 guest AMS kill/restart interception. The visible FGS
 # registration slot still died by SIGKILL on device, so explicit kill
@@ -197,3 +197,28 @@ assert process.count('.kill(NotificationChecks.Event.container_kill_') == 3
 die = process[process.index('public void onProcessDie'):process.index('public ProcessRecord findProcessRecord')]
 assert '.kill(' not in die and 'killProcess' not in die
 print('1.3.67 kill-call interception source checks passed')
+
+# 1.3.68 delayed registration unbind + guest GMS persistent flag.
+# No AMS kill call appeared on device and the slot still died by
+# SIGKILL right after the guest unbound, so the guest bind is held
+# open for 90s and guest GMS presents FLAG_PERSISTENT (not SYSTEM).
+delegate = (base / 'fake/delegate/ServiceConnectionDelegate.java').read_text()
+assert 'REG_UNBIND_DELAY_MS = 90_000L' in delegate
+assert 'public synchronized int delayUnbind(Runnable realUnbind)' in delegate
+assert 'public synchronized boolean cancelDelayedUnbind()' in delegate
+assert 'Client.reg_unbind_released' in delegate
+assert 'Client.reg_unbind_failed' in delegate
+for event in ('reg_unbind_delayed', 'reg_unbind_extended',
+              'reg_unbind_released', 'reg_unbind_failed',
+              'reg_unbind_rebind_cancelled'):
+    assert event in checks, event
+assert 'tag.startsWith("reg_unbind_")' in checks
+assert 'releasing.isRegistration()' in iam
+assert 'Client.reg_unbind_delayed' in iam
+assert 'Client.reg_unbind_extended' in iam
+assert 'Client.reg_unbind_rebind_cancelled' in iam
+pm_compat = (base / 'core/system/pm/PackageManagerCompat.java').read_text()
+assert 'ai.flags |= ApplicationInfo.FLAG_PERSISTENT;' in pm_compat
+assert '"com.google.android.gms".equals(ai.packageName)' in pm_compat
+assert 'ai.flags |= ApplicationInfo.FLAG_SYSTEM' not in pm_compat
+print('1.3.68 delayed-unbind and persistent-flag source checks passed')

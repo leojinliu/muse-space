@@ -477,7 +477,15 @@ public final class NotificationChecks {
         gms_kill_target_gms, gms_kill_target_muse, gms_kill_target_other,
         gms_kill_target_unknown,
         gms_kill_caller_gms, gms_kill_caller_muse, gms_kill_caller_other,
-        gms_kill_swallowed, gms_kill_passed
+        gms_kill_swallowed, gms_kill_passed,
+        // 1.3.68: delayed registration unbind in the Muse guest. The
+        // registration slot still died by SIGKILL ~180ms after bind on
+        // device with no AMS kill call, right after the guest unbound;
+        // holding the bind open for 90s tests whether last-unbind
+        // triggers GMS process cleanup. reg_unbind_ routes to the PUSH
+        // ring under the Muse client number. Append only.
+        reg_unbind_delayed, reg_unbind_extended, reg_unbind_released,
+        reg_unbind_failed, reg_unbind_rebind_cancelled
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -920,7 +928,7 @@ public final class NotificationChecks {
                     tag.startsWith("push_") || tag.startsWith("notify_") || event == Client.token_event ||
                     event == Client.registration_response || tag.startsWith("registration_reply_") ? Ring.DELIVERY :
                     provider || tag.startsWith("registration_") ||
-                    tag.startsWith("reg_client_") ? Ring.PUSH : Ring.GUEST;
+                    (tag.startsWith("reg_client_") || tag.startsWith("reg_unbind_")) ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];
                 if (elapsed >= 0 && elapsed < 1000 && ring == Ring.GUEST) return;

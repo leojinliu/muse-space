@@ -12,6 +12,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 import black.android.app.BRIServiceConnectionO;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
@@ -23,6 +27,68 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     private final ComponentName mComponentName;
 
     private final boolean registration;
+    public boolean isRegistration() { return registration; }
+
+    // 1.3.68: delayed registration unbind. On device the GMS
+    // registration slot died by SIGKILL ~180ms after bind, right
+    // after the Muse guest unbound (~100ms), despite bind, started
+    // and foreground-service holds and with no AMS kill call. Holding
+    // the guest bind open for 90s tests whether last-unbind triggers
+    // GMS process cleanup; the async registration then has time to
+    // complete inside the still-bound process.
+    public static volatile long REG_UNBIND_DELAY_MS = 90_000L;
+    private static final ScheduledExecutorService UNBIND_TIMER =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "reg-unbind-delay");
+                t.setDaemon(true);
+                return t;
+            });
+    private ScheduledFuture<?> pendingUnbind;
+    private Runnable pendingUnbindAction;
+    private int unbindGeneration;
+
+    // Returns 0 = newly delayed, 1 = already pending (timer reset),
+    // -1 = not a registration connection (caller unbinds normally).
+    public synchronized int delayUnbind(Runnable realUnbind) {
+        if (!registration) return -1;
+        boolean extended = pendingUnbind != null;
+        if (extended) pendingUnbind.cancel(false);
+        pendingUnbindAction = realUnbind;
+        final int generation = ++unbindGeneration;
+        pendingUnbind = UNBIND_TIMER.schedule(() -> fireDelayedUnbind(generation),
+                REG_UNBIND_DELAY_MS, TimeUnit.MILLISECONDS);
+        return extended ? 1 : 0;
+    }
+
+    private void fireDelayedUnbind(int generation) {
+        Runnable action;
+        synchronized (this) {
+            if (generation != unbindGeneration || pendingUnbindAction == null) return;
+            action = pendingUnbindAction;
+            pendingUnbindAction = null;
+            pendingUnbind = null;
+        }
+        try {
+            action.run();
+            NotificationChecks.client(Client.reg_unbind_released);
+        } catch (RuntimeException | LinkageError e) {
+            NotificationChecks.client(Client.reg_unbind_failed);
+        }
+    }
+
+    // A rebind of the same connection during the delay cancels the
+    // pending release; the bind simply stays open. Returns true when
+    // a pending release was cancelled.
+    public synchronized boolean cancelDelayedUnbind() {
+        if (pendingUnbind == null) return false;
+        pendingUnbind.cancel(false);
+        pendingUnbind = null;
+        pendingUnbindAction = null;
+        unbindGeneration++;
+        return true;
+    }
+
+    public synchronized boolean hasPendingUnbind() { return pendingUnbind != null; }
     private volatile NotificationChecks.Registration trace;
     public synchronized void track(NotificationChecks.Registration attempt) {
         if (attempt == null) return;
@@ -34,6 +100,8 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     }
     private final IBinder.DeathRecipient death = () -> {
         if (trace != null) trace.note(NotificationChecks.Registration.Step.binder_death);
+        // Connection owner died: no delayed release to fire later.
+        cancelDelayedUnbind();
         release();
     };
 
@@ -59,6 +127,7 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     }
 
     private void release() {
+        cancelDelayedUnbind();
         IBinder key = mConn.asBinder();
         if (!sServiceConnectDelegate.remove(key, this)) return;
         try { key.unlinkToDeath(death, 0); } catch (RuntimeException ignored) {}

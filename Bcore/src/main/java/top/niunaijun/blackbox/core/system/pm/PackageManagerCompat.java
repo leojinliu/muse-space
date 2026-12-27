@@ -294,6 +294,19 @@ public class PackageManagerCompat {
                     .getPackageArchiveInfo(sourceDir, 0).applicationInfo;
         }
         ApplicationInfo ai = new ApplicationInfo(p.applicationInfo);
+        // 1.3.68: guest GMS presents as a persistent app, as on a real
+        // device where Play services is a persistent system process.
+        // Its registration slot kept dying by SIGKILL right after the
+        // guest unbound despite bind/started/FGS holds and no AMS kill
+        // call, consistent with GMS cleaning up a non-persistent
+        // process. Only FLAG_PERSISTENT is added, not FLAG_SYSTEM, so
+        // permission/signature/system-app checks are untouched. This
+        // generation point covers GMS self-queries and Muse querying
+        // GMS, both via the guest package-manager proxy. The copy is
+        // mutated, never the stored package record directly (the flag
+        // is idempotent if a generated copy is stored back).
+        if ("com.google.android.gms".equals(ai.packageName))
+            ai.flags |= ApplicationInfo.FLAG_PERSISTENT;
         if ((flags & PackageManager.GET_META_DATA) != 0) {
             ai.metaData = p.mAppMetaData;
         }

@@ -53,7 +53,7 @@ stubs={
   public void note(Step s){events.add(s);}
   public static void request(String action,String transport){}
  }
- public enum Client {registration_bind,registration_resolved,registration_unresolved,registration_filtered,registration_route_missing,registration_bind_error,registration_unbound,registration_callback_error,registration_dead,registration_null,registration_connected,registration_wait_5s,registration_released_pending,registration_callback_enter,registration_release_fast,registration_release_later,registration_unbind_client,registration_unbind_cleanup,registration_reply_before_release,registration_no_reply_before_release,reg_client_trigger_call,reg_client_trigger_ok,reg_client_trigger_service_null,reg_client_trigger_remote_exception,reg_client_trigger_runtime_exception}
+ public enum Client {registration_bind,registration_resolved,registration_unresolved,registration_filtered,registration_route_missing,registration_bind_error,registration_unbound,registration_callback_error,registration_dead,registration_null,registration_connected,registration_wait_5s,registration_released_pending,registration_callback_enter,registration_release_fast,registration_release_later,registration_unbind_client,registration_unbind_cleanup,registration_reply_before_release,registration_no_reply_before_release,reg_client_trigger_call,reg_client_trigger_ok,reg_client_trigger_service_null,reg_client_trigger_remote_exception,reg_client_trigger_runtime_exception,reg_unbind_delayed,reg_unbind_extended,reg_unbind_released,reg_unbind_failed,reg_unbind_rebind_cancelled}
  public static Runnable pending; public static void afterBind(Runnable sample){pending=sample;}
  public static Client last,previous;
  public static java.util.List<Client> triggerEvents=new java.util.ArrayList<>();
@@ -148,14 +148,23 @@ public class ServiceTest {
           assert original.calls==n+1 && NotificationChecks.last==Client.registration_callback_error;
           systemKey.connected(null,service,session,false);
           SystemClock.now+=prior==0?60:150;
+          ServiceConnectionDelegate.REG_UNBIND_DELAY_MS=50;
           assert (boolean)new UnbindService().hook(null,unbind,new Object[]{original});
+          // 1.3.68: unbind is delayed; delegate and server key stay.
+          assert NotificationChecks.last==Client.reg_unbind_delayed;
+          assert ServiceConnectionDelegate.getDelegate(original)!=null && BlackBoxCore.key==original;
+          // Repeat unbind is idempotent and resets the timer.
+          assert (boolean)new UnbindService().hook(null,unbind,new Object[]{original});
+          assert NotificationChecks.last==Client.reg_unbind_extended;
+          Thread.sleep(300);
+          assert NotificationChecks.last==Client.reg_unbind_released;
           systemKey.connected(null,service,null,false);
           NotificationChecks.pending.run();
-          assert original.calls==n+2 && NotificationChecks.last==Client.registration_unbound;
+          assert original.calls==n+2;
           var phases=NotificationChecks.Registration.events;
           assert phases.get(0).name().equals("bind") && phases.contains(NotificationChecks.Registration.Step.connected);
           assert phases.get(phases.size()-2).name().equals("release_requested") && phases.get(phases.size()-1).name().equals("release_client");
-          assert NotificationChecks.previous==(prior==0?Client.registration_release_fast:Client.registration_release_later);
+          assert NotificationChecks.previous==Client.registration_unbound;
        }
        assert original.recipient==null && BlackBoxCore.key==null && ServiceConnectionDelegate.getDelegate(original)==null;
        // Lease trigger fires once per tracked bind whose server route

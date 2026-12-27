@@ -454,6 +454,13 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                     if (tracked) {
                         scoped = proxy;
                         proxy.track(attempt);
+                        // 1.3.68: rebind during the delayed-unbind
+                        // window cancels the pending release; the
+                        // original bind simply stays open, so
+                        // ActiveServices and the real AMS connection
+                        // records never saw an unbind at all.
+                        if (proxy.cancelDelayedUnbind())
+                            NotificationChecks.client(Client.reg_unbind_rebind_cancelled);
                     }
                     args[4] = proxy;
 
@@ -576,6 +583,33 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             }
             ServiceConnectionDelegate releasing = ServiceConnectionDelegate.getDelegate(iServiceConnection.asBinder());
             if (releasing != null) releasing.traceReleaseRequest();
+            // 1.3.68: delay the real unbind of a tracked registration
+            // connection by 90s (see ServiceConnectionDelegate). The
+            // guest sees success now; neither the server
+            // ActiveServices record nor the real AMS binding is torn
+            // down until the timer fires, so the GMS registration
+            // service stays bound and its process gets no last-unbind
+            // cleanup trigger. Repeat unbinds reset the timer.
+            if (releasing != null && releasing.isRegistration()) {
+                final Object[] unbindArgs = args.clone();
+                final int userId = BActivityThread.getUserId();
+                final IBinder originalBinder = iServiceConnection.asBinder();
+                final ServiceConnectionDelegate delegate = releasing;
+                int delayed = delegate.delayUnbind(() -> {
+                    BlackBoxCore.getBActivityManager().unbindService(originalBinder, userId);
+                    unbindArgs[0] = delegate;
+                    try { method.invoke(who, unbindArgs); }
+                    catch (Exception e) { throw new RuntimeException(e); }
+                    delegate.releaseRegistration();
+                });
+                if (delayed >= 0) {
+                    NotificationChecks.client(delayed == 1
+                            ? Client.reg_unbind_extended : Client.reg_unbind_delayed);
+                    // unbindService returns boolean on current
+                    // Android; report success to the guest now.
+                    return method.getReturnType() == boolean.class ? Boolean.TRUE : null;
+                }
+            }
             BlackBoxCore.getBActivityManager().unbindService(iServiceConnection.asBinder(), BActivityThread.getUserId());
             ServiceConnectionDelegate delegate = ServiceConnectionDelegate.getDelegate(iServiceConnection.asBinder());
             if (delegate != null) {
