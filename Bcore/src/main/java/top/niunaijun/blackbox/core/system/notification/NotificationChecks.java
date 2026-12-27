@@ -93,7 +93,15 @@ public final class NotificationChecks {
         reg_gate_client_triggered,
         // 1.3.64: split unknown-action GMS binds into null vs other action,
         // so a stripped action is distinguishable from a different action.
-        reg_gate_bind_null_gms, reg_gate_bind_other_gms
+        reg_gate_bind_null_gms, reg_gate_bind_other_gms,
+        // 1.3.65: started-service hold for the registration slot and the
+        // OS exit-reason category when that process dies under the lease.
+        // Append only; reg_hold_/reg_exit_ share the reg retention budget.
+        reg_hold_start_ok, reg_hold_start_failed,
+        reg_hold_stopped, reg_hold_stop_failed,
+        reg_exit_self, reg_exit_signal, reg_exit_low_memory, reg_exit_user,
+        reg_exit_crash, reg_exit_native, reg_exit_anr, reg_exit_dependency,
+        reg_exit_other, reg_exit_unknown
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -175,7 +183,8 @@ public final class NotificationChecks {
     private static boolean regEvent(Entry e) {
         String name = e.event.name();
         return name.startsWith("reg_lease_") || name.startsWith("reg_gate_") ||
-                name.startsWith("reg_proc_");
+                name.startsWith("reg_proc_") || name.startsWith("reg_hold_") ||
+                name.startsWith("reg_exit_");
     }
 
     private static boolean persistentEvent(Entry e) {
@@ -426,7 +435,10 @@ public final class NotificationChecks {
         // trigger call was made or how it failed. Append only.
         reg_client_trigger_call, reg_client_trigger_ok,
         reg_client_trigger_service_null, reg_client_trigger_remote_exception,
-        reg_client_trigger_runtime_exception
+        reg_client_trigger_runtime_exception,
+        // 1.3.65: started-hold rejection reasons in the slot process
+        // (gms_bind_ prefix routes these to the provider number).
+        gms_bind_hold_reject_init, gms_bind_hold_reject_config
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.

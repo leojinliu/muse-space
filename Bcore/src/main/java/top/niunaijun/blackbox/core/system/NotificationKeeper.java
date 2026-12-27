@@ -607,6 +607,7 @@ final class NotificationKeeper {
         ScheduledFuture<?> timeout, retry;
         GuestWatch death;
         boolean registered, bound, released, declinedRecorded;
+        boolean holdStarted, holdFailRecorded, exitNoted, detached;
         int attempts;
 
         RegLease(int user, String name, ProcessRecord process) {
@@ -629,7 +630,88 @@ final class NotificationKeeper {
             try { gmsWorkers.execute(this::bindWhenReady); }
             catch (java.util.concurrent.RejectedExecutionException ignored) { release(Event.reg_lease_failed); }
         }
-        void extend() { scheduleTimeout(); }
+        void extend() {
+            scheduleTimeout();
+            // A hold start refused earlier (e.g. background start
+            // restriction) gets another chance on each repeated bind.
+            if (!holdStarted) startHoldLocked();
+        }
+        private Intent holdIntent(String action) {
+            Intent intent = new Intent(action);
+            intent.setComponent(new ComponentName(BlackBoxCore.getHostPkg(),
+                    ProxyManifest.getProxyService(process.bpid)));
+            intent.putExtra("keep_user", user);
+            intent.putExtra("keep_slot", process.bpid);
+            return intent;
+        }
+        // 1.3.65: started-service hold on the registration slot, in
+        // addition to the BIND_IMPORTANT lease bind. On device the slot
+        // process died ~100-200ms after reg_lease_bound despite the
+        // bind; a started service keeps it out of the empty/cached
+        // state Android reaps first. Caller holds the keeper monitor;
+        // initLock has already completed, so the slot can validate.
+        private void startHoldLocked() {
+            if (holdStarted || detached) return;
+            try {
+                if (context.startService(holdIntent(ProxyService.ACTION_REG_HOLD)) != null) {
+                    holdStarted = true;
+                    NotificationChecks.process(Event.reg_hold_start_ok, user,
+                            process.diagnosticNumber);
+                    return;
+                }
+            } catch (RuntimeException failure) { /* recorded below */ }
+            if (!holdFailRecorded) {
+                holdFailRecorded = true;
+                NotificationChecks.process(Event.reg_hold_start_failed, user,
+                        process.diagnosticNumber);
+            }
+        }
+        private boolean processAlive() {
+            return process.bActivityThread != null
+                    && process.bActivityThread.asBinder().isBinderAlive();
+        }
+        // Stop via a REG_HOLD_STOP start intent -> stopSelf(holdStartId)
+        // in the slot, never context.stopService: that would destroy
+        // ProxyService even when a guest service started it in the same
+        // slot. A background-restricted stop start is retried on the
+        // keeper timer; the hold is bounded by the process lifetime
+        // either way. Caller holds the keeper monitor.
+        private void stopHoldLocked(int attempt) {
+            if (!holdStarted) return;
+            if (!processAlive()) { holdStarted = false; return; }
+            try {
+                if (context.startService(holdIntent(ProxyService.ACTION_REG_HOLD_STOP)) != null) {
+                    holdStarted = false;
+                    NotificationChecks.process(Event.reg_hold_stopped, user,
+                            process.diagnosticNumber);
+                    return;
+                }
+            } catch (RuntimeException failure) { /* retry below */ }
+            if (attempt >= 12) {
+                holdStarted = false;
+                NotificationChecks.process(Event.reg_hold_stop_failed, user,
+                        process.diagnosticNumber);
+                return;
+            }
+            try {
+                timer.schedule(() -> {
+                    synchronized (NotificationKeeper.this) { stopHoldLocked(attempt + 1); }
+                }, 30, TimeUnit.SECONDS);
+            } catch (RuntimeException unavailable) {
+                holdStarted = false;
+                NotificationChecks.process(Event.reg_hold_stop_failed, user,
+                        process.diagnosticNumber);
+            }
+        }
+        // Record the OS exit-reason category once, if the slot process
+        // actually died. Async lookup in ExitDiagnostics; never blocks
+        // release. Caller holds the keeper monitor.
+        private void noteExitIfDeadLocked() {
+            if (exitNoted || process.bActivityThread == null || processAlive()) return;
+            exitNoted = true;
+            try { ExitDiagnostics.registrationEnded(process); }
+            catch (RuntimeException | LinkageError ignored) { }
+        }
         private void scheduleTimeout() {
             if (timeout != null) timeout.cancel(false);
             timeout = timer.schedule(() -> {
@@ -650,6 +732,7 @@ final class NotificationKeeper {
                     release(Event.reg_lease_released_death);
                     return;
                 }
+                startHoldLocked();
                 Intent intent = new Intent(ProxyService.ACTION_KEEP_ALIVE);
                 ComponentName component = new ComponentName(BlackBoxCore.getHostPkg(),
                         ProxyManifest.getProxyService(process.bpid));
@@ -716,10 +799,14 @@ final class NotificationKeeper {
             detach();
         }
         void detach() {
+            if (detached) return;
+            detached = true;
             released = true;
             if (timeout != null) timeout.cancel(false);
             if (retry != null) retry.cancel(false);
             if (death != null) { death.close(); death = null; }
+            noteExitIfDeadLocked();
+            stopHoldLocked(0);
             if (registered) {
                 registered = false;
                 try { context.unbindService(this); } catch (RuntimeException ignored) { }

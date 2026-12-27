@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 494' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.64"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 495' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.65"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.64'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.65'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -122,3 +122,21 @@ assert 'reg > 40' in checks and 'persistent > 40' in checks
 assert 'capEvent(entries, entry.event, 4)' in checks
 assert 'regEvent(e)' in checks
 print('1.3.64 retention and trigger probe source checks passed')
+
+# 1.3.65 started-service hold + registration exit-reason category.
+exit_diag = (base / 'core/system/ExitDiagnostics.java').read_text()
+for event in ('reg_hold_start_ok','reg_hold_start_failed','reg_hold_stopped',
+              'reg_hold_stop_failed','reg_exit_self','reg_exit_signal',
+              'reg_exit_low_memory','reg_exit_user','reg_exit_unknown'):
+    assert event in checks, event
+assert 'name.startsWith("reg_hold_")' in checks and 'name.startsWith("reg_exit_")' in checks
+assert 'ACTION_REG_HOLD' in proxy_service and 'ACTION_REG_HOLD_STOP' in proxy_service
+assert 'stopSelf(holdId)' in proxy_service and 'keepConfigValid' in proxy_service
+assert 'gms_bind_hold_reject_init' in checks and 'gms_bind_hold_reject_config' in proxy_service
+assert 'startHoldLocked()' in keeper and 'stopHoldLocked(0)' in keeper
+assert 'ProxyService.ACTION_REG_HOLD' in keeper and 'ACTION_REG_HOLD_STOP' in keeper
+assert 'context.stopService(' not in keeper.split('class RegLease')[1].split('guestBackground')[0]
+assert 'ExitDiagnostics.registrationEnded(process)' in keeper
+assert 'static void registrationEnded' in exit_diag and 'classifyRegistration' in exit_diag
+assert 'REASON_EXIT_SELF' in exit_diag and 'REASON_LOW_MEMORY' in exit_diag
+print('1.3.65 hold and exit-reason source checks passed')

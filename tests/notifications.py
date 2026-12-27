@@ -126,8 +126,8 @@ stubs={
  public java.io.File getNoBackupFilesDir(){return new java.io.File(".");}
 }''',
 'android.content.ComponentName':'record ComponentName(String getPackageName,String getClassName){}',
-'android.content.Intent':'''class Intent {public Intent(String s){}public ComponentName cmp;
- public String getAction(){return null;} public boolean hasExtra(String k){throw new AssertionError();}
+'android.content.Intent':'''class Intent {public final String action;public Intent(String s){action=s;}public ComponentName cmp;
+ public String getAction(){return action;} public boolean hasExtra(String k){throw new AssertionError();}
  public void setComponent(ComponentName n){cmp=n;} public void setIdentifier(String s){}
  public void putExtra(String k,int i){}}''',
 'android.content.ServiceConnection':'''interface ServiceConnection {void onServiceConnected(ComponentName c,android.os.IBinder b);
@@ -139,6 +139,11 @@ stubs={
   if(mode==2)throw new SecurityException();
   if(mode==0)conn.onServiceConnected(cmp,new android.os.Binder());return true;}
  public void unbindService(android.content.ServiceConnection c){}
+ public final java.util.List<String> starts=new java.util.concurrent.CopyOnWriteArrayList<>();
+ public int startMode;
+ public android.content.ComponentName startService(android.content.Intent i){
+  if(startMode==1)throw new IllegalStateException("background");
+  starts.add(i.getAction());return i.cmp;}
  public int count(){return count;} public void mode(int m){mode=m;}
  public android.content.ServiceConnection last(){return last;}
 }''',
@@ -150,7 +155,8 @@ stubs={
  public static String getHostPkg(){return "host";} public static BlackBoxCore getBActivityManager(){return new BlackBoxCore();} public void onGuestBackground(){}}''',
 'top.niunaijun.blackbox.utils.compat.BuildCompat':'class BuildCompat {public static boolean isOreo(){return true;}}',
 'top.niunaijun.blackbox.proxy.ProxyManifest':'class ProxyManifest {public static String getProxyService(int slot){return "p"+slot;}}',
-'top.niunaijun.blackbox.proxy.ProxyService':'class ProxyService {public static String ACTION_KEEP_ALIVE="keep";}',
+'top.niunaijun.blackbox.proxy.ProxyService':'class ProxyService {public static final String ACTION_KEEP_ALIVE="keep";public static final String ACTION_REG_HOLD="hold";public static final String ACTION_REG_HOLD_STOP="hold_stop";}',
+pkg+'.ExitDiagnostics':'class ExitDiagnostics {public static int regEnded;static void registrationEnded(ProcessRecord p){regEnded++;}}',
 'android.util.Log':'class Log {public static int w(String s,String m){return 0;}}',
 'top.niunaijun.blackbox.app.BActivityThread':'class BActivityThread {public static int getUserId(){return 1;}}',
 pkg+'.ServiceManager':'class ServiceManager {public static String NOTIFICATION_MANAGER="notification";}',

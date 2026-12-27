@@ -22,6 +22,61 @@ final class ExitDiagnostics {
     static void ended(ProcessRecord p) { ended(p,false); }
     static void providerEnded(ProcessRecord p) { ended(p,true); }
 
+    // 1.3.65: the GMS registration slot died under its lease on device
+    // (~100-200ms after reg_lease_bound). Record only the OS exit-reason
+    // category (plus the coarse subreason enum) so self-exit, signal,
+    // low-memory and empty-process reaping are distinguishable. Async:
+    // scheduled like ended(), never blocks lease release.
+    static void registrationEnded(ProcessRecord p) {
+        final long end = System.currentTimeMillis();
+        final long start = p.recordCreated;
+        final int pid = p.pid, user = p.userId, label = p.diagnosticNumber, slot = p.bpid;
+        if (Build.VERSION.SDK_INT < 30 || pid <= 0 || slot < 0) {
+            NotificationChecks.process(Event.reg_exit_unknown,user,label);
+            return;
+        }
+        try {
+            worker.schedule(() -> {
+                try {
+                    publishRegistration(BlackBoxCore.getContext(),pid,
+                            ProxyManifest.getProcessName(slot),start,end,user,label);
+                } catch (RuntimeException | LinkageError unavailable) {
+                    NotificationChecks.process(Event.reg_exit_unknown,user,label);
+                }
+            }, 1600, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException ignored) {
+            NotificationChecks.process(Event.reg_exit_unknown,user,label);
+        }
+    }
+
+    @android.annotation.TargetApi(30)
+    static void publishRegistration(Context ctx,int pid,String name,long start,long end,int user,int label) {
+        ApplicationExitInfo row = unique(ctx,pid,name,start,end);
+        if (row == null) {
+            NotificationChecks.process(Event.reg_exit_unknown,user,label);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 31)
+            NotificationChecks.process(subreason(row),user,label);
+        NotificationChecks.process(classifyRegistration(row.getReason()),user,label);
+    }
+
+    @android.annotation.TargetApi(30)
+    static Event classifyRegistration(int reason) {
+        switch (reason) {
+            case ApplicationExitInfo.REASON_EXIT_SELF: return Event.reg_exit_self;
+            case ApplicationExitInfo.REASON_SIGNALED: return Event.reg_exit_signal;
+            case ApplicationExitInfo.REASON_LOW_MEMORY: return Event.reg_exit_low_memory;
+            case ApplicationExitInfo.REASON_USER_REQUESTED:
+            case ApplicationExitInfo.REASON_USER_STOPPED: return Event.reg_exit_user;
+            case ApplicationExitInfo.REASON_CRASH: return Event.reg_exit_crash;
+            case ApplicationExitInfo.REASON_CRASH_NATIVE: return Event.reg_exit_native;
+            case ApplicationExitInfo.REASON_ANR: return Event.reg_exit_anr;
+            case ApplicationExitInfo.REASON_DEPENDENCY_DIED: return Event.reg_exit_dependency;
+            default: return reason<=0 ? Event.reg_exit_unknown : Event.reg_exit_other;
+        }
+    }
+
     private static void ended(ProcessRecord p,boolean provider) {
         final long end = System.currentTimeMillis();
         final long start = p.recordCreated;
