@@ -22,6 +22,18 @@ assert 'NotificationChecks.replySince(callbackAt)' in delegate
 assert 'registration_no_reply_before_release' in delegate
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 481' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.51"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 482' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.52"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
+
+# Watchdog must supersede only the current attempt, release its gate, and retry.
+assert 'a.current() && !a.leaseRequested' in keeper
+assert 'a.stage("attempt_stuck");\n                            a.fail();' in keeper
+assert 'gms.get(key()) == this' in keeper and 'if (!current()) return;' in keeper
+assert 'gmsInitializing == this' in keeper and 'NotificationKeeper.this.notifyAll()' in keeper
+assert 'TimeUnit.NANOSECONDS.timedWait' in keeper and 'remaining <= 0' in keeper
+assert '(owner.info.id % 21 * 13) % 21' in keeper
+assert len({(i * 13) % 21 for i in range(1, 4)}) == 3
+for role in ('main', 'persistent'):
+    for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
+        assert f'gms_{role}_{stage}' in checks
