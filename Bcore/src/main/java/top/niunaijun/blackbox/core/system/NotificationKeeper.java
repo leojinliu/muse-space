@@ -33,6 +33,9 @@ final class NotificationKeeper {
     private final android.app.Service context;
     private final ScheduledExecutorService timer;
     private final ExecutorService workers;
+    private final ExecutorService gmsWorkers = new java.util.concurrent.ThreadPoolExecutor(0, 16, 60, TimeUnit.SECONDS,
+            new java.util.concurrent.SynchronousQueue<>());
+    private GmsAttempt gmsInitializing;
     private final Map<Integer,Attempt> running = new HashMap<>();
     private final Set<Integer> stopped = new HashSet<>();
     private final Map<String,GmsAttempt> gms = new HashMap<>();
@@ -195,6 +198,7 @@ final class NotificationKeeper {
         for (Attempt a : running.values()) a.detach();
         running.clear();
         workers.shutdownNow();
+        gmsWorkers.shutdownNow();
     }
 
     private final class Attempt implements ServiceConnection {
@@ -369,10 +373,18 @@ final class NotificationKeeper {
         a.pending = timer.schedule(() -> {
             synchronized (NotificationKeeper.this) {
                 if (!a.current()) { a.stage("attempt_stale"); return; }
-                try { workers.execute(a::begin); }
-                catch (java.util.concurrent.RejectedExecutionException ignored) { a.stage("attempt_rejected"); }
+                a.watchdog = timer.schedule(() -> {
+                    synchronized (NotificationKeeper.this) {
+                        if (a.current() && !a.leaseRequested) {
+                            a.stage("attempt_stuck");
+                            a.fail();
+                        }
+                    }
+                }, 45, TimeUnit.SECONDS);
+                try { gmsWorkers.execute(a::begin); }
+                catch (java.util.concurrent.RejectedExecutionException ignored) { a.stage("attempt_rejected"); a.fail(); }
             }
-        }, delay, TimeUnit.SECONDS);
+        }, delay + (retry && delay > 0 ? (owner.info.id % 21 * 13) % 21 : 0), TimeUnit.SECONDS);
     }
 
     private void stopGms(int user) {
@@ -388,9 +400,9 @@ final class NotificationKeeper {
         final String name;
         ProcessRecord process;
         ComponentName expected;
-        ScheduledFuture<?> pending;
+        ScheduledFuture<?> pending, watchdog;
         GuestWatch death;
-        boolean registered, bound;
+        boolean registered, bound, leaseRequested;
         long since;
 
         GmsAttempt(Attempt owner, String name, int failures) { this.owner = owner; this.name = name; this.failures = failures; }
@@ -410,13 +422,34 @@ final class NotificationKeeper {
                 if (!installed(owner.info) || !BPackageManagerService.get().isInstalled(GMS, owner.info.id)) {
                     stage("start_unavailable"); fail(); return;
                 }
+                stage("start_call");
                 ProcessRecord p = BProcessManagerService.get().startProcessLocked(GMS, name, owner.info.id, -1, -1);
                 if (p == null) { stage("start_null"); fail(); return; }
                 if (p.userId != owner.info.id || !GMS.equals(p.getPackageName()) || !name.equals(p.processName)) { stage("start_mismatch"); fail(); return; }
                 if (!owner.live(p)) { stage("start_dead"); fail(); return; }
                 synchronized (NotificationKeeper.this) { if (!current()) { stage("attempt_stale"); return; } }
                 failure = "bind_exception";
-                p.bActivityThread.bindApplication();
+                synchronized (NotificationKeeper.this) {
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
+                    while (current() && gmsInitializing != null) {
+                        long remaining = deadline - System.nanoTime();
+                        if (remaining <= 0) { fail(); return; }
+                        TimeUnit.NANOSECONDS.timedWait(NotificationKeeper.this, remaining);
+                    }
+                    if (!current()) { stage("attempt_stale"); return; }
+                    gmsInitializing = this;
+                }
+                long bindStart = SystemClock.elapsedRealtime();
+                try {
+                    stage("bind_call");
+                    p.bActivityThread.bindApplication();
+                    stage("bind_returned");
+                    long duration = SystemClock.elapsedRealtime() - bindStart;
+                    stage(duration < 10000 ? "bind_lt10" : duration < 45000 ? "bind_10_45" : "bind_over45");
+                } finally {
+                    synchronized (NotificationKeeper.this) { releaseInit(); }
+                }
+                synchronized (NotificationKeeper.this) { if (!current()) { stage("attempt_stale"); return; } }
                 if (!installed(owner.info) || !BPackageManagerService.get().isInstalled(GMS, owner.info.id) ||
                         !owner.live(p) || BProcessManagerService.get().findProcessRecord(GMS, name, owner.info.id) != p) {
                     stage("bind_invalid"); fail(); return;
@@ -432,8 +465,10 @@ final class NotificationKeeper {
                     if (!current()) { stage("attempt_stale"); return; }
                     process = p; expected = component; registered = true;
                     pending = timer.schedule(() -> { synchronized (NotificationKeeper.this) { if (!bound) fail(Event.gms_lease_timeout); } }, 30, TimeUnit.SECONDS);
+                    leaseRequested = true;
+                    if (watchdog != null) watchdog.cancel(false);
                     stage("lease_requested");
-                    // A lease bind is observed separately from startup; ANR exits alone do not establish causation.
+                    // Preserve lease importance: the observed ANRs do not establish that this flag causes them.
                     NotificationChecks.process(Event.gms_lease_requested, owner.info.id, p.diagnosticNumber);
                     if (!context.bindService(intent, this, Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT)) fail(Event.gms_lease_declined);
                 }
@@ -458,8 +493,16 @@ final class NotificationKeeper {
         @Override public void onServiceDisconnected(ComponentName name) { fail(Event.gms_lease_disconnected); }
         @Override public void onBindingDied(ComponentName name) { fail(Event.gms_lease_disconnected); }
         @Override public void onNullBinding(ComponentName name) { fail(Event.gms_lease_null); }
+        void releaseInit() {
+            // detach() callers hold the monitor today; do not depend on it.
+            synchronized (NotificationKeeper.this) {
+                if (gmsInitializing == this) { gmsInitializing = null; NotificationKeeper.this.notifyAll(); }
+            }
+        }
         void detach() {
             if (pending != null) pending.cancel(false);
+            if (watchdog != null) watchdog.cancel(false);
+            releaseInit();
             if (death != null) { death.close(); death = null; }
             if (registered) { registered = false; try { context.unbindService(this); } catch (RuntimeException ignored) {} }
         }
