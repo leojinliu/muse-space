@@ -46,6 +46,12 @@ stubs={
 'top.niunaijun.blackbox.utils.compat.BuildCompat':'class BuildCompat {public static boolean isOreo(){return true;}}',
 'top.niunaijun.blackbox.core.GmsCore':'class GmsCore {public static boolean isBlockedGmsBloatService(String p,String n){return false;}}',
 'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'''class NotificationChecks{
+ public static class Registration {
+  public enum Step {bind,accepted,refused,failed,reused,release_requested,release_client,release_cleanup,binder_death,connected,dead_service,null_service,callback_error}
+  public static java.util.List<Step> events=new java.util.ArrayList<>();
+  public static Registration begin(){Registration r=new Registration();r.note(Step.bind);return r;}
+  public void note(Step s){events.add(s);}
+ }
  public enum Client {registration_bind,registration_resolved,registration_unresolved,registration_filtered,registration_route_missing,registration_bind_error,registration_unbound,registration_callback_error,registration_dead,registration_null,registration_connected,registration_wait_5s,registration_released_pending,registration_callback_enter,registration_release_fast,registration_release_later,registration_unbind_client,registration_unbind_cleanup,registration_reply_before_release,registration_no_reply_before_release}
  public static Runnable pending; public static void afterBind(Runnable sample){pending=sample;}
  public static Client last,previous;
@@ -141,6 +147,9 @@ public class ServiceTest {
           systemKey.connected(null,service,null,false);
           NotificationChecks.pending.run();
           assert original.calls==n+2 && NotificationChecks.last==Client.registration_unbound;
+          var phases=NotificationChecks.Registration.events;
+          assert phases.get(0).name().equals("bind") && phases.contains(NotificationChecks.Registration.Step.connected);
+          assert phases.get(phases.size()-2).name().equals("release_requested") && phases.get(phases.size()-1).name().equals("release_client");
           assert NotificationChecks.previous==(prior==0?Client.registration_release_fast:Client.registration_release_later);
        }
        assert original.recipient==null && BlackBoxCore.key==null && ServiceConnectionDelegate.getDelegate(original)==null;

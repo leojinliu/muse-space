@@ -75,6 +75,9 @@ internal object SpaceSessions {
 
     fun reportForHelp(): String = ShortcutHistory.report()
 
+    // Record entry before the task lookup, even if validation returns early.
+    fun desktopEntry() { runCatching { ShortcutHistory.record("desktop_entry",null,-1,null) } }
+
     private var previousHint: Toast? = null
     fun dismissHint() {
         previousHint?.cancel()
@@ -351,6 +354,7 @@ internal object SpaceSessions {
                         finish(false)
                     }
                 } else if (Build.VERSION.SDK_INT >= 34 && (event == "resumed" || event == "restored")) {
+                    detail("resume_without_request")
                     runCatching { offerSetup(message.data.getBinder("resume")) }
                 }
                 if (state.phase == Phase.INVALID) {
@@ -923,7 +927,7 @@ private object ShortcutHistory {
     private val current = java.util.ArrayDeque<Pair<Long,String>>()
     // Never pass arbitrary values from a guest to disk, Help or logcat.
     private val vocabulary = setOf(
-        "cold_root", "cold_query", "cold_walk", "cold_compare", "cold_refresh_tag", "cold_refresh", "cold_validate",
+        "desktop_entry", "resume_without_request", "cold_root", "cold_query", "cold_walk", "cold_compare", "cold_refresh_tag", "cold_refresh", "cold_validate",
         "post_waiting", "post_query", "post_walk", "post_sample", "post_returned",
         "selection_lt100", "selection_lt500", "selection_lt1800", "selection_later",
         "selection_settle", "selection_paused", "stop_retry", "stop_refused",

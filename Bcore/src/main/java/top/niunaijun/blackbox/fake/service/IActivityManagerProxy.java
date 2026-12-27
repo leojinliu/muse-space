@@ -249,6 +249,8 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Intent intent = (Intent) args[1];
             if (registrationRequest(intent)) NotificationChecks.client(Client.registration_start);
+            if (intent != null) NotificationChecks.Registration.outgoing(intent.getAction(),
+                    intent.getComponent() == null ? intent.getPackage() : intent.getComponent().getPackageName(),true);
             String resolvedType = (String) args[2];
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, 0, resolvedType, BActivityThread.getUserId());
             if (resolveInfo == null) {
@@ -368,6 +370,7 @@ public class IActivityManagerProxy extends ClassInvocationStub {
 
     public static Object BindServiceCommon(Object who, Method method, Object[] args,int callingPackageIndex) throws Throwable {
         boolean registration = false;
+        NotificationChecks.Registration attempt = null;
         boolean tracked = false, committed = false, fresh = false;
         IBinder original = null;
         ServiceConnectionDelegate scoped = null;
@@ -386,6 +389,7 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             
 
             registration = registrationRequest(intent);
+            if (registration) attempt = NotificationChecks.Registration.begin();
             if (registration) NotificationChecks.client(Client.registration_bind);
             int userId = intent.getIntExtra("_B_|_UserId", -1);
             userId = userId == -1 ? BActivityThread.getUserId() : userId;
@@ -424,7 +428,10 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                         intent.setComponent(new ComponentName(resolveInfo.serviceInfo.packageName, resolveInfo.serviceInfo.name));
                     }
                     ServiceConnectionDelegate proxy = ServiceConnectionDelegate.createProxy(connection, intent, tracked);
-                    if (tracked) scoped = proxy;
+                    if (tracked) {
+                        scoped = proxy;
+                        proxy.track(attempt);
+                    }
                     args[4] = proxy;
 
                     // ActiveServices is keyed by the original connection. Keep that same key for unbind.
@@ -454,10 +461,15 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             }
             Object result = method.invoke(who, args);
             committed = result instanceof Number && ((Number)result).intValue() > 0;
+            if (attempt != null && committed) attempt.note(NotificationChecks.Registration.Step.accepted);
             if (registration) NotificationChecks.registrationResult(result);
             if (committed && fresh && scoped != null) scoped.watchRegistration();
             return result;
         } catch (Exception e) {
+            if (attempt != null) {
+                attempt.note(NotificationChecks.Registration.Step.failed);
+                attempt = null;
+            }
             if (registration) NotificationChecks.client(Client.registration_bind_error);
             if (tracked) {
                 if (e instanceof java.lang.reflect.InvocationTargetException && e.getCause() != null)
@@ -467,6 +479,7 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             Slog.e(TAG, "BindServiceCommon: Unexpected error", e);
             return method.invoke(who, args);
         } finally {
+            if (attempt != null && !committed) attempt.note(NotificationChecks.Registration.Step.refused);
             if (tracked && fresh && !committed) {
                 if (scoped != null) scoped.releaseRegistration(false);
                 try { BlackBoxCore.getBActivityManager().unbindService(original, profile); }
@@ -538,6 +551,8 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             if (iServiceConnection == null) {
                 return method.invoke(who, args);
             }
+            ServiceConnectionDelegate releasing = ServiceConnectionDelegate.getDelegate(iServiceConnection.asBinder());
+            if (releasing != null) releasing.traceReleaseRequest();
             BlackBoxCore.getBActivityManager().unbindService(iServiceConnection.asBinder(), BActivityThread.getUserId());
             ServiceConnectionDelegate delegate = ServiceConnectionDelegate.getDelegate(iServiceConnection.asBinder());
             if (delegate != null) {
@@ -701,6 +716,8 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             Intent intent = (Intent) args[intentIndex];
             String resolvedType = (String) args[intentIndex + 1];
             if (registrationRequest(intent)) NotificationChecks.client(Client.registration_broadcast);
+            if (intent != null) NotificationChecks.Registration.outgoing(intent.getAction(),
+                    intent.getComponent() == null ? intent.getPackage() : intent.getComponent().getPackageName(),false);
             Intent proxyIntent = BlackBoxCore.getBActivityManager().sendBroadcast(intent, resolvedType, BActivityThread.getUserId());
             if (proxyIntent != null) {
                 proxyIntent.setExtrasClassLoader(BActivityThread.getApplication().getClassLoader());

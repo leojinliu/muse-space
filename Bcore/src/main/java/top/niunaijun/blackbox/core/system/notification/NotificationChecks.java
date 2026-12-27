@@ -226,8 +226,7 @@ public final class NotificationChecks {
     public static void record(Event event, int user) { record(event,user,""); }
 
     private static synchronized void record(Event event, int user, String detail) {
-        String alias = user < 0 ? "" : aliases.computeIfAbsent(user,
-                id -> java.util.UUID.randomUUID().toString().substring(0,6));
+        String alias = profileLabel(user);
         append(queued,new Entry(System.currentTimeMillis(), event,alias,detail));
         if (writing) return;
         writing = true;
@@ -345,6 +344,153 @@ public final class NotificationChecks {
         registration_unbind_client, registration_unbind_cleanup,
         registration_reply_before_release, registration_no_reply_before_release
     }
+    // Independent bounded journal. Only enums, process-local attempt numbers,
+    // server-local profile labels and clocks. Never read token or message values.
+    public static synchronized String profileLabel(int user) {
+        return user < 0 ? "" : aliases.computeIfAbsent(user,
+                id -> java.util.UUID.randomUUID().toString().substring(0,6));
+    }
+    private static volatile int traceLabel = -1;
+    public static void identify(String pkg, int number, String label) {
+        identify(pkg,number);
+        if (label != null && label.matches("[0-9a-f]{6}")) traceLabel = Integer.parseInt(label,16);
+    }
+    public static final class Registration {
+        // Append only. Ordinals are persisted.
+        public enum Step {
+            bind, accepted, refused, failed, reused, connected, null_service, dead_service,
+            callback_error, release_client, release_cleanup, binder_death,
+            gms_reply_dispatch, app_reply, new_token_event, id_field, removed_field, error_field,
+            gms_receive, gms_to_muse_dispatch, app_receive, app_service,
+            transport_connected_signal, transport_disconnected_signal, app_dynamic,
+            gms_bind, gms_release_last, gms_release_shared, release_requested, gms_reply_start
+        }
+        private static final int CAP = 128, SIZE = 40;
+        private static final java.util.concurrent.atomic.AtomicInteger ids = new java.util.concurrent.atomic.AtomicInteger();
+        private static File journal(Context ctx) { return new File(ctx.getNoBackupFilesDir(),"registration-trace-v1"); }
+        private final int id = ids.updateAndGet(n -> n >= 999999 ? 1 : n+1);
+        private final long start = android.os.SystemClock.elapsedRealtime();
+        private volatile long connected = -1;
+        private Registration() { note(Step.bind); }
+        public static Registration begin() {
+            return clientProcess > 0 && traceLabel >= 0 ? new Registration() : null;
+        }
+        public void note(Step s) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (s == Step.connected) connected = now;
+            long at = connected;
+            appendStep(s,id,now-start,at < 0 ? -1 : now-at);
+        }
+        static void signal(Step s) { appendStep(s,0,-1,-1); }
+        public static void outgoing(String action, String target, boolean service) {
+            if (providerProcess == 0 || action == null) return;
+            if ("com.facebook.aura".equals(target)) {
+                if ("com.google.android.c2dm.intent.REGISTRATION".equals(action))
+                    signal(service ? Step.gms_reply_start : Step.gms_reply_dispatch);
+                if ("com.google.android.c2dm.intent.RECEIVE".equals(action))
+                    signal(Step.gms_to_muse_dispatch);
+            }
+            if (!service && "com.google.android.gtalkservice.intent.GTALK_SERVICE_CONNECTED".equals(action))
+                signal(Step.transport_connected_signal);
+            if (!service && "com.google.android.gtalkservice.intent.GTALK_SERVICE_DISCONNECTED".equals(action))
+                signal(Step.transport_disconnected_signal);
+        }
+        public static void receiver(String action, boolean dynamic) {
+            if (!"com.google.android.c2dm.intent.RECEIVE".equals(action)) return;
+            if (clientProcess > 0) signal(dynamic ? Step.app_dynamic : Step.app_receive);
+            if (providerProcess > 0) signal(Step.gms_receive);
+        }
+        private static void appendStep(Step s,int id,long age,long wait) {
+            final int profile = traceLabel, process = clientProcess > 0 ? clientProcess : providerProcess;
+            if (profile < 0 || process == 0) return;
+            long time = System.currentTimeMillis();
+            try {
+                WRITER.execute(() -> {
+                    try (RandomAccessFile f = new RandomAccessFile(journal(BlackBoxCore.getContext()),"rw");
+                         java.nio.channels.FileLock lock = writerLock(f)) {
+                        if (lock == null) return;
+                        int i = f.length() >= 4 ? f.readInt() : 0;
+                        if (i < 0 || i >= CAP) i = 0;
+                        f.seek(4L+SIZE*i);
+                        f.writeLong(0);
+                        f.writeInt(profile); f.writeInt(process); f.writeInt(id); f.writeInt(s.ordinal());
+                        f.writeLong(age); f.writeLong(wait);
+                        f.seek(4L+SIZE*i); f.writeLong(time);
+                        f.seek(0); f.writeInt((i+1)%CAP);
+                    } catch (Exception | LinkageError ignored) { }
+                });
+            } catch (RuntimeException | LinkageError ignored) { }
+        }
+        private static final class Stats {
+            int intoGms, dispatch, app, dynamic, service, replies, returned;
+            long refresh, transport;
+            boolean connected;
+            void count(Step s,long time) {
+                switch(s) {
+                    case gms_receive: intoGms++; break;
+                    case gms_to_muse_dispatch: dispatch++; break;
+                    case app_receive: app++; break;
+                    case app_dynamic: dynamic++; break;
+                    case app_service: service++; break;
+                    case gms_reply_dispatch: case gms_reply_start: replies++; break;
+                    case app_reply: returned++; break;
+                    case new_token_event: refresh=Math.max(refresh,time); break;
+                    case transport_connected_signal: case transport_disconnected_signal:
+                        if (time >= transport) { transport=time; connected=s==Step.transport_connected_signal; }
+                        break;
+                    default: break;
+                }
+            }
+        }
+        public static String report(Context ctx,long since) {
+            long now = System.currentTimeMillis();
+            StringBuilder rows = new StringBuilder();
+            java.util.Map<Integer,Stats> byProfile = new java.util.LinkedHashMap<>();
+            Step[] values = Step.values();
+            try (RandomAccessFile f = new RandomAccessFile(journal(ctx),"r");
+                 java.nio.channels.FileLock lock = f.getChannel().tryLock(0,Long.MAX_VALUE,true)) {
+                if (lock == null || f.length() < 4) return "Trace busy";
+                int next = f.readInt();
+                if (next < 0 || next >= CAP) return "Trace unavailable";
+                for (int i=0; i<CAP; i++) {
+                    long off=4L+SIZE*((next+CAP-1-i)%CAP);
+                    if (off+SIZE > f.length()) continue;
+                    f.seek(off);
+                    long time=f.readLong();
+                    if (time<=since || time<now-86400000L || time>now) continue;
+                    int profile=f.readInt(), process=f.readInt(), id=f.readInt(), code=f.readInt();
+                    long age=f.readLong(), wait=f.readLong();
+                    if (profile<0 || profile>0xffffff || process<1 || process>999999 ||
+                            id<0 || id>999999 || code<0 || code>=values.length) continue;
+                    Step s=values[code];
+                    byProfile.computeIfAbsent(profile,k -> new Stats()).count(s,time);
+                    rows.append('\n').append(stamp(now,time,true)).append("  ")
+                        .append(String.format(java.util.Locale.US,"%06x",profile)).append(" P").append(process);
+                    if (id>0) rows.append(" R").append(id);
+                    rows.append(' ').append(s.name());
+                    if (age>=0) rows.append(" +").append(age).append("ms");
+                    if (wait>=0 && s!=Step.connected) rows.append(" connected+").append(wait).append("ms");
+                }
+            } catch (FileNotFoundException empty) { return "No observations"; }
+            catch (Exception | LinkageError ignored) { return "Trace unavailable"; }
+            if (rows.length()==0) return "No observations";
+            StringBuilder out = new StringBuilder("Observed callbacks only · newest 128 events / 24h · R per process · +ms from bind")
+                .append("\nMessenger and network ingress unknown · counts may overlap · reply intents uncorrelated");
+            for (java.util.Map.Entry<Integer,Stats> entry : byProfile.entrySet()) {
+                Stats v=entry.getValue();
+                out.append('\n').append(String.format(java.util.Locale.US,"%06x",entry.getKey()))
+                    .append(" · token present/expiry unknown · last NEW_TOKEN ")
+                    .append(v.refresh==0?"unknown":stamp(now,v.refresh,true))
+                    .append("\nMCS current/reason unknown · last transport signal ")
+                    .append(v.transport==0?"unknown":(v.connected?"connected ":"disconnected ")+stamp(now,v.transport,true))
+                    .append("\nRECEIVE callbacks GMS ").append(v.intoGms).append(" · GMS→Muse attempts ").append(v.dispatch)
+                    .append(" · app receiver ").append(v.app).append(" · dynamic ").append(v.dynamic)
+                    .append(" · service starts ").append(v.service)
+                    .append("\nReply intents GMS attempts ").append(v.replies).append(" · app observed ").append(v.returned);
+            }
+            return out.append('\n').append(rows).toString();
+        }
+    }
     private static volatile int clientProcess, providerProcess;
     // Independent quotas: routine binds and swipes must not evict a rare delivery.
     private enum Ring {
@@ -356,6 +502,7 @@ public final class NotificationChecks {
     }
     private static final long[] lastClient = new long[Client.values().length];
     public static void identify(String pkg, int process) {
+        traceLabel = -1;
         providerProcess = "com.google.android.gms".equals(pkg) && process > 0 && process <= 999999 ? process : 0;
         clientProcess = "com.facebook.aura".equals(pkg) && process > 0 && process <= 999999 ? process : 0;
     }
@@ -390,11 +537,16 @@ public final class NotificationChecks {
     public static boolean replySince(long elapsed) { return lastReplyAt >= 0 && elapsed >= 0 && lastReplyAt >= elapsed; }
     public static void reply(android.content.Intent intent) {
         if (intent == null || !"com.google.android.c2dm.intent.REGISTRATION".equals(intent.getAction())) return;
+        if (clientProcess == 0) return;
+        Registration.signal(Registration.Step.app_reply);
         lastReplyAt = android.os.SystemClock.elapsedRealtime();
         client(Client.registration_response);
         try {
             int mask = (intent.hasExtra("registration_id") ? 1 : 0) |
                     (intent.hasExtra("error") ? 2 : 0) | (intent.hasExtra("unregistered") ? 4 : 0);
+            if (mask == 1) Registration.signal(Registration.Step.id_field);
+            if (mask == 2) Registration.signal(Registration.Step.error_field);
+            if (mask == 4) Registration.signal(Registration.Step.removed_field);
             client(mask == 1 ? Client.registration_reply_id_field :
                     mask == 2 ? Client.registration_reply_error_field :
                     mask == 4 ? Client.registration_reply_removed_field :
@@ -404,12 +556,21 @@ public final class NotificationChecks {
         }
     }
     public static void delivery(String action, boolean service) {
+        if (clientProcess > 0 && "com.google.firebase.messaging.NEW_TOKEN".equals(action))
+            Registration.signal(Registration.Step.new_token_event);
+        if (!service) Registration.receiver(action,false);
+        else if (clientProcess > 0 && isPush(action)) Registration.signal(Registration.Step.app_service);
         if ("com.google.firebase.INSTANCE_ID_EVENT".equals(action) ||
                 "com.google.firebase.messaging.NEW_TOKEN".equals(action)) client(Client.token_event);
         if (isPush(action))
             client(service ? Client.push_service : Client.push_receiver);
     }
     public static void client(Client event) {
+        if (providerProcess > 0) {
+            if (event == Client.gms_bind_enter) Registration.signal(Registration.Step.gms_bind);
+            if (event == Client.gms_bind_last) Registration.signal(Registration.Step.gms_release_last);
+            if (event == Client.gms_bind_shared) Registration.signal(Registration.Step.gms_release_shared);
+        }
         String tag = event.name();
         boolean provider = tag.startsWith("gms_bind_") || tag.startsWith("gms_filtered_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {

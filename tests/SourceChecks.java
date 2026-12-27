@@ -1679,7 +1679,7 @@ public final class SourceChecks {
             }
             selected=mode.endsWith("Same");
         } else if(flip){
-            android.os.Handler.advance(165);
+            android.os.Handler.advance(mode.contains("LateIdle")?490:165);
             if(parked)assert g.backs.pending!=null;
             nodes=tabs(g,mode.endsWith("Other")?1:-1,count);
             android.os.Handler.advance(165);
@@ -1694,9 +1694,9 @@ public final class SourceChecks {
                 assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0;
                 System.out.println("PASS interrupted warm check "+mode);return;
             }
-            android.os.Handler.advance(300);
+            android.os.Handler.advance(mode.contains("LateIdle") ? 200 : 300);
             assert android.view.accessibility.AccessibilityNodeInfo.total==0;
-            assert android.util.Log.timeline.toString().contains("event=warm_recheck "):android.util.Log.timeline;
+            if(!mode.contains("LateIdle"))assert android.util.Log.timeline.toString().contains("event=warm_recheck "):android.util.Log.timeline;
         }
         if(mode.equals("rejoinInput"))g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
         if(mode.equals("rejoinRevoke"))pin.enabled=false;
@@ -2043,6 +2043,26 @@ public final class SourceChecks {
             assert g.parked==1;
             DualWatch.paused(g); DualWatch.event(g,3);
             android.os.Handler.advance(89000);
+            if(mode.startsWith("singlePassiveLoad")){
+                TabChecks.tree(g.window.decor);
+                DualWatch.event(g,2);DualWatch.afterResume(g);
+                android.os.Handler.advance(90);
+                assert g.backs.pending==null;
+                if(mode.endsWith("Pause")){DualWatch.paused(g);DualWatch.event(g,3);}
+                if(mode.endsWith("Switch"))TabChecks.tree(g.window.decor,MarkChecks.item(tags[1],true));
+                if(mode.endsWith("Token"))g.window.decor.token=new android.os.Binder();
+                if(mode.endsWith("Timeout"))android.os.Handler.advance(800);
+                android.os.Handler.advance(100);
+                TabChecks.tree(g.window.decor,MarkChecks.page(),MarkChecks.item(tags[0],true));
+                android.os.Handler.advance(700);
+                if(mode.endsWith("Ready")){
+                    assert g.backs.pending!=null;
+                    g.backs.pending.onBackInvoked();
+                    assert g.parked==2;
+                }else assert g.backs.pending==null && g.parked==1;
+                assert card.removals==0 && Activity.launched.size()==1 && am.moved.isEmpty();
+                System.out.println("PASS passive redraw "+mode);return;
+            }
             if(!mode.endsWith("Recent")){
                 DualWatch.event(g,DualWatch.LOST);
                 assert extra.recentChecks().contains("tracking_paused");

@@ -23,7 +23,19 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     private final ComponentName mComponentName;
 
     private final boolean registration;
-    private final IBinder.DeathRecipient death = this::release;
+    private volatile NotificationChecks.Registration trace;
+    public synchronized void track(NotificationChecks.Registration attempt) {
+        if (attempt == null) return;
+        if (registration && trace == null) trace = attempt;
+        else attempt.note(NotificationChecks.Registration.Step.reused);
+    }
+    public void traceReleaseRequest() {
+        if (trace != null) trace.note(NotificationChecks.Registration.Step.release_requested);
+    }
+    private final IBinder.DeathRecipient death = () -> {
+        if (trace != null) trace.note(NotificationChecks.Registration.Step.binder_death);
+        release();
+    };
 
     private ServiceConnectionDelegate(IServiceConnection mConn, ComponentName targetComponent, boolean registration) {
         this.registration = registration;
@@ -72,6 +84,8 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     // sandbox cleanup. Distinguishes who tore the registration bind down.
     public void releaseRegistration(boolean client) {
         if (!registration) return;
+        if (trace != null) trace.note(client ? NotificationChecks.Registration.Step.release_client
+                : NotificationChecks.Registration.Step.release_cleanup);
         NotificationChecks.client(client ? Client.registration_unbind_client
                 : Client.registration_unbind_cleanup);
         // A Messenger reply bypasses Intent observation; absence here is not proof
@@ -97,6 +111,8 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
         if (getDelegate(mConn.asBinder()) != this) return;
         // Time from delivery to the framework dispatcher, not token success.
         callbackAt = service != null && !dead ? android.os.SystemClock.elapsedRealtime() : -1;
+        if (trace != null) trace.note(dead ? NotificationChecks.Registration.Step.dead_service :
+                service == null ? NotificationChecks.Registration.Step.null_service : NotificationChecks.Registration.Step.connected);
         callbackSeen = true;
         NotificationChecks.client(Client.registration_callback_enter);
         try {
@@ -114,10 +130,12 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
             NotificationChecks.client(dead ? Client.registration_dead : service == null ?
                     Client.registration_null : Client.registration_connected);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            if (trace != null) trace.note(NotificationChecks.Registration.Step.callback_error);
             callbackAt = -1;
             NotificationChecks.client(Client.registration_callback_error);
             if (e.getCause() instanceof RemoteException) throw (RemoteException)e.getCause();
         } catch (RemoteException e) {
+            if (trace != null) trace.note(NotificationChecks.Registration.Step.callback_error);
             callbackAt = -1;
             NotificationChecks.client(Client.registration_callback_error);
             throw e;

@@ -643,6 +643,8 @@ public final class DualWatch {
                     replacement != null && replacement == old.original.getCallback();
         }
         boolean listening, waiting, refocusing;
+        final long retryUntil = android.os.SystemClock.elapsedRealtime() + 700L;
+        int redraws;
         void listen() {
             if (!listening) {
                 tree.addOnWindowFocusChangeListener(this);
@@ -679,16 +681,25 @@ public final class DualWatch {
                 if (current()) {
                     if (!activity.hasWindowFocus() || !old.initialDecor.hasWindowFocus()) {
                         if (++attempts < 5 && probe.postDelayed(this,80)) return;
-                    } else if ((!refocusing || (activity.isTaskRoot() && door.keyboardHidden())) &&
-                            old.parkedResume.matches(activity,old.initialDecor,this::current) &&
-                            current() && !waiting && activity.hasWindowFocus() && old.initialDecor.hasWindowFocus()) {
-                        listen();
-                        door.selected(old.parkedResume,true);
-                        if (door.armed()) {
-                            if (refocusing && parked == old.parkedResume) parked = null;
-                            NotificationChecks.client(refocusing ? Client.back_focus_restored :
-                                    passive ? Client.back_resume_ready : Client.back_rearmed);
-                            return;
+                    } else if ((!refocusing && !passive) || (activity.isTaskRoot() && door.keyboardHidden())) {
+                        TabProbe.Landing.Result result = old.parkedResume.inspect(activity,old.initialDecor,this::current);
+                        if (result == TabProbe.Landing.Result.LOADING && passive && !refocusing &&
+                                redraws < 3 && current() && !waiting) {
+                            long delay = 80L << redraws++;
+                            if (android.os.SystemClock.elapsedRealtime() + delay < retryUntil &&
+                                    probe.postDelayed(this,delay)) return;
+                        }
+                        if (result == TabProbe.Landing.Result.SAME && current() && !waiting &&
+                                activity.hasWindowFocus() && old.initialDecor.hasWindowFocus() &&
+                                (redraws == 0 || android.os.SystemClock.elapsedRealtime() < retryUntil)) {
+                            listen();
+                            door.selected(old.parkedResume,true);
+                            if (door.armed()) {
+                                if (refocusing && parked == old.parkedResume) parked = null;
+                                NotificationChecks.client(refocusing ? Client.back_focus_restored :
+                                        passive ? Client.back_resume_ready : Client.back_rearmed);
+                                return;
+                            }
                         }
                     }
                 }

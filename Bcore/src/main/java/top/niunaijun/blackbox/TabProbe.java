@@ -880,15 +880,20 @@ final class TabProbe {
         }
 
         boolean matches(Activity a, View decor, BooleanSupplier current) throws Exception {
+            return inspect(a,decor,current) == Result.SAME;
+        }
+
+        enum Result { SAME, LOADING, MISMATCH }
+        Result inspect(Activity a, View decor, BooleanSupplier current) throws Exception {
             BooleanSupplier valid = () -> current.getAsBoolean() && token != null &&
                     token == decor.getWindowToken() && a.getWindow().getDecorView() == decor &&
                     decor.isAttachedToWindow() && decor.hasWindowFocus() && a.hasWindowFocus() &&
                     !a.isChangingConfigurations() && !a.isInPictureInPictureMode() &&
                     !a.isInMultiWindowMode() && a.isTaskRoot();
-            if (!valid.getAsBoolean()) return false;
+            if (!valid.getAsBoolean()) return Result.MISMATCH;
             long end = SystemClock.elapsedRealtime() + 100;
             AccessibilityNodeInfo root = decor.createAccessibilityNodeInfo();
-            if (root.getWindowId() != window) return false;
+            if (root.getWindowId() != window) return Result.MISMATCH;
             TabProbe p = new TabProbe(valid,end,window);
             p.chat = p.strict = true;
             // This scan compares only process-local fingerprints, never grants.
@@ -896,8 +901,21 @@ final class TabProbe {
             root.setQueryFromAppProcessEnabled(decor,true);
             try { p.walk(root,0); }
             finally { root.setQueryFromAppProcessEnabled(decor,false); }
-            return p.checkMarks(new Bundle(),2,true,order.length == 1) == 1 && sameRoot(p,token,position) &&
-                    valid.getAsBoolean() && SystemClock.elapsedRealtime() < end;
+            int status = p.checkMarks(new Bundle(),2,true,order.length == 1);
+            if (!valid.getAsBoolean() || SystemClock.elapsedRealtime() >= end) return Result.MISMATCH;
+            // Only an absent strip, or the identical strip while the page is
+            // still attaching, can justify another read. Never act on either.
+            if (p.items.isEmpty() && (status == 12 || status == 13)) return Result.LOADING;
+            if (status != 1) return Result.MISMATCH;
+            if (sameRoot(p,token,position)) return Result.SAME;
+            if (p.pages != 0 || p.items.size() != order.length) return Result.MISMATCH;
+            for (int i=0; i<order.length; i++) {
+                Item item = p.items.get(i);
+                int role = item.flags & 29;
+                if (!MessageDigest.isEqual(order[i],item.local) ||
+                        (role != 28 && !(i == position && role == 17))) return Result.MISMATCH;
+            }
+            return Result.LOADING;
         }
     }
 
@@ -1050,6 +1068,7 @@ final class TabProbe {
         private long candidateAt, gapAvailable;
         private int gapSlot;
         private boolean latePair, warmRecheck;
+        private int preselectedReads;
         private java.util.concurrent.FutureTask<Credentials> pendingKey;
         private boolean keyWait;
         // Absolute offsets from the action return. Only gaps enable the three
@@ -1723,6 +1742,16 @@ final class TabProbe {
                 return;
             }
             if (stage == 1 && checks < 2) { checks++; return; }
+            // A warm document can still fall back to Chat after +384 ms.
+            // Observe twice more before committing a no-op. A genuine
+            // target stays visible with Back armed throughout. The existing
+            // single drift exception still requires four fresh idle reads.
+            if (stage == 1 && multi && !newRoot && entrance != null && selected == at &&
+                    !acted && !warmRecheck && preselectedReads < 2 &&
+                    SystemClock.elapsedRealtime() - candidateAt < 600L) {
+                preselectedReads++;
+                return;
+            }
             if (stage == 4 && early < FIRST_CHECK) return;
             if (stage == 3 && selected == -1) {
                 reason = "refresh_failed";

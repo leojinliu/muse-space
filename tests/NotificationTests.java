@@ -395,6 +395,36 @@ public final class NotificationTests {
                 snapshot.contains("P52 push_receiver") && snapshot.contains("P52 back_system_invoked");
         assert snapshot.contains("P53 gms_bind_enter") :snapshot;
         pass("early provider marker survives a full round of four registration traces");
+        NotificationChecks.identify("com.facebook.aura",52,"abcdef");
+        var a=NotificationChecks.Registration.begin();
+        SystemClock.now+=41;
+        var b=NotificationChecks.Registration.begin();
+        a.note(NotificationChecks.Registration.Step.connected);
+        SystemClock.now+=72;
+        b.note(NotificationChecks.Registration.Step.release_cleanup);
+        a.note(NotificationChecks.Registration.Step.release_client);
+        NotificationChecks.delivery("com.google.firebase.messaging.NEW_TOKEN",true);
+        NotificationChecks.delivery("com.google.android.c2dm.intent.RECEIVE",false);
+        NotificationChecks.delivery("com.google.firebase.MESSAGING_EVENT",true);
+        NotificationChecks.identify("com.google.android.gms",53,"abcdef");
+        NotificationChecks.Registration.outgoing("com.google.android.c2dm.intent.REGISTRATION","com.facebook.aura",false);
+        NotificationChecks.Registration.outgoing("com.google.android.c2dm.intent.RECEIVE","com.facebook.aura",false);
+        NotificationChecks.Registration.outgoing("com.google.android.c2dm.intent.RECEIVE","other",false);
+        NotificationChecks.Registration.outgoing("com.google.android.gtalkservice.intent.GTALK_SERVICE_DISCONNECTED",null,false);
+        NotificationChecks.identify("com.facebook.aura",55,"123abc");
+        NotificationChecks.delivery("com.google.android.c2dm.intent.RECEIVE",false);
+        String trace="";
+        for(int i=0;i<150;i++){
+            Thread.sleep(10);trace=NotificationChecks.Registration.report(ctx,0);
+            if(trace.contains("123abc P55 app_receive"))break;
+        }
+        assert trace.contains("abcdef P52 R1 release_client +113ms connected+72ms") && trace.contains("R2 release_cleanup +72ms"):trace;
+        assert trace.contains("last NEW_TOKEN 20") && trace.contains("last transport signal disconnected") &&
+             trace.contains("GMS→Muse attempts 1 · app receiver 1") && trace.contains("GMS attempts 1 · app observed 0"):trace;
+        assert !trace.contains("other") && !trace.contains("com.facebook");
+        assert NotificationChecks.Registration.report(ctx,System.currentTimeMillis()).equals("No observations");
+        NotificationChecks.identify("com.facebook.aura",52);
+        pass("registration concurrent attempts, release timing, process labels, signal counters and cutoff");
         pass("bind churn and repeated swipes preserve delivery, lifecycle and prior gesture");
         var first=new Notification();var again=new Notification();var peer=new Notification();
         first.mGroupKey=again.mGroupKey=peer.mGroupKey="shared-private-group";

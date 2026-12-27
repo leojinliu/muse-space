@@ -113,6 +113,7 @@ public class InnerReceiverDelegate extends IIntentReceiver.Stub {
             }
             if (mIntentReceiver != null) {
                 NotificationChecks.reply(perIntent);
+                if (perIntent != null) NotificationChecks.Registration.receiver(perIntent.getAction(),true);
                 if (perIntent != null && NotificationChecks.isPush(perIntent.getAction()))
                     NotificationChecks.client(NotificationChecks.Client.push_dynamic);
                 BRIIntentReceiver.get(mIntentReceiver).performReceive(perIntent, resultCode, data, extras, ordered, sticky, sendingUser);

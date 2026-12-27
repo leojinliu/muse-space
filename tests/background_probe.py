@@ -21,6 +21,12 @@ class Handler {
 }
 enum Client { '''+checks.split('public enum Client {')[1].split('}')[0]+''' }
 class NotificationChecks {
+ static int clientProcess=1;
+ static class Registration {
+  enum Step { app_reply, id_field, error_field, removed_field }
+  static void signal(Step step){}
+  static void receiver(String action,boolean dynamic){}
+ }
  static List<Client> events=new ArrayList<>();
  static void client(Client event){events.add(event);}
 '''+push+'''

@@ -57,7 +57,8 @@ class HelpActivity : BaseActivity() {
         lifecycleScope.launch {
             val ctx = applicationContext
             val (text,enabled,status) = withContext(Dispatchers.IO) {
-                Triple(DiagnosticSync.report(ctx), DiagnosticSync.enabled(ctx), DiagnosticSync.status(ctx))
+                Triple(runCatching { DiagnosticSync.report(ctx) }.getOrDefault("Report unavailable"),
+                    DiagnosticSync.enabled(ctx), DiagnosticSync.status(ctx))
             }
             busy = false
             if (isFinishing || isDestroyed) return@launch
@@ -66,8 +67,35 @@ class HelpActivity : BaseActivity() {
                 .setMessage("$status\n\n$text")
                 .setPositiveButton("Export") { _,_ -> export(text,enabled) }
                 .setNeutralButton(if (enabled) "Stop sync" else "Auto export") { _,_ -> configure(enabled) }
-                .setNegativeButton(android.R.string.cancel,null).show()
+                .setNegativeButton("清空日志") { _,_ -> confirmClear(enabled) }.show()
         }
+    }
+
+    @RequiresApi(34)
+    private fun confirmClear(enabled: Boolean) {
+        val file = if (enabled) "确认后会立即尝试更新已连接的文件。云端同步可能有延迟。"
+                   else "之前导出的文件不会改变。"
+        AlertDialog.Builder(this)
+            .setTitle("清空诊断日志？")
+            .setMessage("预览和今后的导出只显示从现在起的新记录。保留分身、聊天、快捷方式和同步设置。\n\n$file")
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton("确认清空") { _,_ ->
+                if (busy) return@setPositiveButton
+                busy = true
+                val ctx = applicationContext
+                lifecycleScope.launch {
+                    val cleared = withContext(Dispatchers.IO) {
+                        runCatching { DiagnosticSync.clearHistory(ctx) }.isSuccess
+                    }
+                    busy = false
+                    if (isFinishing || isDestroyed) return@launch
+                    if (!cleared) toast("清空失败，请重试")
+                    else {
+                        toast("已清空本机诊断预览")
+                        if (enabled) updateFile() else diagnostics()
+                    }
+                }
+            }.show()
     }
 
     @RequiresApi(34)

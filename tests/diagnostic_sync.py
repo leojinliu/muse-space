@@ -78,7 +78,7 @@ fixtures = {
  public JobScheduler scheduler=new JobScheduler();
  public ContentResolver getContentResolver(){return resolver;}
  public String getPackageName(){return "host";}
- public Intent registerReceiver(Object receiver, IntentFilter filter){return new Intent();}
+ public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter){if(unavailable) throw new SecurityException(\"SECRET\"); return new Intent();}
  public File getNoBackupFilesDir(){return new File(".");}
  public boolean unavailable;
  public <T>T getSystemService(Class<T> type){
@@ -91,6 +91,7 @@ fixtures = {
  }
 }""",
 "android.content.Intent":"public class Intent {public static final String ACTION_BATTERY_CHANGED=\"battery\"; public int getIntExtra(String key,int fallback){return key.equals(\"level\")?50:key.equals(\"scale\")?100:2;}}",
+"android.content.BroadcastReceiver":"public abstract class BroadcastReceiver {}",
 "android.content.IntentFilter":"public class IntentFilter {public IntentFilter(String action){}}",
 "android.os.BatteryManager":"public class BatteryManager {public static final String EXTRA_LEVEL=\"level\", EXTRA_SCALE=\"scale\", EXTRA_STATUS=\"status\"; public static final int BATTERY_STATUS_CHARGING=2, BATTERY_STATUS_FULL=5, BATTERY_STATUS_DISCHARGING=3, BATTERY_STATUS_NOT_CHARGING=4;}",
 "android.app.ActivityManager":"public class ActivityManager {public boolean isBackgroundRestricted(){return true;}}",
@@ -137,10 +138,11 @@ host+"SpaceSessions":"""public class SpaceSessions {
  public String reportForHelp(){return events;}
 }""",
 "top.niunaijun.blackbox.core.system.notification.NotificationChecks":"""public class NotificationChecks {
- public static String diagnostics(Context c){return "resume_bound";}
+ public static class Registration {public static String report(Context c,long since){return since>0?"reset_ok":"initial";}}
+ public static String diagnostics(Context c){return "resume_bound\\nLast app request (any profile) 2026-01-01T00:00:00.000Z\\n2026-01-01T00:00:00Z  old_push";}
 }""",
 "top.niunaijun.blackbox.ShareLaunch":"""public class ShareLaunch {
- public static String diagnostics(Context c){return "chooser_request";}
+ public static String diagnostics(Context c){return "chooser_request\\n2026-01-01T00:00:00Z  old_share";}
 }""",
 host+"TestSync":"""public class TestSync {
  static DiagnosticSync sync=DiagnosticSync.INSTANCE;
@@ -188,7 +190,7 @@ host+"TestSync":"""public class TestSync {
    assert cr.output.toString().contains("UTC · scheduled");
    assert !cr.output.toString().contains("Previous file write unknown");
    System.out.println("PASS cancelled tick, provider error then successful overwrite");
-   SpaceSessions.INSTANCE.events="界".repeat(17000);
+   SpaceSessions.INSTANCE.events="界".repeat(28000);
    assert !sync.updateNow(ctx) && cr.writes==2 && sync.report(ctx).contains("too_large");
    SpaceSessions.INSTANCE.events="page_check"+"x".repeat(32000);
    assert sync.updateNow(ctx) && cr.output.toString().contains("UTC · manual");
@@ -283,6 +285,21 @@ host+"TestSync":"""public class TestSync {
    assert sync.report(ctx).contains("Destination device") && sync.status(ctx).contains("separate sync");
    assert cr.refreshes==3 && cr.lastMode.equals("rwt");sync.disable(ctx);
    System.out.println("PASS Drive truncating stream, fallback before write, refresh and local-only distinction");
+   SpaceSessions.INSTANCE.events="Earlier process\\n2026-01-01T00:00:00.018Z  old_shortcut";
+   assert sync.report(ctx).contains("old_push");
+   int beforeReset=cr.writes;
+   sync.clearHistory(ctx);
+   String cleared=sync.report(ctx);
+   assert cleared.contains("Events since ") && cleared.contains("reset_ok") &&
+       !cleared.contains("old_") && !cleared.contains("Last app request") && cr.writes==beforeReset:cleared;
+   try { Thread.sleep(12); } catch (InterruptedException e) { throw new AssertionError(e); }
+   SpaceSessions.INSTANCE.events+="\\n"+java.time.Instant.now()+"  new_item";
+   sync.enable(ctx,drive);
+   assert cr.output.toString().contains("new_item") && !cr.output.toString().contains("old_");
+   sync.clearHistory(ctx);
+   assert sync.enabled(ctx) && sync.manual(ctx)==null && !cr.output.toString().contains("new_item");
+   sync.disable(ctx);
+   System.out.println("PASS report cutoff, refresh and repeated reset");
    ctx.scheduler.reject=true;refused(uri);
    assert cr.grants.isEmpty() && !sync.enabled(ctx) && ctx.scheduler.pending==null;
    System.out.println("PASS scheduler refusal rolls back local destination and grant");

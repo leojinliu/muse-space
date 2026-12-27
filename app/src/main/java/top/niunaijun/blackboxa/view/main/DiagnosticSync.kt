@@ -55,7 +55,40 @@ internal object DiagnosticSync {
 
     private fun marker(ctx: Context) = File(ctx.noBackupFilesDir,"diagnostics-last-write")
     private fun stamp(time: Long) = if (time > 0L) java.time.Instant.ofEpochMilli(time).toString() else "unknown"
-    fun report(ctx: Context): String = report(ctx,"preview")
+    // Cross-process event journals are owned by their writers. A durable
+    // cutoff also excludes older queued events flushed after the reset.
+    private fun cutoff(ctx: Context) = AtomicFile(File(ctx.noBackupFilesDir,"diagnostics-since"))
+    private fun since(ctx: Context): Long = try {
+        cutoff(ctx).openRead().use { input ->
+            java.io.DataInputStream(input).readLong().also { require(it > 0 && input.read() == -1) }
+        }
+    } catch (_: java.io.FileNotFoundException) { 0L }
+
+    fun clearHistory(ctx: Context) = synchronized(lock) {
+        val file = cutoff(ctx)
+        val time = System.currentTimeMillis()
+        val out = file.startWrite()
+        try {
+            java.io.DataOutputStream(out).writeLong(time)
+            file.finishWrite(out)
+        } catch (e: Exception) {
+            file.failWrite(out)
+            throw e
+        }
+        check(since(ctx) == time)
+    }
+
+    private fun afterReset(text: String, time: Long): String {
+        if (time == 0L) return text
+        return text.lineSequence().filter { line ->
+            val value = if (line.startsWith("Last ") && line.contains("(any profile) "))
+                line.substringAfter("(any profile) ") else line.substringBefore(' ')
+            if (value.length < 11 || value[10] != 'T' || !value.first().isDigit()) true
+            else runCatching { java.time.Instant.parse(value).toEpochMilli() > time }.getOrDefault(false)
+        }.joinToString("\n").trimEnd()
+    }
+
+    fun report(ctx: Context): String = synchronized(lock) { report(ctx,"preview") }
     private fun report(ctx: Context, reason: String): String {
         fun flag(check: () -> Boolean) = runCatching { if (check()) "on" else "off" }.getOrDefault("unknown")
         val enabled = flag { NotificationManagerCompat.from(ctx).areNotificationsEnabled() }
@@ -89,18 +122,22 @@ internal object DiagnosticSync {
                 else -> "unknown"
             }
         }.getOrDefault("unknown")
+        val time = since(ctx)
+        val reset = if (time == 0L) "" else "Events since ${stamp(time)}\n"
         val problem = if (reason == "preview") lastIssue(ctx)?.let {
             "Last export error ${it.name} ${stamp(failed(ctx).lastModified())}\n"
         }.orEmpty() else ""
-        val shortcuts = runCatching { SpaceSessions.reportForHelp() }.getOrDefault("Unavailable")
-        val share = runCatching { ShareLaunch.diagnostics(ctx) }.getOrDefault("")
-        val notifications = runCatching { NotificationChecks.diagnostics(ctx) }.getOrDefault("Unavailable")
+        val shortcuts = runCatching { afterReset(SpaceSessions.reportForHelp(),time) }.getOrDefault("Unavailable")
+        val share = runCatching { afterReset(ShareLaunch.diagnostics(ctx),time) }.getOrDefault("")
+        val notifications = runCatching { afterReset(NotificationChecks.diagnostics(ctx),time) }.getOrDefault("Unavailable")
+        val registration = runCatching { NotificationChecks.Registration.report(ctx,time) }.getOrDefault("Unavailable")
         return "$TITLE · ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
             "Android API ${android.os.Build.VERSION.SDK_INT} · UTC · $reason\n" +
             "Generated ${stamp(System.currentTimeMillis())}\n" +
-            "Destination ${destination(target(ctx))}\n" +
+            reset + "Destination ${destination(target(ctx))}\n" +
             "Previous file write ${stamp(marker(ctx).lastModified())}\n" +
             "Previous local check ${if (verified(ctx).exists()) "matched" else "unverified"} · cloud delivery unknown\n$problem\n" +
+            "Registration · per profile\n$registration\n\n" +
             "Shortcuts · oldest first\nS icon · T attempt · elapsed from lookup · reset per process\n$shortcuts\n\n" +
             "Notifications · newest first\nP process · N request · labels reset on service restart\nSystem $enabled · Daemon setting $daemon\n" +
             "Host at export · background restricted $restricted · device idle $idle · power save mode $power · interactive $interactive · battery $battery · battery optimization exempt $exempt · data saver $data\n$notifications" +
@@ -207,7 +244,7 @@ internal object DiagnosticSync {
         val canRead = readable(ctx,uri)
         val bytes = report(ctx,reason).toByteArray(Charsets.UTF_8)
         // Up to 160 service events, 48 guest checks and the existing shortcut/share rings.
-        if (bytes.size !in 1..(48 * 1024)) throw ExportFailure(Issue.too_large)
+        if (bytes.size !in 1..(80 * 1024)) throw ExportFailure(Issue.too_large)
         // Drive can expose a locally cached, seekable descriptor. Request a
         // truncating upload stream first, then verify through a separate read.
         // Only negotiate modes before a stream has been returned.

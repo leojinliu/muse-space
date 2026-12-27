@@ -22,8 +22,8 @@ assert 'NotificationChecks.replySince(callbackAt)' in delegate
 assert 'registration_no_reply_before_release' in delegate
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 482' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.52"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 483' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.53"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.

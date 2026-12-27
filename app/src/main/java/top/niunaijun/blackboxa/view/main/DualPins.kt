@@ -219,6 +219,7 @@ class DualEntryActivity : ComponentActivity() {
                 val key = request.action
                 var route = key
                 if (key != null && key.startsWith(top.niunaijun.blackbox.SpacePin.PREFIX)) {
+                    SpaceSessions.desktopEntry()
                     route = DualLab.fromMuse(this@DualEntryActivity,key)
                     if (route == null || !foreground || intent !== request) {
                         finish()

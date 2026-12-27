@@ -171,6 +171,7 @@ public class BProcessManagerService implements ISystemService {
         Bundle bundle = new Bundle();
         bundle.putParcelable(AppConfig.KEY, appConfig);
         bundle.putInt("_ms_process_number", record.diagnosticNumber);
+        bundle.putString("_ms_trace_label", NotificationChecks.profileLabel(record.userId));
         Bundle init = ProviderCall.callSafely(record.getProviderAuthority(), "_Black_|_init_process_", null, bundle);
         IBinder appThread = BundleCompat.getBinder(init, "_Black_|_client_");
         if (appThread == null || !appThread.isBinderAlive()) {

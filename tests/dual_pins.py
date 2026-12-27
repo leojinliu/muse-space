@@ -452,7 +452,7 @@ stubs = {
  public void show(){errors++;}
 }""",
 "android.content.Context": """class Context {
- public static final int BIND_AUTO_CREATE=1;
+ public static final int BIND_AUTO_CREATE=1, BIND_IMPORTANT=64;
  public static int connects,closes;
  public static ServiceConnection connection;
  public static String linkMode="";
@@ -1717,6 +1717,14 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False,popup=False):
             subprocess.run(["java","-ea","-Dtest.popup="+str(popup).lower(),"-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        for case in ("singlePassiveLoadReady","singlePassiveLoadPause","singlePassiveLoadTimeout","singlePassiveLoadToken","singlePassiveLoadSwitch","rejoinFlipLateIdleSingle","rejoinFlipLateIdleLocal","rejoinFlipLateIdleOther","rejoinFlipLateIdleInput","singlePassiveRecent","singlePassiveChanged","singlePassiveReplace","singlePassiveStop","singlePassiveDrift","singleRefocusSame","rejoinFlipParked","rejoinFlipTrackedSingle"):
+            folder=t/("redraw-"+case);folder.mkdir()
+            run_source(folder,case,"SourceChecks")
+        if os.environ.get("REDRAW_ONLY"):
+            folder=t/"redraw-multi";folder.mkdir()
+            run_source(folder,"extraSeed","SourceChecks")
+            run_source(folder,"extraDoorTraceParkPassiveRepeat","SourceChecks")
+            raise SystemExit(0)
         if os.environ.get("BIND_ONLY"):
             for case in ("options","extraSeed","multiple","firstNormal","firstKept","firstTakeover",
                          "firstRevoke","firstMissing","firstRetry","firstRetryInput","menuLimits","firstMenu","captureLimits",
