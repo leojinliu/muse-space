@@ -39,6 +39,9 @@ final class NotificationKeeper {
     private final Map<Integer,Attempt> running = new HashMap<>();
     private final Set<Integer> stopped = new HashSet<>();
     private final Map<String,GmsAttempt> gms = new HashMap<>();
+    private final Map<String,RegLease> regLeases = new HashMap<>();
+    private final Map<Integer,java.util.List<ScheduledFuture<?>>> bgSamples = new HashMap<>();
+    private final Map<Integer,Integer> bgGeneration = new HashMap<>();
     private static final String GMS = "com.google.android.gms";
     // Keep the 1.3.12 interval between background initializations. Never sleep
     // on the scheduler or delay a foreground resume behind an idle profile.
@@ -141,6 +144,7 @@ final class NotificationKeeper {
     // An already running guest may have appeared after discovery, or after
     // the retry budget expired. Never start a guest from a resume callback.
     synchronized void resumed(ProcessRecord caller) {
+        if (caller != null) cancelBgSamples(caller.userId);
         if (closed || caller == null || !MuseProcesses.isMain(caller,caller.userId) ||
                 stopped.contains(caller.userId)) return;
         Attempt old = running.get(caller.userId);
@@ -182,6 +186,8 @@ final class NotificationKeeper {
     synchronized void stop(int user) {
         stopped.add(user);
         stopGms(user);
+        stopRegLeases(user);
+        cancelBgSamples(user);
         Attempt a = running.remove(user);
         if (a != null) a.detach();
     }
@@ -193,6 +199,11 @@ final class NotificationKeeper {
         if (wake != null) wake.cancel(false);
         for (GmsAttempt a : gms.values()) a.detach();
         gms.clear();
+        for (RegLease lease : regLeases.values()) lease.detach();
+        regLeases.clear();
+        for (java.util.List<ScheduledFuture<?>> futures : bgSamples.values())
+            for (ScheduledFuture<?> f : futures) f.cancel(false);
+        bgSamples.clear();
         waiting.clear();
         initializing = null;
         for (Attempt a : running.values()) a.detach();
@@ -523,6 +534,229 @@ final class NotificationKeeper {
                 else scheduleGms(owner, name, BACKOFF.length, 300);
             }
         }
+    }
+
+    // 1.3.60: hold the GMS registration worker process itself. The 60s
+    // grace only delays service destruction inside the guest; if the
+    // process is reclaimed first, the async registration dies with it.
+    // Lease the resolved registration slot from the server until a reply
+    // or NEW_TOKEN is observed, the process dies, or 120s pass.
+    synchronized void registrationBind(int user, String processName, ProcessRecord process) {
+        if (closed || stopped.contains(user) || process == null || processName == null) return;
+        Event category = GMS.equals(processName) ? Event.reg_proc_main :
+                (GMS + ":persistent").equals(processName) ? Event.reg_proc_persistent : Event.reg_proc_other;
+        NotificationChecks.process(category, user, process.diagnosticNumber);
+        String key = user + "/" + processName;
+        RegLease existing = regLeases.get(key);
+        if (existing != null && existing.process == process && !existing.released) {
+            existing.extend();
+            NotificationChecks.process(Event.reg_lease_extended, user, process.diagnosticNumber);
+            return;
+        }
+        if (existing != null) { regLeases.remove(key); existing.detach(); }
+        RegLease lease = new RegLease(user, processName, process);
+        regLeases.put(key, lease);
+        NotificationChecks.process(Event.reg_lease_requested, user, process.diagnosticNumber);
+        lease.begin();
+    }
+
+    synchronized void registrationReply(int user) {
+        java.util.Iterator<Map.Entry<String,RegLease>> it = regLeases.entrySet().iterator();
+        while (it.hasNext()) {
+            RegLease lease = it.next().getValue();
+            if (lease.user != user) continue;
+            it.remove();
+            NotificationChecks.process(Event.reg_lease_released_reply, user, lease.process.diagnosticNumber);
+            lease.detach();
+        }
+    }
+
+    private void stopRegLeases(int user) {
+        java.util.Iterator<Map.Entry<String,RegLease>> it = regLeases.entrySet().iterator();
+        while (it.hasNext()) {
+            RegLease lease = it.next().getValue();
+            if (lease.user != user) continue;
+            it.remove();
+            lease.detach();
+        }
+    }
+
+    private final class RegLease implements ServiceConnection {
+        final int user;
+        final String name;
+        final ProcessRecord process;
+        ComponentName expected;
+        ScheduledFuture<?> timeout, retry;
+        GuestWatch death;
+        boolean registered, bound, released, declinedRecorded;
+        int attempts;
+
+        RegLease(int user, String name, ProcessRecord process) {
+            this.user = user; this.name = name; this.process = process;
+        }
+        String key() { return user + "/" + name; }
+        boolean current() {
+            return !closed && !released && regLeases.get(key()) == this;
+        }
+        void begin() {
+            scheduleTimeout();
+            IBinder endpoint = process.bActivityThread != null ? process.bActivityThread.asBinder() : null;
+            if (endpoint != null) {
+                death = GuestWatch.start(endpoint, workers, () -> {
+                    synchronized (NotificationKeeper.this) {
+                        if (current() && !endpoint.isBinderAlive()) release(Event.reg_lease_released_death);
+                    }
+                });
+            }
+            try { gmsWorkers.execute(this::bindWhenReady); }
+            catch (java.util.concurrent.RejectedExecutionException ignored) { release(Event.reg_lease_failed); }
+        }
+        void extend() { scheduleTimeout(); }
+        private void scheduleTimeout() {
+            if (timeout != null) timeout.cancel(false);
+            timeout = timer.schedule(() -> {
+                synchronized (NotificationKeeper.this) {
+                    if (current()) release(Event.reg_lease_timeout);
+                }
+            }, 120, TimeUnit.SECONDS);
+        }
+        private void bindWhenReady() {
+            // A freshly started registration process may still be
+            // initializing; the keep-alive onBind refuses until init.
+            try {
+                if (process.initLock != null) process.initLock.block(30000);
+            } catch (RuntimeException ignored) { }
+            synchronized (NotificationKeeper.this) {
+                if (!current() || bound) return;
+                if (process.bActivityThread == null || !process.bActivityThread.asBinder().isBinderAlive()) {
+                    release(Event.reg_lease_released_death);
+                    return;
+                }
+                Intent intent = new Intent(ProxyService.ACTION_KEEP_ALIVE);
+                ComponentName component = new ComponentName(BlackBoxCore.getHostPkg(),
+                        ProxyManifest.getProxyService(process.bpid));
+                intent.setComponent(component);
+                intent.putExtra("keep_user", user);
+                intent.putExtra("keep_slot", process.bpid);
+                if (Build.VERSION.SDK_INT >= 29) intent.setIdentifier(UUID.randomUUID().toString());
+                expected = component;
+                attempts++;
+                try {
+                    registered = context.bindService(intent, this,
+                            Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT);
+                } catch (RuntimeException failure) { registered = false; }
+                if (!registered) scheduleRetry();
+            }
+        }
+        private void scheduleRetry() {
+            if (!declinedRecorded) {
+                declinedRecorded = true;
+                NotificationChecks.process(Event.reg_lease_declined, user, process.diagnosticNumber);
+            }
+            if (attempts >= 12) { release(Event.reg_lease_failed); return; }
+            retry = timer.schedule(() -> {
+                synchronized (NotificationKeeper.this) {
+                    if (!current() || bound) return;
+                }
+                try { gmsWorkers.execute(this::bindWhenReady); }
+                catch (java.util.concurrent.RejectedExecutionException ignored) { }
+            }, 5, TimeUnit.SECONDS);
+        }
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            synchronized (NotificationKeeper.this) {
+                if (!current() || bound) return;
+                if (name == null || !expected.equals(name) || binder == null || !binder.isBinderAlive()) {
+                    scheduleRetry();
+                    return;
+                }
+                bound = true;
+                NotificationChecks.process(Event.reg_lease_bound, user, process.diagnosticNumber);
+            }
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {
+            synchronized (NotificationKeeper.this) {
+                if (current()) release(Event.reg_lease_released_death);
+            }
+        }
+        @Override public void onBindingDied(ComponentName name) { onServiceDisconnected(name); }
+        @Override public void onNullBinding(ComponentName name) {
+            synchronized (NotificationKeeper.this) {
+                if (current() && !bound) {
+                    if (registered) {
+                        registered = false;
+                        try { context.unbindService(this); } catch (RuntimeException ignored) { }
+                    }
+                    scheduleRetry();
+                }
+            }
+        }
+        // Caller holds the keeper monitor.
+        void release(Event event) {
+            if (released) return;
+            regLeases.remove(key(), this);
+            NotificationChecks.process(event, user, process.diagnosticNumber);
+            detach();
+        }
+        void detach() {
+            released = true;
+            if (timeout != null) timeout.cancel(false);
+            if (retry != null) retry.cancel(false);
+            if (death != null) { death.close(); death = null; }
+            if (registered) {
+                registered = false;
+                try { context.unbindService(this); } catch (RuntimeException ignored) { }
+            }
+        }
+    }
+
+    // Server-side foreground->background sampling. Guest-side probes die
+    // with the guest main process; these samples run in the daemon, so
+    // GMS liveness after returning to the desktop is still recorded.
+    synchronized void guestBackground(int user) {
+        if (closed || stopped.contains(user)) return;
+        cancelBgSamples(user);
+        int generation = bgGeneration.merge(user, 1, Integer::sum);
+        NotificationChecks.record(Event.bg_transition, user);
+        java.util.List<ScheduledFuture<?>> futures = new java.util.ArrayList<>();
+        int[] delays = {15, 90, 300};
+        Event[] markers = {Event.bg_sample_15, Event.bg_sample_90, Event.bg_sample_300};
+        for (int i = 0; i < delays.length; i++) {
+            final Event marker = markers[i];
+            futures.add(timer.schedule(() -> sampleBackground(user, generation, marker),
+                    delays[i], TimeUnit.SECONDS));
+        }
+        bgSamples.put(user, futures);
+    }
+
+    private void cancelBgSamples(int user) {
+        bgGeneration.merge(user, 1, Integer::sum);
+        java.util.List<ScheduledFuture<?>> futures = bgSamples.remove(user);
+        if (futures != null) for (ScheduledFuture<?> f : futures) f.cancel(false);
+    }
+
+    private void sampleBackground(int user, int generation, Event marker) {
+        synchronized (this) {
+            if (closed || bgGeneration.getOrDefault(user, 0) != generation) return;
+        }
+        try {
+            NotificationChecks.record(marker, user);
+            ProcessRecord main = null, persistent = null, other = null;
+            for (ProcessRecord p : BProcessManagerService.get().getPackageProcessAsUser(GMS, user)) {
+                if (p.userId != user || !GMS.equals(p.getPackageName())) continue;
+                if (p.bActivityThread == null || !p.bActivityThread.asBinder().isBinderAlive()) continue;
+                if (GMS.equals(p.processName)) main = p;
+                else if ((GMS + ":persistent").equals(p.processName)) persistent = p;
+                else if (other == null) other = p;
+            }
+            // Process numbers show continuity across samples: the same
+            // number at +15/+90/+300 is the same surviving process.
+            NotificationChecks.process(main != null ? Event.bg_main_live : Event.bg_main_idle,
+                    user, main != null ? main.diagnosticNumber : 0);
+            NotificationChecks.process(persistent != null ? Event.bg_persistent_live : Event.bg_persistent_idle,
+                    user, persistent != null ? persistent.diagnosticNumber : 0);
+            NotificationChecks.process(other != null ? Event.bg_other_live : Event.bg_other_idle,
+                    user, other != null ? other.diagnosticNumber : 0);
+        } catch (Exception | LinkageError ignored) { }
     }
 
 }

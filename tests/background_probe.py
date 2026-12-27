@@ -11,6 +11,7 @@ perform=inner[inner.index('public void performReceive('):]
 code='''
 import java.util.*;
 class Looper {static Looper getMainLooper(){return null;}}
+class BlackBoxCoreStub {static int backgrounds;static void onGuestBackground(){backgrounds++;}}
 class SystemClock {static long now;static long elapsedRealtime(){return now;}}
 class Handler {
  static long base; static Map<Integer,Runnable> pending=new HashMap<>();
@@ -170,7 +171,7 @@ class Run {
 '''
 for path in (folder/'BackgroundProbe.java',b/'proxy/record/ProxyBroadcastRecord.java',b/'proxy/ProxyBroadcastReceiver.java'):
     text=path.read_text()
-    code+='\n'+text[text.index('public '):].replace('public final class','final class').replace('public class','class')
+    code+='\n'+text[text.index('public '):].replace('public final class','final class').replace('public class','class').replace('top.niunaijun.blackbox.BlackBoxCore.getBActivityManager().onGuestBackground()','BlackBoxCoreStub.onGuestBackground()')
 with tempfile.TemporaryDirectory() as d:
     Path(d,'Run.java').write_text(code)
     subprocess.run(['javac','Run.java'],cwd=d,check=True)

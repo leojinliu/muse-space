@@ -28,11 +28,20 @@ public class IPowerManagerProxy extends BinderInvocationStub {
         return false;
     }
 
+    private static class AcquireWakeLock extends ValueMethodProxy {
+        AcquireWakeLock(String name) { super(name, 0); }
+        @Override
+        protected Object hook(Object who, java.lang.reflect.Method method, Object[] args) throws Throwable {
+            top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeWakeLockAcquire();
+            return super.hook(who, method, args);
+        }
+    }
+
     @Override
     protected void onBindMethod() {
         super.onBindMethod();
-        addMethodHook(new ValueMethodProxy("acquireWakeLock", 0));
-        addMethodHook(new ValueMethodProxy("acquireWakeLockWithUid", 0));
+        addMethodHook(new AcquireWakeLock("acquireWakeLock"));
+        addMethodHook(new AcquireWakeLock("acquireWakeLockWithUid"));
         addMethodHook(new ValueMethodProxy("releaseWakeLock", 0));
         addMethodHook(new ValueMethodProxy("updateWakeLockWorkSource", 0));
         addMethodHook(new ValueMethodProxy("isWakeLockLevelSupported", true));

@@ -147,7 +147,7 @@ stubs={
  public static android.os.IBinder binder;
  public android.os.IBinder getService(String name){return binder;}
  static android.content.Context app=new android.content.Context();public static android.content.Context getContext(){return app;}
- public static String getHostPkg(){return "host";}}''',
+ public static String getHostPkg(){return "host";} public static BlackBoxCore getBActivityManager(){return new BlackBoxCore();} public void onGuestBackground(){}}''',
 'top.niunaijun.blackbox.utils.compat.BuildCompat':'class BuildCompat {public static boolean isOreo(){return true;}}',
 'top.niunaijun.blackbox.proxy.ProxyManifest':'class ProxyManifest {public static String getProxyService(int slot){return "p"+slot;}}',
 'top.niunaijun.blackbox.proxy.ProxyService':'class ProxyService {public static String ACTION_KEEP_ALIVE="keep";}',
@@ -176,6 +176,7 @@ pkg+'.ProcessRecord':'''class ProcessRecord {
  public String getPackageName(){return "com.facebook.aura";}
  public ProcessRecord bActivityThread=this;private final android.os.Binder token=new android.os.Binder(); public android.os.Binder asBinder(){return token;}
  public void bindApplication(){if(bad)throw new IllegalStateException();}
+ public static class Lock{public boolean block(long t){return true;}} public Lock initLock=new Lock();
 }''',
 pkg+'.PushReceiver':'class PushReceiver { static int samples; static void sample(ProcessRecord p){samples++;} static void inspect(ProcessRecord p){} }',
 pkg+'.MuseProcesses':'''class MuseProcesses {static String PKG="com.facebook.aura";
@@ -186,6 +187,7 @@ pkg+'.BProcessManagerService':'''class BProcessManagerService {
  public ProcessRecord findProcessByPid(int pid){return p;}
  public ProcessRecord startProcessLocked(String pkg,String name,int id,int slot,int pid){return unavailable?null:(p=new ProcessRecord(id));}
  public ProcessRecord findProcessRecord(String a,String b,int u){return p;}
+ public java.util.List<ProcessRecord> getPackageProcessAsUser(String a,int u){return java.util.List.of();}
  public void exit(){onNotificationProcessExit(p);}
 '''+death+'}',
 }

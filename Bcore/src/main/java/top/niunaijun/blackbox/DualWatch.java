@@ -257,16 +257,16 @@ public final class DualWatch {
                     a.getTaskId() == task && !a.isDestroyed() && !a.isFinishing() &&
                     host.getBinder().isBinderAlive(), proof -> {
                         parked = proof;
-                        disarm();
+                        disarm(Client.back_drop_completed);
                         interrupt();
                     });
             entrance.showUntil(originalStart + SpaceEntrance.COVER_MS);
         }
 
-        void disarm() {
+        void disarm(Client reason) {
             scroll.reset();
             dismissGesture = false;
-            if (entrance != null) entrance.close();
+            if (entrance != null) entrance.close(reason);
             if (landingGuard == this) {
                 landingGuard = null;
                 uninstall();
@@ -365,7 +365,7 @@ public final class DualWatch {
                 InputGuard fresh = new InputGuard(original,ticket);
                 stopWatchingFocus();
                 probe.removeCallbacks(expire);
-                disarm();
+                disarm(Client.back_drop_replaced);
                 fresh.restored = fresh.turnQueued = true;
                 guard = fresh;
                 original.setCallback(fresh);
@@ -412,17 +412,30 @@ public final class DualWatch {
         @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
             if (entrance != null && e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
                 entrance.beforeDown();
-                if (dismissGesture) disarm(); // missing UP or CANCEL
+                if (dismissGesture) disarm(Client.back_drop_cover); // missing UP or CANCEL
                 if (entrance.covered()) {
                     dismissGesture = true;
-                    entrance.close();
+                    entrance.dismissCover();
                     interrupt();
-                    return true;
                 }
             }
             if (dismissGesture) {
-                if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP ||
-                        e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) disarm();
+                // Never pass any part of a covered touch to an unseen control.
+                // CANCEL belongs to Android. Only a completed, unclaimed edge
+                // can request a local Back, with the usual fresh root check.
+                int action = e.getActionMasked();
+                boolean end = action == android.view.MotionEvent.ACTION_UP ||
+                        action == android.view.MotionEvent.ACTION_CANCEL;
+                if (end) dismissGesture = false;
+                if (entrance.armed()) {
+                    scroll.keep(owner.get(),e);
+                    if (scroll.outcome() != null && action == android.view.MotionEvent.ACTION_CANCEL)
+                        NotificationChecks.client(scroll.outcome());
+                    if (action == android.view.MotionEvent.ACTION_UP && scroll.completedEdge()) {
+                        NotificationChecks.client(Client.back_edge_unclaimed);
+                        entrance.unclaimedEdge();
+                    }
+                } else if (end) disarm(Client.back_drop_cover);
                 return true;
             }
             // Only an existing root handler can survive a scroll. Any
@@ -439,7 +452,7 @@ public final class DualWatch {
                         boolean recheck = scroll.outcome() == Client.back_yield_tap ||
                                 (scroll.outcome() == Client.back_yield_direction &&
                                  e.getActionMasked() == android.view.MotionEvent.ACTION_UP);
-                        if (!recheck || !entrance.suspendTap()) disarm();
+                        if (!recheck || !entrance.suspendTap()) disarm(Client.back_drop_yield);
                     } else if (scroll.completedEdge()) {
                         // End all selection work before rechecking the root.
                         // If parking fails the original UP belongs to Muse.
@@ -460,17 +473,17 @@ public final class DualWatch {
             return super.dispatchTouchEvent(e);
         }
         @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
-            disarm();
+            disarm(Client.back_drop_key);
             interrupt();
             return super.dispatchKeyEvent(e);
         }
         @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
-            disarm();
+            disarm(Client.back_drop_motion);
             interrupt();
             return super.dispatchGenericMotionEvent(e);
         }
         @Override public boolean dispatchTrackballEvent(android.view.MotionEvent e) {
-            disarm();
+            disarm(Client.back_drop_trackball);
             interrupt();
             return super.dispatchTrackballEvent(e);
         }
@@ -483,7 +496,7 @@ public final class DualWatch {
                     NotificationChecks.client(Client.back_focus_lost);
                     rememberRoot();
                 }
-                disarm();
+                disarm(Client.back_drop_focus);
             }
             if (!focus && guard == this) {
                 if (coldRun != null) coldRun.fail("focus_lost");
@@ -581,7 +594,7 @@ public final class DualWatch {
             // all action privileges and the original timeout have ended.
             landingGuard = old;
         } else {
-            old.disarm();
+            old.disarm(Client.back_drop_guard);
             old.uninstall();
         }
     }
@@ -657,7 +670,7 @@ public final class DualWatch {
                 if (!current() || !activity.isTaskRoot()) { close(); return; }
                 refocusing = waiting = true;
                 probe.removeCallbacks(this);
-                door.clearLanding();
+                door.clearLanding(Client.back_drop_focus);
                 listen();
             } catch (RuntimeException | LinkageError ignored) { close(); }
         }
@@ -716,7 +729,7 @@ public final class DualWatch {
             backOnly = null;
             probe.removeCallbacks(this);
             if (listening && tree.isAlive()) tree.removeOnWindowFocusChangeListener(this);
-            door.close();
+            door.close(Client.back_drop_passive);
         }
     }
 
@@ -826,8 +839,8 @@ public final class DualWatch {
         if (bindOffer != null) bindOffer.close();
         if (backOnly != null) backOnly.close();
         if (firstAttach != null) firstAttach.cancel();
-        if (landingGuard != null) landingGuard.disarm();
-        if (guard != null) guard.disarm();
+        if (landingGuard != null) landingGuard.disarm(Client.back_drop_lifecycle);
+        if (guard != null) guard.disarm(Client.back_drop_lifecycle);
         if (coldRun != null) coldRun.fail("lifecycle");
         if (series != null) series.stop(true);
         releaseGuard();

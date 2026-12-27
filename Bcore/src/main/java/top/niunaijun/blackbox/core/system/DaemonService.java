@@ -158,6 +158,25 @@ public class DaemonService extends Service {
             service.keeper.resumed(caller);
     }
 
+    public static void registrationBind(int user, String processName, ProcessRecord process) {
+        DaemonService service = active;
+        if (service != null && service.keeper != null && !service.mDestroyed)
+            service.keeper.registrationBind(user, processName, process);
+    }
+
+    public static void registrationReply(int user) {
+        DaemonService service = active;
+        if (service != null && service.keeper != null && !service.mDestroyed)
+            service.keeper.registrationReply(user);
+    }
+
+    public static void onGuestBackground(ProcessRecord caller) {
+        DaemonService service = active;
+        if (service != null && service.keeper != null && !service.mDestroyed && caller != null &&
+                MuseProcesses.isMain(caller, caller.userId))
+            service.keeper.guestBackground(caller.userId);
+    }
+
     public static void stopNotificationsFor(String pkg, int user) {
         DaemonService service = active;
         if (service != null && service.keeper != null && MUSE_PKG.equals(pkg))

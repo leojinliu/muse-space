@@ -567,9 +567,11 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
                 
                 Object result = method.invoke(who, args);
                 Slog.d(TAG, "Network callback registration successful");
+                top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeConnectivity(true);
                 return result;
             } catch (Exception e) {
                 Slog.w(TAG, "Network callback registration failed: " + e.getMessage());
+                top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeConnectivity(false);
                 
                 return 0;
             }
@@ -586,9 +588,11 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
                 
                 Object result = method.invoke(who, args);
                 Slog.d(TAG, "Default network callback registration successful");
+                top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeConnectivity(true);
                 return result;
             } catch (Exception e) {
                 Slog.w(TAG, "Default network callback registration failed: " + e.getMessage());
+                top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeConnectivity(false);
                 
                 return 0;
             }
@@ -760,9 +764,11 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
                 
                 Object result = method.invoke(who, args);
                 Slog.d(TAG, "Network callback registration with request successful");
+                top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeConnectivity(true);
                 return result;
             } catch (Exception e) {
                 Slog.w(TAG, "Network callback registration with request failed: " + e.getMessage());
+                top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeConnectivity(false);
                 
                 return 0;
             }

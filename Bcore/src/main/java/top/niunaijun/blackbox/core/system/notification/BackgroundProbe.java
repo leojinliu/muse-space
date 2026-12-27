@@ -35,6 +35,10 @@ public final class BackgroundProbe {
             }
             if (visible.remove(activity) == null || !visible.isEmpty()) return;
             visibility = -1;
+            // Let the daemon sample GMS liveness server-side; this
+            // process may not survive to run its own samples.
+            try { top.niunaijun.blackbox.BlackBoxCore.getBActivityManager().onGuestBackground(); }
+            catch (RuntimeException | LinkageError ignored) {}
             if (main == null) main = new Handler(Looper.getMainLooper());
             int round = ++epoch;
             sample(round,15000,Client.background_15s,Client.background_delayed);

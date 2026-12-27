@@ -33,7 +33,12 @@ public class ProxyService extends Service {
                     || "com.google.android.gms".equals(config.packageName))
                     || config.processName == null
                     || !(config.packageName.equals(config.processName) ||
-                    ("com.google.android.gms".equals(config.packageName) && config.processName.startsWith(config.packageName + ":")))
+                    // GMS registration workers run in dotted processes
+                    // (com.google.android.gms.xxx) as well as colon ones;
+                    // both must be leasable or the worker dies unheld.
+                    ("com.google.android.gms".equals(config.packageName) &&
+                            (config.processName.startsWith(config.packageName + ":") ||
+                            config.processName.startsWith(config.packageName + "."))))
                     || config.userId != intent.getIntExtra("keep_user", -1)
                     || config.bpid != intent.getIntExtra("keep_slot", -1)) return null;
             return mKeepAliveBinder;

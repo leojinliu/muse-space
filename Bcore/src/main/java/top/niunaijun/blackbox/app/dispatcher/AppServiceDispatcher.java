@@ -63,8 +63,9 @@ public class AppServiceDispatcher {
             intent.setExtrasClassLoader(service.getClassLoader());
 
             ServiceRecord record = findRecord(intent);
-            if (provider && cancelRegistrationGrace(record))
+            if (provider && cancelRegistrationGrace(record, null))
                 NotificationChecks.client(NotificationChecks.Client.gms_grace_rebind);
+
             record.incrementAndGetBindCount(intent);
             if (record.hasBinder(intent)) {
                 if (record.isRebind()) {
@@ -115,8 +116,9 @@ public class AppServiceDispatcher {
             return START_NOT_STICKY;
         stubRecord.mServiceIntent.setExtrasClassLoader(service.getClassLoader());
         ServiceRecord record = findRecord(stubRecord.mServiceIntent);
-        cancelRegistrationGrace(record);
+        cancelRegistrationGrace(record, NotificationChecks.Client.gms_grace_cancel_start);
         record.setStartId(stubRecord.mStartId);
+
         try {
             NotificationChecks.reply(stubRecord.mServiceIntent);
             NotificationChecks.delivery(stubRecord.mServiceIntent.getAction(),true);
@@ -264,7 +266,7 @@ public class AppServiceDispatcher {
             boolean destroy = record.getStartId() > 0;
             try {
                 if (destroy) {
-                    cancelRegistrationGrace(record);
+                    cancelRegistrationGrace(record, NotificationChecks.Client.gms_grace_cancel_stop);
                     mHandler.post(() -> record.getService().onDestroy());
                     BlackBoxCore.getBActivityManager().onServiceDestroy(intent, BlackBoxCore.getUserId());
                     mService.remove(new Intent.FilterComparison(intent));
@@ -276,20 +278,31 @@ public class AppServiceDispatcher {
     }
 
     // Proxy service callbacks and this handler run on the main thread.
-    private boolean cancelRegistrationGrace(ServiceRecord record) {
+    private boolean cancelRegistrationGrace(ServiceRecord record, NotificationChecks.Client reason) {
         Runnable pending = mRegistrationGrace.remove(record);
         if (pending == null) return false;
         mHandler.removeCallbacks(pending);
+        if (reason != null) NotificationChecks.client(reason);
         return true;
     }
 
     private void scheduleRegistrationGrace(ServiceRecord record, Intent intent, Intent proxyIntent) {
-        cancelRegistrationGrace(record);
+        cancelRegistrationGrace(record, NotificationChecks.Client.gms_grace_cancel_replaced);
         final int userId = BlackBoxCore.getUserId();
         Runnable pending = () -> {
             mRegistrationGrace.remove(record);
-            if (findRecord(intent) != record || record.getStartId() != 0 ||
-                    record.hasConnections()) return;
+            if (findRecord(intent) != record) {
+                NotificationChecks.client(NotificationChecks.Client.gms_grace_skip_record);
+                return;
+            }
+            if (record.getStartId() != 0) {
+                NotificationChecks.client(NotificationChecks.Client.gms_grace_skip_started);
+                return;
+            }
+            if (record.hasConnections()) {
+                NotificationChecks.client(NotificationChecks.Client.gms_grace_skip_connected);
+                return;
+            }
             mService.remove(new Intent.FilterComparison(intent));
             NotificationChecks.client(NotificationChecks.Client.gms_grace_destroy);
             try {

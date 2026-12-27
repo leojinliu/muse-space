@@ -72,7 +72,14 @@ public final class NotificationChecks {
         gms_main_attempt_started, gms_persistent_attempt_started,
         gms_main_attempt_stale, gms_persistent_attempt_stale,
         gms_main_attempt_rejected, gms_persistent_attempt_rejected,
-        gms_main_lease_requested, gms_persistent_lease_requested, gms_main_lease_bound, gms_persistent_lease_bound, gms_main_lease_failed, gms_persistent_lease_failed
+        gms_main_lease_requested, gms_persistent_lease_requested, gms_main_lease_bound, gms_persistent_lease_bound, gms_main_lease_failed, gms_persistent_lease_failed,
+        // 1.3.60: registration-process lease and server-side background sampling.
+        reg_proc_main, reg_proc_persistent, reg_proc_other,
+        reg_lease_requested, reg_lease_bound, reg_lease_declined, reg_lease_extended,
+        reg_lease_timeout, reg_lease_released_reply, reg_lease_released_death, reg_lease_failed,
+        bg_transition, bg_sample_15, bg_sample_90, bg_sample_300,
+        bg_main_live, bg_main_idle, bg_persistent_live, bg_persistent_idle,
+        bg_other_live, bg_other_idle
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -344,7 +351,18 @@ public final class NotificationChecks {
         registration_unbind_client, registration_unbind_cleanup,
         registration_reply_before_release, registration_no_reply_before_release,
         gms_grace_enter, gms_grace_rebind, gms_grace_destroy,
-        back_retry_loading, back_retry_cancelled
+        back_retry_loading, back_retry_cancelled,
+        // Append only. Ring records store ordinals across updates.
+        back_cover_kept, back_cover_restored, back_cover_unconfirmed,
+        back_drop_cover, back_drop_row, back_drop_idle, back_drop_tap,
+        back_drop_focus, back_drop_key, back_drop_motion, back_drop_trackball,
+        back_drop_yield, back_drop_replaced, back_drop_lifecycle, back_drop_guard,
+        back_drop_probe, back_drop_passive, back_drop_completed, back_drop_install,
+        back_unregister_failed,
+        // 1.3.60 probes. Append only.
+        gms_grace_cancel_start, gms_grace_cancel_stop, gms_grace_cancel_replaced,
+        gms_grace_skip_record, gms_grace_skip_started, gms_grace_skip_connected,
+        gms_conn_cb_ok, gms_conn_cb_fail
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -375,6 +393,85 @@ public final class NotificationChecks {
         private static final int CAP = 128, SIZE = 40;
         private static final java.util.concurrent.atomic.AtomicInteger ids = new java.util.concurrent.atomic.AtomicInteger();
         private static File journal(Context ctx) { return new File(ctx.getNoBackupFilesDir(),"registration-trace-v1"); }
+        // Cumulative counters survive the 128-entry journal ring. Updated
+        // only while holding the journal file lock, so every writer (GMS,
+        // Muse, other guests) serializes on the same lock. Enum counts
+        // only; no token, message or account data.
+        static final int C_DISPATCH=0, C_RECEIVE=1, C_NEW_TOKEN=2, C_GRACE_DESTROY=3,
+                C_CONN_OK=4, C_CONN_FAIL=5, C_ALARM_GMS=6, C_ALARM_MUSE=7, C_ALARM_OTHER=8,
+                C_WAKE_GMS=9, C_WAKE_MUSE=10, C_WAKE_OTHER=11, C_COUNT=12;
+        private static File countersFile(Context ctx) { return new File(ctx.getNoBackupFilesDir(),"registration-counters-v1"); }
+        private static long countersEpoch;
+        private static java.util.Map<Integer,int[]> readCounters(Context ctx) {
+            java.util.Map<Integer,int[]> map = new java.util.LinkedHashMap<>();
+            countersEpoch = 0;
+            try (DataInputStream in = new DataInputStream(new FileInputStream(countersFile(ctx)))) {
+                countersEpoch = in.readLong();
+                int profiles = in.readInt();
+                if (profiles < 0 || profiles > 16) return map;
+                for (int i = 0; i < profiles; i++) {
+                    int profile = in.readInt();
+                    int[] counts = new int[C_COUNT];
+                    for (int j = 0; j < C_COUNT; j++) counts[j] = in.readInt();
+                    if (profile >= 0 && profile <= 0xffffff) map.put(profile, counts);
+                }
+            } catch (Exception | LinkageError ignored) { map.clear(); }
+            return map;
+        }
+        // Caller must hold the journal lock.
+        private static void bumpLocked(int profile, int index) {
+            if (profile < 0 || index < 0 || index >= C_COUNT) return;
+            try {
+                Context ctx = BlackBoxCore.getContext();
+                java.util.Map<Integer,int[]> map = readCounters(ctx);
+                long epoch = countersEpoch > 0 ? countersEpoch : System.currentTimeMillis();
+                int[] counts = map.get(profile);
+                if (counts == null) {
+                    if (map.size() >= 16) return;
+                    counts = new int[C_COUNT];
+                    map.put(profile, counts);
+                }
+                if (counts[index] < Integer.MAX_VALUE) counts[index]++;
+                AtomicFile store = new AtomicFile(countersFile(ctx));
+                FileOutputStream stream = store.startWrite();
+                try {
+                    DataOutputStream out = new DataOutputStream(stream);
+                    out.writeLong(epoch);
+                    out.writeInt(map.size());
+                    for (java.util.Map.Entry<Integer,int[]> e : map.entrySet()) {
+                        out.writeInt(e.getKey());
+                        for (int v : e.getValue()) out.writeInt(v);
+                    }
+                    out.flush();
+                    store.finishWrite(stream);
+                } catch (Exception failure) { store.failWrite(stream); }
+            } catch (Exception | LinkageError ignored) { }
+        }
+        private static int counterIndex(Step s) {
+            switch (s) {
+                case gms_to_muse_dispatch: case receive_other_target: case receive_no_target:
+                    return C_DISPATCH;
+                case gms_receive: return C_RECEIVE;
+                case new_token_event: return C_NEW_TOKEN;
+                case gms_grace_destroy: return C_GRACE_DESTROY;
+                default: return -1;
+            }
+        }
+        // Probe counters for connectivity/alarm/wakelock. Caller category
+        // is resolved from the identified guest process; enum only.
+        static void probe(int index) {
+            final int profile = traceLabel;
+            if (profile < 0) return;
+            try {
+                WRITER.execute(() -> {
+                    try (RandomAccessFile f = new RandomAccessFile(journal(BlackBoxCore.getContext()),"rw");
+                         java.nio.channels.FileLock lock = writerLock(f)) {
+                        if (lock == null) return;
+                        bumpLocked(profile, index);
+                    } catch (Exception | LinkageError ignored) { }
+                });
+            } catch (RuntimeException | LinkageError ignored) { }
+        }
         private final int id = ids.updateAndGet(n -> n >= 999999 ? 1 : n+1);
         private final long start = android.os.SystemClock.elapsedRealtime();
         private volatile long connected = -1;
@@ -431,7 +528,8 @@ public final class NotificationChecks {
             if (providerProcess > 0) signal(Step.gms_receive);
         }
         private static void appendStep(Step s,int id,long age,long wait) {
-            final int profile = traceLabel, process = clientProcess > 0 ? clientProcess : providerProcess;
+            final int profile = traceLabel, process = clientProcess > 0 ? clientProcess :
+                    providerProcess > 0 ? providerProcess : otherProcess;
             if (profile < 0 || process == 0) return;
             long time = System.currentTimeMillis();
             try {
@@ -439,6 +537,7 @@ public final class NotificationChecks {
                     try (RandomAccessFile f = new RandomAccessFile(journal(BlackBoxCore.getContext()),"rw");
                          java.nio.channels.FileLock lock = writerLock(f)) {
                         if (lock == null) return;
+                        bumpLocked(profile, counterIndex(s));
                         int i = f.length() >= 4 ? f.readInt() : 0;
                         if (i < 0 || i >= CAP) i = 0;
                         f.seek(4L+SIZE*i);
@@ -512,9 +611,35 @@ public final class NotificationChecks {
                     if (age>=0) rows.append(" +").append(age).append("ms");
                     if (wait>=0 && s!=Step.connected) rows.append(" connected+").append(wait).append("ms");
                 }
-            } catch (FileNotFoundException empty) { return "No observations"; }
+            } catch (FileNotFoundException empty) { /* Cumulative counters may still exist. */ }
             catch (Exception | LinkageError ignored) { return "Trace unavailable"; }
-            if (rows.length()==0) return "No observations";
+            java.util.Map<Integer,int[]> cumulative = readCounters(ctx);
+            if (since > 0 && countersEpoch > 0 && since > countersEpoch) {
+                // Log was cleared after these counts accumulated; restart
+                // the cumulative baseline at the cutoff instead of
+                // reporting pre-clear totals as new.
+                try (RandomAccessFile f = new RandomAccessFile(journal(ctx),"rw");
+                     java.nio.channels.FileLock lock = writerLock(f)) {
+                    if (lock != null) {
+                        java.util.Map<Integer,int[]> current = readCounters(ctx);
+                        if (since > countersEpoch) {
+                            AtomicFile store = new AtomicFile(countersFile(ctx));
+                            FileOutputStream stream = store.startWrite();
+                            try {
+                                DataOutputStream out = new DataOutputStream(stream);
+                                out.writeLong(since);
+                                out.writeInt(0);
+                                out.flush();
+                                store.finishWrite(stream);
+                                cumulative = new java.util.LinkedHashMap<>();
+                            } catch (Exception failure) { store.failWrite(stream); }
+                        } else cumulative = current;
+                    }
+                } catch (Exception | LinkageError ignored) { }
+            }
+            for (Integer profile : cumulative.keySet())
+                byProfile.computeIfAbsent(profile,k -> new Stats());
+            if (rows.length()==0 && cumulative.isEmpty()) return "No observations";
             StringBuilder out = new StringBuilder("Observed callbacks only · newest 128 events / 24h · R per process · +ms from bind")
                 .append("\nMessenger and network ingress unknown · counts may overlap · reply intents uncorrelated")
                 .append("\nStart/broadcast R is the most recent bind attempt within 60s and may be unrelated");
@@ -533,7 +658,17 @@ public final class NotificationChecks {
                     .append(" (other target ").append(v.repliesOther).append(" · no target ").append(v.repliesNoTarget).append(")")
                     .append(" · app observed ").append(v.returned)
                     .append("\nGMS grace enter/rebind/destroy = ").append(v.graceEnter).append('/')
-                    .append(v.graceRebind).append('/').append(v.graceDestroy)
+                    .append(v.graceRebind).append('/').append(v.graceDestroy);
+                int[] cum = cumulative.get(entry.getKey());
+                if (cum != null) out.append("\nCumulative dispatch/receive/NEW_TOKEN/grace_destroy = ")
+                    .append(cum[C_DISPATCH]).append('/').append(cum[C_RECEIVE]).append('/')
+                    .append(cum[C_NEW_TOKEN]).append('/').append(cum[C_GRACE_DESTROY])
+                    .append(" · conn cb ok/fail = ").append(cum[C_CONN_OK]).append('/').append(cum[C_CONN_FAIL])
+                    .append(" · alarm set gms/muse/other = ").append(cum[C_ALARM_GMS]).append('/')
+                    .append(cum[C_ALARM_MUSE]).append('/').append(cum[C_ALARM_OTHER])
+                    .append(" · wakelock gms/muse/other = ").append(cum[C_WAKE_GMS]).append('/')
+                    .append(cum[C_WAKE_MUSE]).append('/').append(cum[C_WAKE_OTHER]);
+                out
                     .append("\nChannels bind mc/tr/reg/other = ");
                 for (int transport=0; transport<3; transport++) {
                     if (transport > 0) out.append(transport == 1 ? " · start = " : " · broadcast = ");
@@ -546,7 +681,7 @@ public final class NotificationChecks {
             return out.append('\n').append(rows).toString();
         }
     }
-    private static volatile int clientProcess, providerProcess;
+    private static volatile int clientProcess, providerProcess, otherProcess;
     // Independent quotas: routine binds and swipes must not evict a rare delivery.
     private enum Ring {
         GUEST("notification-guest-v1","Guest",48), PUSH("notification-push-v1","Push",128),
@@ -560,6 +695,21 @@ public final class NotificationChecks {
         traceLabel = -1;
         providerProcess = "com.google.android.gms".equals(pkg) && process > 0 && process <= 999999 ? process : 0;
         clientProcess = "com.facebook.aura".equals(pkg) && process > 0 && process <= 999999 ? process : 0;
+        otherProcess = providerProcess == 0 && clientProcess == 0 && process > 0 && process <= 999999 ? process : 0;
+    }
+    // 1.3.60 probes: enum-only counters, never arguments or contents.
+    public static void probeConnectivity(boolean ok) {
+        if (providerProcess == 0) return;
+        client(ok ? Client.gms_conn_cb_ok : Client.gms_conn_cb_fail);
+        Registration.probe(ok ? Registration.C_CONN_OK : Registration.C_CONN_FAIL);
+    }
+    public static void probeAlarmSet() {
+        Registration.probe(providerProcess > 0 ? Registration.C_ALARM_GMS :
+                clientProcess > 0 ? Registration.C_ALARM_MUSE : Registration.C_ALARM_OTHER);
+    }
+    public static void probeWakeLockAcquire() {
+        Registration.probe(providerProcess > 0 ? Registration.C_WAKE_GMS :
+                clientProcess > 0 ? Registration.C_WAKE_MUSE : Registration.C_WAKE_OTHER);
     }
     // Classify only known API actions. A service bind is not proof of registration.
     public static boolean knownRegistrationAction(String action) {

@@ -113,6 +113,13 @@ public class ActiveServices {
             throw new RuntimeException("Unable to create " + serviceInfo.name);
         }
 
+        // Hold the resolved GMS registration process from the server
+        // until its async reply lands (see NotificationKeeper).
+        if (top.niunaijun.blackbox.core.system.notification.NotificationChecks
+                .registration(intent.getAction(), serviceInfo.packageName))
+            top.niunaijun.blackbox.core.system.DaemonService.registrationBind(
+                    userId, serviceInfo.processName, processRecord);
+
         RunningServiceRecord runningServiceRecord;
         synchronized (mRunningServiceRecords) {
             runningServiceRecord = getOrCreateRunningServiceRecord(intent);

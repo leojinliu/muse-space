@@ -2175,7 +2175,7 @@ public final class SourceChecks {
             g.backs.pending.onBackInvoked();
             assert g.parked==1;
             DualWatch.paused(g);DualWatch.event(g,3);
-            android.os.Handler.advance(295);
+            android.os.Handler.advance(mode.startsWith("singleLabCoverBack")?40000:295);
             assert start(p.target).finished && am.moved.equals(List.of(g.task));
             var current=MarkChecks.item(tags[0],false);
             boolean chat=mode.contains("Chat");
@@ -2213,6 +2213,72 @@ public final class SourceChecks {
                     System.out.println("PASS stopped before focus "+mode);return;
                 }
                 onFocus=true;
+            }
+            if(mode.startsWith("singleLabCoverBack")){
+                // A parked document has a valid callback before its cover lifts.
+                var v=g.window.decor;
+                boolean row=mode.contains("Row");
+                android.os.Handler.advance(165);
+                assert g.backs.pending!=null && v.overlay.cover!=null:mode;
+                var original=g.backs.pending;
+                if(row){
+                    if(mode.contains("Empty"))TabChecks.tree(v);
+                    else TabChecks.tree(v,current);
+                }
+                android.os.Handler.advance(249);
+                assert (g.backs.pending==null)==row && v.overlay.cover!=null:mode;
+                if(row && !mode.endsWith("Idle")){
+                    TabChecks.tree(v,MarkChecks.page(),MarkChecks.item(
+                            mode.endsWith("Other")?"other-tab":tags[0],true));
+                }
+                if(mode.endsWith("Ime"))android.view.WindowInsets.ime=true;
+                android.view.WindowInsets.strip=28;
+                int sent=g.window.forwarded;
+                var cb=g.window.callback;
+                cb.dispatchTouchEvent(new android.view.MotionEvent(0));
+                assert v.overlay.cover==null && g.window.forwarded==sent:mode;
+                var back=(android.window.OnBackAnimationCallback)g.backs.pending;
+                if(row && !mode.endsWith("Restored")){
+                    cb.dispatchTouchEvent(new android.view.MotionEvent(1));
+                    original.onBackInvoked();
+                    assert back==null && g.window.forwarded==sent && g.parked==1 && g.nativeBack==0:mode;
+                }else{
+                    assert back!=null && (back!=original)==row:"Back lost at DOWN under cover "+mode;
+                    if(mode.endsWith("Local") || mode.endsWith("Tap") || mode.endsWith("Reverse")){
+                        var up=new android.view.MotionEvent(1,0,0,85);
+                        if(!mode.endsWith("Tap")){
+                            cb.dispatchTouchEvent(new android.view.MotionEvent(2,-96,1,50));
+                            if(mode.endsWith("Local"))up.startX=110;
+                        }
+                        cb.dispatchTouchEvent(up);
+                        if(!mode.endsWith("Local")){
+                            assert g.parked==1 && g.backs.pending==back;
+                            back.onBackInvoked();
+                        }
+                    }else{
+                        back.onBackStarted(new android.window.BackEvent());
+                        cb.dispatchTouchEvent(new android.view.MotionEvent(3));
+                        if(mode.endsWith("Cancelled")){
+                            back.onBackCancelled();
+                            assert g.backs.pending==back && g.parked==1;
+                            back.onBackStarted(new android.window.BackEvent());
+                        }
+                        if(mode.endsWith("Changed"))TabChecks.tree(v,MarkChecks.item("other-tab",true));
+                        if(mode.endsWith("Keyboard"))android.view.WindowInsets.ime=true;
+                        if(mode.endsWith("Pause")){DualWatch.paused(g);DualWatch.event(g,3);}
+                        if(mode.endsWith("Focus"))cb.onWindowFocusChanged(false);
+                        back.onBackInvoked();
+                    }
+                    boolean delegate=mode.endsWith("Changed") || mode.endsWith("Keyboard");
+                    boolean dropped=mode.endsWith("Pause") || mode.endsWith("Focus");
+                    assert g.parked==(delegate||dropped?1:2) && g.nativeBack==(delegate?1:0):mode;
+                    assert g.window.forwarded==sent && g.backs.pending==null:mode;
+                    back.onBackInvoked();
+                    assert g.parked==(delegate||dropped?1:2) && g.nativeBack==(delegate?1:0);
+                }
+                android.os.Handler.advance(8000);
+                assert card.removals==0 && Activity.launched.size()==1 && current.clicks==0 && extra.idle():mode;
+                System.out.println("PASS "+mode);return;
             }
             android.os.Handler.advance(1200);
             if(mode.startsWith("singleLabRobotSwipe")){

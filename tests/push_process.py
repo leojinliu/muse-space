@@ -17,6 +17,7 @@ code="""import java.util.*;
 public class Replay {
  enum Event {"""+events+"""}
  static List<Event> events=new ArrayList<>();
+ static void registrationReplyIf(Intent i,int u){}
  static class NotificationChecks {
   static void client(Client marker){marks.add(marker);}
   static void record(Event e,int u){events.add(e);}

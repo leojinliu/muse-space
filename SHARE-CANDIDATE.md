@@ -1,3 +1,19 @@
+# Muse Space 1.3.60（490）真机候选版
+
+基于 test-1.3.59 的 cc1c84907d3d31b0b86bd0535d1255243df4e070。沿用原包名、权限和快捷方式绑定。整合 Codex 1.3.60 补丁与注册进程 lease 保活修补。
+
+- GMS 注册 bind 解析出注册进程后，服务端对该进程槽位 bind keep-alive lease（含点号进程 com.google.android.gms.xxx），持有至注册回复/NEW_TOKEN 被观察到、进程死亡或 120 秒超时。原 60 秒 grace 保留作第二层，不延长。
+- 新增探针（仅固定类别/计数）：注册进程类别 reg_proc_*、lease 生命周期 reg_lease_*、grace cancel/skip 原因、累计计数（分发/接收/NEW_TOKEN/grace_destroy 不随 128 条 journal 淘汰）、回桌面后 15/90/300 秒服务端采样 GMS 主/persistent/其他进程存活与进程号、GMS connectivity 回调注册成功/失败计数、alarm set 与 wakelock acquire 按调用方类别计数。
+- 真机请问分身一个问题后回桌面等普通消息，之后导出诊断日志：看 reg_lease_bound、grace_destroy、bg_*_live 进程号是否连续、Cumulative 计数是否非零、REGISTER 是否还反复重试。未真机确认前不声称通知已修好。
+
+- 从桌面恢复 Space 时，在入场遮罩上按下仍会终止自动选择并拦住整段触摸，防止误点。已验证的返回监听可以继续处理系统返回和符合条件的左边缘右划。
+- 如果恢复过程中标签栏暂时消失或回到未选中状态，遮罩被触碰时仅允许对原先已验证的根页复核一次。窗口、任务、选中标签和键盘状态必须通过检查。实际返回时仍会复核，禁止借此切换标签。
+- Back checks 增加 back_cover_kept、back_cover_restored、back_cover_unconfirmed 和 back_drop_*。row / idle 表示标签栏消失或取消选中，tap / yield 表示让出手势，focus / key / motion 表示失焦或其他输入，completed 表示返回处理结束，需结合 back_parked、back_changed 或 back_refused 看结果。仅记录固定类别。
+
+真机请保留原图标，先右划回桌面，等待 40 秒后再点机器人 Space，图标打开后立即从左边缘右划。重复快速切换不同 Space。根页应回桌面，键盘、详情页、Main Chat 的返回行为应保持正常。另测轻触加载遮罩不会误点下方内容。
+
+## 历史版本
+
 # Muse Space 1.3.59（489）真机候选版
 
 基于 test-1.3.58。只修诊断记录，不改通知行为、Space 逻辑和 grace 时长。沿用原包名、权限、架构和发布签名，覆盖安装保数据。

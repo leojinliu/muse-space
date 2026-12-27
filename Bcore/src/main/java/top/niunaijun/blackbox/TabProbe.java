@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox;
 
 import android.app.Activity;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
 import android.os.*;
 import android.view.Display;
 import android.view.View;
@@ -1365,7 +1366,7 @@ final class TabProbe {
 
         void fail(String event) {
             if (closed) return;
-            if (entrance != null && !"input".equals(event)) entrance.close();
+            if (entrance != null && !"input".equals(event)) entrance.close(Client.back_drop_probe);
             mark(stage < 3 ? "before_commit" : stage == 3 ? "at_commit" :
                     stage == 4 && early < FIRST_CHECK ? "early_stop" : stage == 7 ? "finish_stop" : "check_stop");
             mark(event);
@@ -1551,7 +1552,7 @@ final class TabProbe {
                 if (rowUntil >= 0 || (stage == 0 && loading != null)) return false;
                 rowUntil = Math.min(firstBy,(stage == 1 ? candidateAt : now) + 750L);
                 rowWaiting = true;
-                entrance.clearLanding();
+                entrance.clearLanding(Client.back_drop_row);
                 entrance.coverPending();
                 positive = false;
                 postFlags = 0;
@@ -1679,7 +1680,7 @@ final class TabProbe {
                     ((bits ^ flags) & ~(31L << (5 * (count - 1 - pos)))) == 0 &&
                     SystemClock.elapsedRealtime() - candidateAt <= 750L) {
                 warmRecheck = true;
-                entrance.clearLanding();
+                entrance.clearLanding(Client.back_drop_idle);
                 entrance.coverPending();
                 positive = false;
                 postFlags = 0;

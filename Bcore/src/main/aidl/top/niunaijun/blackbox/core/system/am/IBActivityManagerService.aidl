@@ -66,4 +66,7 @@ interface IBActivityManagerService {
     Bundle getDualLink(int slot, int userId, String icon);
     int dualKeepAlive(int userId, String scope, int operation);
     Bundle locateSpaceRoot(int userId, int task, String life, in byte[] document, IBinder reply);
+    // Append only: transaction codes of existing methods must not shift.
+    // Caller identity comes from the Binder pid, never from arguments.
+    void onGuestBackground();
 }

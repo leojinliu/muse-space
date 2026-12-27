@@ -25,6 +25,8 @@ final class SpaceEntrance {
     private Runnable backRetry;
     private OnBackInvokedCallback back;
     private TabProbe.Landing pending;
+    // Available only after a previously armed root lost its row during warm-up.
+    private TabProbe.Landing interruptedRow;
     private final Runnable retry = this::afterTap;
     private OnBackInvokedDispatcher dispatcher;
     private TabProbe.Landing landing;
@@ -159,6 +161,7 @@ final class SpaceEntrance {
         if (closed || proof == null || dispatcher != null) return;
         try {
             if (!current.getAsBoolean()) return;
+            interruptedRow = null;
             landing = proof;
             back = new android.window.OnBackAnimationCallback() {
                 @Override public void onBackStarted(android.window.BackEvent ignored) {
@@ -178,17 +181,19 @@ final class SpaceEntrance {
             dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
             NotificationChecks.client(Client.back_attached);
             mark(restored ? "back_restored" : "back_selected");
-        } catch (RuntimeException | LinkageError ignored) { close(); }
+        } catch (RuntimeException | LinkageError ignored) { close(Client.back_drop_install); }
     }
 
-    void close() {
+    void close(Client reason) {
         closed = true;
         reveal();
-        clearLanding();
+        clearLanding(reason);
     }
 
-    // Keep the input guard but drop the Back handler for the vanished root.
-    void clearLanding() {
+    // Keep no action authority across a disappearing or deselected row.
+    void clearLanding(Client reason) {
+        interruptedRow = (reason == Client.back_drop_row || reason == Client.back_drop_idle)
+                && armed() ? landing : null;
         cancelBackRetry();
         handler.removeCallbacks(retry);
         pending = landing = null;
@@ -196,9 +201,41 @@ final class SpaceEntrance {
         back = null;
         OnBackInvokedDispatcher old = dispatcher;
         dispatcher = null;
-        if (old != null) mark("back_disarmed");
-        if (old != null) try { old.unregisterOnBackInvokedCallback(prior); }
-        catch (RuntimeException | LinkageError ignored) { }
+        if (old != null) {
+            mark("back_disarmed");
+            NotificationChecks.client(reason);
+            try { old.unregisterOnBackInvokedCallback(prior); }
+            catch (RuntimeException | LinkageError ignored) {
+                NotificationChecks.client(Client.back_unregister_failed);
+            }
+        }
+    }
+
+    // DOWN on the cover must stop selection, but can precede Android's Back
+    // dispatch. Retain the same callback. If the tab row briefly vanished,
+    // allow one fresh, exact root check before restoring Back only.
+    void dismissCover() {
+        reveal();
+        if (armed()) {
+            NotificationChecks.client(Client.back_cover_kept);
+            return;
+        }
+        TabProbe.Landing proof = interruptedRow;
+        interruptedRow = null;
+        if (proof != null && !closed) {
+            try {
+                if (keyboardHidden() && proof.inspect(activity, decor, current, false)
+                        == TabProbe.Landing.Result.SAME && current.getAsBoolean()) {
+                    selected(proof, true);
+                    if (armed()) {
+                        NotificationChecks.client(Client.back_cover_restored);
+                        return;
+                    }
+                }
+            } catch (Exception | LinkageError ignored) { }
+            NotificationChecks.client(Client.back_cover_unconfirmed);
+        }
+        close(Client.back_drop_cover);
     }
 
     // Retain only the original root fingerprint. Never keep selection authority.
@@ -217,7 +254,7 @@ final class SpaceEntrance {
     boolean suspendTap() {
         if (!armed()) return false;
         TabProbe.Landing proof = landing;
-        clearLanding();
+        clearLanding(Client.back_drop_tap);
         pending = proof;
         return handler.postDelayed(retry, 150L);
     }
@@ -242,7 +279,7 @@ final class SpaceEntrance {
             }
         } catch (Exception | LinkageError ignored) { }
         NotificationChecks.client(Client.back_tap_mismatch);
-        close();
+        close(Client.back_drop_tap);
         leave.accept(null);
     }
 
@@ -316,7 +353,7 @@ final class SpaceEntrance {
         } catch (Exception | LinkageError ignored) { /* Let Muse handle this Back below. */ }
         mark(outcome.name());
         NotificationChecks.client(outcome);
-        close();
+        close(Client.back_drop_completed);
         leave.accept(parked ? proof : null);
         if (!parked && systemBack && !activity.isDestroyed() && !activity.isFinishing()) activity.onBackPressed();
         return parked;

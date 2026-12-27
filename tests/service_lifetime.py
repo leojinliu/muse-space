@@ -77,7 +77,7 @@ pkg+'core.system.notification.NotificationChecks':'''class NotificationChecks {
  public enum Client {push_bind,push_bound,push_bind_failed,gms_bind_enter,gms_bind_ready,gms_bind_failed,
  gms_bind_service,gms_bind_cached,gms_bind_null,gms_bind_shared,gms_bind_last,gms_bind_setup_slow,gms_bind_call_slow,
  gms_bind_unbound,gms_bind_destroying,gms_bind_destroyed,gms_bind_retained,
- gms_bind_release_failed,gms_bind_detached,gms_bind_release_slow,gms_grace_enter,gms_grace_rebind,gms_grace_destroy}
+ gms_bind_release_failed,gms_bind_detached,gms_bind_release_slow,gms_grace_enter,gms_grace_rebind,gms_grace_destroy,gms_grace_cancel_start,gms_grace_cancel_stop,gms_grace_cancel_replaced,gms_grace_skip_record,gms_grace_skip_started,gms_grace_skip_connected}
  public static String history="";
  public static Client last;
  public static int slowSetup,slowCall;

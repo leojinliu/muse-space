@@ -31,6 +31,7 @@ public class IAlarmManagerProxy extends BinderInvocationStub {
     public static class Set extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeAlarmSet();
             return 0;
         }
     }

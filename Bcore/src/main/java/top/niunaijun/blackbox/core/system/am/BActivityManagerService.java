@@ -18,6 +18,7 @@ import java.util.Map;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.core.system.BProcessManagerService;
 import top.niunaijun.blackbox.core.system.ISystemService;
+
 import top.niunaijun.blackbox.core.system.ProcessRecord;
 import top.niunaijun.blackbox.core.system.PushReceiver;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
@@ -148,8 +149,26 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
         mBroadcastManager = BroadcastManager.startSystem(this, mPms);
     }
 
+    // A registration reply or NEW_TOKEN reaching the server releases the
+    // registration-process lease. Action only; extras are never read.
+    private static void registrationReplyIf(Intent intent, int userId) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if ("com.google.android.c2dm.intent.REGISTRATION".equals(action) ||
+                "com.google.firebase.messaging.NEW_TOKEN".equals(action))
+            top.niunaijun.blackbox.core.system.DaemonService.registrationReply(userId);
+    }
+
+    @Override
+    public void onGuestBackground() {
+        ProcessRecord process = BProcessManagerService.get().findProcessByPid(Binder.getCallingPid());
+        if (process != null)
+            top.niunaijun.blackbox.core.system.DaemonService.onGuestBackground(process);
+    }
+
     @Override
     public ComponentName startService(Intent intent, String resolvedType, boolean requireForeground, int userId) {
+        registrationReplyIf(intent, userId);
         UserSpace userSpace = getOrCreateSpaceLocked(userId);
         synchronized (userSpace.mActiveServices) {
             userSpace.mActiveServices.startService(intent, resolvedType, requireForeground, userId);
@@ -178,7 +197,9 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
 
     @Override
     public Intent sendBroadcast(Intent intent, String resolvedType, int userId) throws RemoteException {
+        registrationReplyIf(intent, userId);
         List<ResolveInfo> resolves = BPackageManagerService.get().queryBroadcastReceivers(intent, GET_META_DATA, resolvedType, userId);
+
 
         PushReceiver.prepare(intent,resolves,userId);
         for (ResolveInfo resolve : resolves) {
@@ -292,7 +313,9 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
 
     @Override
     public void scheduleBroadcastReceiver(Intent intent, PendingResultData pendingResultData, int userId) throws RemoteException {
+        registrationReplyIf(intent, userId);
         List<ResolveInfo> resolves = BPackageManagerService.get().queryBroadcastReceivers(intent, GET_META_DATA, null, userId);
+
 
         if (resolves.isEmpty()) {
             pendingResultData.build().finish();

@@ -360,6 +360,14 @@ public class BActivityManager extends BlackManager<IBActivityManagerService> {
         }
     }
 
+    public void onGuestBackground() {
+        try {
+            IBActivityManagerService service = getService();
+            if (service != null) service.onGuestBackground();
+        } catch (RemoteException | RuntimeException ignored) {
+        }
+    }
+
     public void onActivityDestroyed(IBinder token) {
         try {
             IBActivityManagerService service = getService();

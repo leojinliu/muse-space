@@ -350,6 +350,9 @@ public final class NotificationTests {
             NotificationChecks.client(NotificationChecks.Client.back_system_cancelled);
         }
         NotificationChecks.client(NotificationChecks.Client.back_system_invoked);
+        NotificationChecks.client(NotificationChecks.Client.back_drop_idle);
+        NotificationChecks.client(NotificationChecks.Client.back_cover_restored);
+        NotificationChecks.client(NotificationChecks.Client.back_drop_completed);
         NotificationChecks.delivery("secret action",true);
         NotificationChecks.delivery("com.google.android.c2dm.intent.RECEIVE",false);
         NotificationChecks.delivery("com.google.firebase.MESSAGING_EVENT",true);
@@ -372,6 +375,10 @@ public final class NotificationTests {
                 snapshot.contains("P52 notify_post_stopped") && snapshot.contains("P52 notify_cancel_stopped"):snapshot;
         pass("aggregate started/stopped and unknown at guest post and cancellation");
         pass("successive gesture starts, cancels and commit remain distinct");
+        String backs=snapshot.split("Back checks",2)[1].split("Delivery checks",2)[0];
+        assert backs.contains("P52 back_drop_idle") && backs.contains("P52 back_cover_restored")
+                && backs.contains("P52 back_drop_completed"):backs;
+        pass("Back drop and restoration reasons survive export in the Back ring");
         assert snapshot.contains("Push checks") && snapshot.contains("P53 gms_bind_enter") &&
                 !snapshot.contains("P53 push_receiver") && !snapshot.contains("P52 gms_bind_ready"):snapshot;
         assert snapshot.contains("P52 push_dynamic") && snapshot.contains("P52 push_bind") && snapshot.contains("P52 push_bound");
