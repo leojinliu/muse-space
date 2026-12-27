@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 496' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.66"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 497' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.67"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.66'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.67'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -141,7 +141,7 @@ assert 'static void registrationEnded' in exit_diag and 'classifyRegistration' i
 assert 'REASON_EXIT_SELF' in exit_diag and 'REASON_LOW_MEMORY' in exit_diag
 print('1.3.65 hold and exit-reason source checks passed')
 
-# 1.3.66 foreground-service hold + exit details inside the reg budget.
+# 1.3.67 foreground-service hold + exit details inside the reg budget.
 for event in ('reg_hold_fgs_ok','reg_hold_fgs_failed','reg_hold_fgs_stopped',
               'reg_hold_fgs_stop_failed','reg_signal_9','reg_signal_other',
               'reg_signal_unknown','reg_importance_foreground',
@@ -164,4 +164,36 @@ assert 'regSubreason(row)' in exit_diag and 'regImportance(row)' in exit_diag
 assert 'Event.reg_signal_9' in exit_diag
 manifest = (root / 'Bcore/src/main/AndroidManifest.xml').read_text()
 assert 'FOREGROUND_SERVICE_DATA_SYNC' in manifest and 'dataSync' in manifest
-print('1.3.66 foreground hold and exit-detail source checks passed')
+print('1.3.67 foreground hold and exit-detail source checks passed')
+
+# 1.3.67 guest AMS kill/restart interception. The visible FGS
+# registration slot still died by SIGKILL on device, so explicit kill
+# calls must be recorded (enum only, PUSH ring) and GMS-targeted or
+# unscoped uid/pid calls swallowed instead of passing to the real AMS.
+iam = (base / 'fake/service/IActivityManagerProxy.java').read_text()
+for method in ('killBackgroundProcesses', 'restartPackage', 'forceStopPackage',
+               'forceStopPackageAsUser', 'killPackageProcesses',
+               'killApplicationProcess', 'killApplicationWithSystemException',
+               'killUid', 'killPids', 'killProcessGroup',
+               'killAllBackgroundProcesses', 'killProcessesBelowForeground'):
+    assert f'@ProxyMethod("{method}")' in iam, method
+for event in ('gms_kill_bg_processes', 'gms_kill_restart_package',
+              'gms_kill_force_stop', 'gms_kill_uid', 'gms_kill_app_process',
+              'gms_kill_app_system_exception', 'gms_kill_pids',
+              'gms_kill_process_group', 'gms_kill_all_bg', 'gms_kill_below_fg',
+              'gms_kill_package_processes', 'gms_kill_target_gms',
+              'gms_kill_target_muse', 'gms_kill_target_other',
+              'gms_kill_target_unknown', 'gms_kill_caller_gms',
+              'gms_kill_caller_muse', 'gms_kill_caller_other',
+              'gms_kill_swallowed', 'gms_kill_passed'):
+    assert event in checks, event
+assert 'tag.startsWith("gms_kill_")' in checks
+assert 'boolean swallow = packageTarget ? targetGms : true;' in iam
+assert 'method.getReturnType() == boolean.class ? Boolean.TRUE : null' in iam
+assert 'return method.invoke(who, args);' in iam
+# Server-side kill paths stay limited to uninstall/clear/stop/install
+# and keep their container_kill records; onProcessDie must not kill.
+assert process.count('.kill(NotificationChecks.Event.container_kill_') == 3
+die = process[process.index('public void onProcessDie'):process.index('public ProcessRecord findProcessRecord')]
+assert '.kill(' not in die and 'killProcess' not in die
+print('1.3.67 kill-call interception source checks passed')

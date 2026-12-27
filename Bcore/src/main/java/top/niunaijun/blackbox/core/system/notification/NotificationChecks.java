@@ -462,7 +462,22 @@ public final class NotificationChecks {
         gms_bind_hold_reject_init, gms_bind_hold_reject_config,
         // 1.3.66: slot-side foreground-hold start result (gms_bind_
         // prefix routes these to the provider process number).
-        gms_bind_hold_fgs_ok, gms_bind_hold_fgs_failed
+        gms_bind_hold_fgs_ok, gms_bind_hold_fgs_failed,
+        // 1.3.67: guest AMS kill/restart calls intercepted in
+        // IActivityManagerProxy. The visible FGS registration slot still
+        // died by SIGKILL on device, so an explicit kill is suspected.
+        // gms_kill_ prefix routes these to the PUSH ring under the
+        // caller's process number. Method, target, caller and outcome
+        // are separate enum rows; no package names are recorded.
+        // Append only.
+        gms_kill_bg_processes, gms_kill_restart_package, gms_kill_force_stop,
+        gms_kill_uid, gms_kill_app_process, gms_kill_app_system_exception,
+        gms_kill_pids, gms_kill_process_group, gms_kill_all_bg,
+        gms_kill_below_fg, gms_kill_package_processes,
+        gms_kill_target_gms, gms_kill_target_muse, gms_kill_target_other,
+        gms_kill_target_unknown,
+        gms_kill_caller_gms, gms_kill_caller_muse, gms_kill_caller_other,
+        gms_kill_swallowed, gms_kill_passed
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -882,12 +897,21 @@ public final class NotificationChecks {
             if (event == Client.gms_grace_destroy) Registration.signal(Registration.Step.gms_grace_destroy);
         }
         String tag = event.name();
-        boolean provider = tag.startsWith("gms_bind_") || tag.startsWith("gms_filtered_") || tag.startsWith("gms_grace_");
+        boolean provider = tag.startsWith("gms_bind_") || tag.startsWith("gms_filtered_") || tag.startsWith("gms_grace_")
+                || tag.startsWith("gms_kill_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
         }
-        int number = provider ? providerProcess : clientProcess;
+        // 1.3.67: a kill call can come from the GMS, Muse or another
+        // guest process; record it under whichever guest this process
+        // was identified as instead of dropping non-GMS callers. The
+        // fallback is kill-only: other provider events must still be
+        // dropped when this process is not the provider.
+        int number = tag.startsWith("gms_kill_")
+                ? (providerProcess != 0 ? providerProcess
+                        : clientProcess != 0 ? clientProcess : otherProcess)
+                : provider ? providerProcess : clientProcess;
         if (number == 0) return;
         try {
             long time = System.currentTimeMillis();

@@ -372,8 +372,15 @@ public final class NotificationTests {
         NotificationChecks.identify("com.google.android.gms",53);
         NotificationChecks.client(NotificationChecks.Client.push_receiver);
         NotificationChecks.client(NotificationChecks.Client.gms_bind_enter);
+        // 1.3.67: kill-call probes record under the caller guest.
+        NotificationChecks.client(NotificationChecks.Client.gms_kill_bg_processes);
+        NotificationChecks.client(NotificationChecks.Client.gms_kill_target_gms);
+        NotificationChecks.client(NotificationChecks.Client.gms_kill_caller_gms);
+        NotificationChecks.client(NotificationChecks.Client.gms_kill_swallowed);
         NotificationChecks.identify("com.facebook.aura",52);
         NotificationChecks.client(NotificationChecks.Client.gms_bind_ready);
+        NotificationChecks.client(NotificationChecks.Client.gms_kill_uid);
+        NotificationChecks.client(NotificationChecks.Client.gms_kill_caller_muse);
         Object a1=new Object(),a2=new Object();
         BackgroundProbe.notification(false);
         BackgroundProbe.transition(a1,true);BackgroundProbe.transition(a2,true);
@@ -415,6 +422,13 @@ public final class NotificationTests {
         pass("Back drop and restoration reasons survive export in the Back ring");
         assert snapshot.contains("Push checks") && snapshot.contains("P53 gms_bind_enter") &&
                 !snapshot.contains("P53 push_receiver") && !snapshot.contains("P52 gms_bind_ready"):snapshot;
+        assert snapshot.contains("P53 gms_kill_bg_processes") &&
+                snapshot.contains("P53 gms_kill_target_gms") &&
+                snapshot.contains("P53 gms_kill_caller_gms") &&
+                snapshot.contains("P53 gms_kill_swallowed") &&
+                snapshot.contains("P52 gms_kill_uid") &&
+                snapshot.contains("P52 gms_kill_caller_muse"):snapshot;
+        pass("kill-call probes record under GMS and Muse callers in Push ring");
         assert snapshot.contains("P52 push_dynamic") && snapshot.contains("P52 push_bind") && snapshot.contains("P52 push_bound");
         assert snapshot.contains("P52 push_receiver") && snapshot.contains("P52 push_service") &&
                 snapshot.contains("P52 activity_stopped") && snapshot.contains("P52 app_check_on") &&

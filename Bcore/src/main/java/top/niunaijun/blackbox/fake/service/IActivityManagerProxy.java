@@ -1120,4 +1120,161 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             return 0;
         }
     }
+
+    // 1.3.67: guest kill/restart calls. On device the GMS registration
+    // slot died by SIGKILL ~100ms after bind even as a visible
+    // foreground service, which the system cached killer does not do;
+    // an explicit kill is suspected. These IActivityManager methods
+    // previously had no hook, so a guest call passed through to the
+    // real AMS with the host calling package and could kill host slot
+    // processes. Record method/target/caller categories (enum only,
+    // guest PUSH ring) and swallow calls that target GMS or cannot be
+    // scoped away from the host slots. Other targets keep the
+    // original pass-through behaviour.
+    // Blind spot: Process.killProcess(int) is a static call inside
+    // the guest process and cannot be intercepted at this binder
+    // proxy; if no kill probe appears and the slot still dies, that
+    // (or a native signal) is the remaining explanation.
+    public static class KillCall extends MethodHook {
+        private final Client methodEvent;
+        private final boolean packageTarget;
+
+        KillCall(Client methodEvent, boolean packageTarget) {
+            this.methodEvent = methodEvent;
+            this.packageTarget = packageTarget;
+        }
+
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            String caller = null;
+            try {
+                caller = BActivityThread.getAppPackageName();
+            } catch (RuntimeException | LinkageError ignored) {
+            }
+            String target = null;
+            if (packageTarget && args != null) {
+                for (Object arg : args) {
+                    if (arg instanceof String) {
+                        target = (String) arg;
+                        break;
+                    }
+                }
+            }
+            boolean callerGms = "com.google.android.gms".equals(caller);
+            boolean targetGms = target != null && (target.equals("com.google.android.gms")
+                    || target.startsWith("com.google.android.gms:")
+                    || target.startsWith("com.google.android.gms."));
+            // Package-scoped calls are swallowed only for GMS targets.
+            // Uid/pid/process-group/all-background calls cannot be
+            // scoped to a guest package here: every guest slot shares
+            // the host uid, so passing one through risks killing host
+            // slots (including the registration process under lease).
+            // A guest has no legitimate need to kill by uid/pid, so
+            // those are swallowed for any guest caller.
+            boolean swallow = packageTarget ? targetGms : true;
+            NotificationChecks.client(methodEvent);
+            NotificationChecks.client(target == null ? Client.gms_kill_target_unknown
+                    : targetGms ? Client.gms_kill_target_gms
+                    : "com.facebook.aura".equals(target) ? Client.gms_kill_target_muse
+                    : Client.gms_kill_target_other);
+            NotificationChecks.client(callerGms ? Client.gms_kill_caller_gms
+                    : "com.facebook.aura".equals(caller) ? Client.gms_kill_caller_muse
+                    : Client.gms_kill_caller_other);
+            NotificationChecks.client(swallow ? Client.gms_kill_swallowed
+                    : Client.gms_kill_passed);
+            if (swallow) {
+                // Success semantics: void methods return null,
+                // killPids returns boolean.
+                return method.getReturnType() == boolean.class ? Boolean.TRUE : null;
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("killBackgroundProcesses")
+    public static class killBackgroundProcesses extends KillCall {
+        public killBackgroundProcesses() {
+            super(Client.gms_kill_bg_processes, true);
+        }
+    }
+
+    @ProxyMethod("restartPackage")
+    public static class restartPackage extends KillCall {
+        public restartPackage() {
+            super(Client.gms_kill_restart_package, true);
+        }
+    }
+
+    @ProxyMethod("forceStopPackage")
+    public static class forceStopPackage extends KillCall {
+        public forceStopPackage() {
+            super(Client.gms_kill_force_stop, true);
+        }
+    }
+
+    @ProxyMethod("forceStopPackageAsUser")
+    public static class forceStopPackageAsUser extends KillCall {
+        public forceStopPackageAsUser() {
+            super(Client.gms_kill_force_stop, true);
+        }
+    }
+
+    @ProxyMethod("killPackageProcesses")
+    public static class killPackageProcesses extends KillCall {
+        public killPackageProcesses() {
+            super(Client.gms_kill_package_processes, true);
+        }
+    }
+
+    @ProxyMethod("killApplicationProcess")
+    public static class killApplicationProcess extends KillCall {
+        public killApplicationProcess() {
+            // First String arg is the process name.
+            super(Client.gms_kill_app_process, true);
+        }
+    }
+
+    @ProxyMethod("killApplicationWithSystemException")
+    public static class killApplicationWithSystemException extends KillCall {
+        public killApplicationWithSystemException() {
+            // First String arg is the process name.
+            super(Client.gms_kill_app_system_exception, true);
+        }
+    }
+
+    @ProxyMethod("killUid")
+    public static class killUid extends KillCall {
+        public killUid() {
+            super(Client.gms_kill_uid, false);
+        }
+    }
+
+    @ProxyMethod("killPids")
+    public static class killPids extends KillCall {
+        public killPids() {
+            super(Client.gms_kill_pids, false);
+        }
+    }
+
+    @ProxyMethod("killProcessGroup")
+    public static class killProcessGroup extends KillCall {
+        public killProcessGroup() {
+            super(Client.gms_kill_process_group, false);
+        }
+    }
+
+    @ProxyMethod("killAllBackgroundProcesses")
+    public static class killAllBackgroundProcesses extends KillCall {
+        public killAllBackgroundProcesses() {
+            super(Client.gms_kill_all_bg, false);
+        }
+    }
+
+    @ProxyMethod("killProcessesBelowForeground")
+    public static class killProcessesBelowForeground extends KillCall {
+        public killProcessesBelowForeground() {
+            // First String arg is a reason, not a package.
+            super(Client.gms_kill_below_fg, false);
+        }
+    }
 }
