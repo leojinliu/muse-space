@@ -49,13 +49,15 @@ stubs={
  public static class Registration {
   public enum Step {bind,accepted,refused,failed,reused,release_requested,release_client,release_cleanup,binder_death,connected,dead_service,null_service,callback_error}
   public static java.util.List<Step> events=new java.util.ArrayList<>();
-  public static Registration begin(){Registration r=new Registration();r.note(Step.bind);return r;}
+  public static Registration begin(String action){Registration r=new Registration();r.note(Step.bind);return r;}
   public void note(Step s){events.add(s);}
+  public static void request(String action,String transport){}
  }
  public enum Client {registration_bind,registration_resolved,registration_unresolved,registration_filtered,registration_route_missing,registration_bind_error,registration_unbound,registration_callback_error,registration_dead,registration_null,registration_connected,registration_wait_5s,registration_released_pending,registration_callback_enter,registration_release_fast,registration_release_later,registration_unbind_client,registration_unbind_cleanup,registration_reply_before_release,registration_no_reply_before_release}
  public static Runnable pending; public static void afterBind(Runnable sample){pending=sample;}
  public static Client last,previous;
  public static void client(Client c){previous=last;last=c;}
+ public static boolean knownRegistrationAction(String a){return false;}
  public static boolean registration(String a,String p){return p.equals("com.google.android.gms");}
  public static void registrationResult(Object r){} public static boolean replySince(long e){return false;}
 }'''

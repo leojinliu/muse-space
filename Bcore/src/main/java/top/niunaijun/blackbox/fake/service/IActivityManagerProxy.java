@@ -248,7 +248,10 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Intent intent = (Intent) args[1];
-            if (registrationRequest(intent)) NotificationChecks.client(Client.registration_start);
+            boolean registration = registrationRequest(intent);
+            if (registration) NotificationChecks.client(Client.registration_start);
+            if (intent != null && (registration || NotificationChecks.knownRegistrationAction(intent.getAction())))
+                NotificationChecks.Registration.request(intent.getAction(), "start");
             if (intent != null) NotificationChecks.Registration.outgoing(intent.getAction(),
                     intent.getComponent() == null ? intent.getPackage() : intent.getComponent().getPackageName(),true);
             String resolvedType = (String) args[2];
@@ -389,7 +392,9 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             
 
             registration = registrationRequest(intent);
-            if (registration) attempt = NotificationChecks.Registration.begin();
+            if (registration) attempt = NotificationChecks.Registration.begin(intent.getAction());
+            else if (NotificationChecks.knownRegistrationAction(intent.getAction()))
+                NotificationChecks.Registration.request(intent.getAction(), "bind");
             if (registration) NotificationChecks.client(Client.registration_bind);
             int userId = intent.getIntExtra("_B_|_UserId", -1);
             userId = userId == -1 ? BActivityThread.getUserId() : userId;
@@ -715,7 +720,10 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             int intentIndex = getIntentIndex(args);
             Intent intent = (Intent) args[intentIndex];
             String resolvedType = (String) args[intentIndex + 1];
-            if (registrationRequest(intent)) NotificationChecks.client(Client.registration_broadcast);
+            boolean registration = registrationRequest(intent);
+            if (registration) NotificationChecks.client(Client.registration_broadcast);
+            if (intent != null && (registration || NotificationChecks.knownRegistrationAction(intent.getAction())))
+                NotificationChecks.Registration.request(intent.getAction(), "broadcast");
             if (intent != null) NotificationChecks.Registration.outgoing(intent.getAction(),
                     intent.getComponent() == null ? intent.getPackage() : intent.getComponent().getPackageName(),false);
             Intent proxyIntent = BlackBoxCore.getBActivityManager().sendBroadcast(intent, resolvedType, BActivityThread.getUserId());

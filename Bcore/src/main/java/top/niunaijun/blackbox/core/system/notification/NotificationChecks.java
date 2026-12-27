@@ -363,7 +363,10 @@ public final class NotificationChecks {
             gms_reply_dispatch, app_reply, new_token_event, id_field, removed_field, error_field,
             gms_receive, gms_to_muse_dispatch, app_receive, app_service,
             transport_connected_signal, transport_disconnected_signal, app_dynamic,
-            gms_bind, gms_release_last, gms_release_shared, release_requested, gms_reply_start
+            gms_bind, gms_release_last, gms_release_shared, release_requested, gms_reply_start,
+            bind_messenger_compat, bind_token_request, bind_register, bind_other,
+            start_messenger_compat, start_token_request, start_register, start_other,
+            broadcast_messenger_compat, broadcast_token_request, broadcast_register, broadcast_other
         }
         private static final int CAP = 128, SIZE = 40;
         private static final java.util.concurrent.atomic.AtomicInteger ids = new java.util.concurrent.atomic.AtomicInteger();
@@ -371,9 +374,26 @@ public final class NotificationChecks {
         private final int id = ids.updateAndGet(n -> n >= 999999 ? 1 : n+1);
         private final long start = android.os.SystemClock.elapsedRealtime();
         private volatile long connected = -1;
-        private Registration() { note(Step.bind); }
-        public static Registration begin() {
-            return clientProcess > 0 && traceLabel >= 0 ? new Registration() : null;
+        private static volatile Registration latest;
+        private Registration(String action) { note(Step.valueOf("bind_" + channel(action))); }
+        public static synchronized Registration begin(String action) {
+            if (clientProcess <= 0 || traceLabel < 0) return null;
+            Registration attempt = new Registration(action);
+            latest = attempt;
+            return attempt;
+        }
+        public static void request(String action, String transport) {
+            if (!"start".equals(transport) && !"broadcast".equals(transport) && !"bind".equals(transport)) return;
+            Registration attempt = latest;
+            long now = android.os.SystemClock.elapsedRealtime();
+            int id = attempt != null && now >= attempt.start && now - attempt.start <= 60000L ? attempt.id : 0;
+            appendStep(Step.valueOf(transport + "_" + channel(action)), id, -1, -1);
+        }
+        private static String channel(String action) {
+            if ("com.google.android.gms.iid.MessengerCompat".equals(action)) return "messenger_compat";
+            if ("com.google.iid.TOKEN_REQUEST".equals(action)) return "token_request";
+            if ("com.google.android.c2dm.intent.REGISTER".equals(action)) return "register";
+            return "other";
         }
         public void note(Step s) {
             long now = android.os.SystemClock.elapsedRealtime();
@@ -425,7 +445,10 @@ public final class NotificationChecks {
             int intoGms, dispatch, app, dynamic, service, replies, returned;
             long refresh, transport;
             boolean connected;
+            final int[][] channels = new int[3][4];
             void count(Step s,long time) {
+                int channelIndex = s.ordinal() - Step.bind_messenger_compat.ordinal();
+                if (channelIndex >= 0 && channelIndex < 12) channels[channelIndex / 4][channelIndex % 4]++;
                 switch(s) {
                     case gms_receive: intoGms++; break;
                     case gms_to_muse_dispatch: dispatch++; break;
@@ -475,7 +498,8 @@ public final class NotificationChecks {
             catch (Exception | LinkageError ignored) { return "Trace unavailable"; }
             if (rows.length()==0) return "No observations";
             StringBuilder out = new StringBuilder("Observed callbacks only · newest 128 events / 24h · R per process · +ms from bind")
-                .append("\nMessenger and network ingress unknown · counts may overlap · reply intents uncorrelated");
+                .append("\nMessenger and network ingress unknown · counts may overlap · reply intents uncorrelated")
+                .append("\nStart/broadcast R is the most recent bind attempt within 60s and may be unrelated");
             for (java.util.Map.Entry<Integer,Stats> entry : byProfile.entrySet()) {
                 Stats v=entry.getValue();
                 out.append('\n').append(String.format(java.util.Locale.US,"%06x",entry.getKey()))
@@ -486,7 +510,15 @@ public final class NotificationChecks {
                     .append("\nRECEIVE callbacks GMS ").append(v.intoGms).append(" · GMS→Muse attempts ").append(v.dispatch)
                     .append(" · app receiver ").append(v.app).append(" · dynamic ").append(v.dynamic)
                     .append(" · service starts ").append(v.service)
-                    .append("\nReply intents GMS attempts ").append(v.replies).append(" · app observed ").append(v.returned);
+                    .append("\nReply intents GMS attempts ").append(v.replies).append(" · app observed ").append(v.returned)
+                    .append("\nChannels bind mc/tr/reg/other = ");
+                for (int transport=0; transport<3; transport++) {
+                    if (transport > 0) out.append(transport == 1 ? " · start = " : " · broadcast = ");
+                    for (int channel=0; channel<4; channel++) {
+                        if (channel > 0) out.append('/');
+                        out.append(v.channels[transport][channel]);
+                    }
+                }
             }
             return out.append('\n').append(rows).toString();
         }
@@ -507,11 +539,13 @@ public final class NotificationChecks {
         clientProcess = "com.facebook.aura".equals(pkg) && process > 0 && process <= 999999 ? process : 0;
     }
     // Classify only known API actions. A service bind is not proof of registration.
+    public static boolean knownRegistrationAction(String action) {
+        return "com.google.android.c2dm.intent.REGISTER".equals(action) ||
+                "com.google.iid.TOKEN_REQUEST".equals(action) ||
+                "com.google.android.gms.iid.MessengerCompat".equals(action);
+    }
     public static boolean registration(String action, String target) {
-        return "com.google.android.gms".equals(target) &&
-            ("com.google.android.c2dm.intent.REGISTER".equals(action) ||
-             "com.google.iid.TOKEN_REQUEST".equals(action) ||
-             "com.google.android.gms.iid.MessengerCompat".equals(action));
+        return "com.google.android.gms".equals(target) && knownRegistrationAction(action);
     }
     public static void afterBind(Runnable sample) {
         try {
