@@ -64,6 +64,10 @@ public final class NotificationChecks {
         group_summary, group_child, message_separated, message_separation_off,
         row_present_30s, row_missing_30s, row_unknown_30s,
         message_alert_behavior_set, message_alert_behavior_failed, message_alert_rerouted,
+        gms_main_start_call, gms_persistent_start_call,
+        gms_main_bind_call, gms_persistent_bind_call, gms_main_bind_returned, gms_persistent_bind_returned,
+        gms_main_bind_lt10, gms_persistent_bind_lt10, gms_main_bind_10_45, gms_persistent_bind_10_45, gms_main_bind_over45, gms_persistent_bind_over45,
+        gms_main_attempt_stuck, gms_persistent_attempt_stuck,
         gms_main_attempt_scheduled, gms_persistent_attempt_scheduled,
         gms_main_attempt_started, gms_persistent_attempt_started,
         gms_main_attempt_stale, gms_persistent_attempt_stale,
@@ -146,6 +150,9 @@ public final class NotificationChecks {
     // request of each kind, including pending writes and history from 1.3.13.
     // Failures and delivery events retain their individual chronology.
     private static void append(ArrayDeque<Entry> entries, Entry entry) {
+        // Retain the latest lifecycle marker per profile and stage, within a bounded reserve.
+        if (entry.event.name().startsWith("gms_persistent_"))
+            entries.removeIf(old -> old.event == entry.event && old.alias.equals(entry.alias));
         if (entry.event == Event.active_query_failed || entry.event == Event.active_query_matched ||
                 entry.event == Event.active_query_unmapped)
             entries.removeIf(old -> old.event == entry.event && old.alias.equals(entry.alias) && old.detail.equals(entry.detail));
@@ -159,16 +166,18 @@ public final class NotificationChecks {
             Entry drop = entries.peekFirst();
             // Rapid provider restarts must not hide a main-process crash
             // or displace the existing delivery budget. Keep the same file cap.
-            if (protect(drop) || mainExit(drop)) {
-                int requests = 0, exits = 0;
+            if (protect(drop) || mainExit(drop) || drop.event.name().startsWith("gms_persistent_")) {
+                int requests = 0, exits = 0, persistent = 0;
                 Entry other = null;
                 for (Entry e : entries) {
                     if (protect(e)) requests++;
                     else if (mainExit(e)) exits++;
+                    else if (e.event.name().startsWith("gms_persistent_")) persistent++;
                     else if (other == null) other = e;
                 }
                 boolean reserve = protect(drop) ? requests <= 40 && !protect(entry)
-                        : exits <= 12 && !mainExit(entry);
+                        : mainExit(drop) ? exits <= 12 && !mainExit(entry)
+                        : persistent <= 40 && !entry.event.name().startsWith("gms_persistent_");
                 if (reserve && other != null) drop = other;
             }
             entries.removeFirstOccurrence(drop);
