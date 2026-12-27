@@ -607,7 +607,7 @@ final class NotificationKeeper {
         ScheduledFuture<?> timeout, retry;
         GuestWatch death;
         boolean registered, bound, released, declinedRecorded;
-        boolean holdStarted, holdFailRecorded, exitNoted, detached;
+        boolean holdStarted, holdForeground, holdFailRecorded, fgsFailRecorded, exitNoted, detached;
         int attempts;
 
         RegLease(int user, String name, ProcessRecord process) {
@@ -650,8 +650,32 @@ final class NotificationKeeper {
         // bind; a started service keeps it out of the empty/cached
         // state Android reaps first. Caller holds the keeper monitor;
         // initLock has already completed, so the slot can validate.
+        // 1.3.66: the started hold still died by signal ~150ms after
+        // bound, so dispatch a foreground-service hold first (the slot
+        // calls startForeground before validating, then drops it if
+        // the hold is not ours). reg_hold_fgs_ok means the dispatch was
+        // accepted; the slot-side result is gms_bind_hold_fgs_ok/failed
+        // in the guest ring. Any dispatch failure falls back to the
+        // 1.3.65 started hold, and extend() retries either path.
         private void startHoldLocked() {
             if (holdStarted || detached) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    if (context.startForegroundService(
+                            holdIntent(ProxyService.ACTION_REG_HOLD_FGS)) != null) {
+                        holdStarted = true;
+                        holdForeground = true;
+                        NotificationChecks.process(Event.reg_hold_fgs_ok, user,
+                                process.diagnosticNumber);
+                        return;
+                    }
+                } catch (RuntimeException failure) { /* recorded below */ }
+                if (!fgsFailRecorded) {
+                    fgsFailRecorded = true;
+                    NotificationChecks.process(Event.reg_hold_fgs_failed, user,
+                            process.diagnosticNumber);
+                }
+            }
             try {
                 if (context.startService(holdIntent(ProxyService.ACTION_REG_HOLD)) != null) {
                     holdStarted = true;
@@ -678,18 +702,25 @@ final class NotificationKeeper {
         // either way. Caller holds the keeper monitor.
         private void stopHoldLocked(int attempt) {
             if (!holdStarted) return;
-            if (!processAlive()) { holdStarted = false; return; }
+            // The slot drops foreground (stopForeground) and stops
+            // itself on REG_HOLD_STOP, whichever hold kind it has.
+            Event stopped = holdForeground ? Event.reg_hold_fgs_stopped : Event.reg_hold_stopped;
+            Event stopFailed = holdForeground ? Event.reg_hold_fgs_stop_failed
+                    : Event.reg_hold_stop_failed;
+            if (!processAlive()) { holdStarted = false; holdForeground = false; return; }
             try {
                 if (context.startService(holdIntent(ProxyService.ACTION_REG_HOLD_STOP)) != null) {
                     holdStarted = false;
-                    NotificationChecks.process(Event.reg_hold_stopped, user,
+                    holdForeground = false;
+                    NotificationChecks.process(stopped, user,
                             process.diagnosticNumber);
                     return;
                 }
             } catch (RuntimeException failure) { /* retry below */ }
             if (attempt >= 12) {
                 holdStarted = false;
-                NotificationChecks.process(Event.reg_hold_stop_failed, user,
+                holdForeground = false;
+                NotificationChecks.process(stopFailed, user,
                         process.diagnosticNumber);
                 return;
             }
@@ -699,7 +730,8 @@ final class NotificationKeeper {
                 }, 30, TimeUnit.SECONDS);
             } catch (RuntimeException unavailable) {
                 holdStarted = false;
-                NotificationChecks.process(Event.reg_hold_stop_failed, user,
+                holdForeground = false;
+                NotificationChecks.process(stopFailed, user,
                         process.diagnosticNumber);
             }
         }

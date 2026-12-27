@@ -101,7 +101,27 @@ public final class NotificationChecks {
         reg_hold_stopped, reg_hold_stop_failed,
         reg_exit_self, reg_exit_signal, reg_exit_low_memory, reg_exit_user,
         reg_exit_crash, reg_exit_native, reg_exit_anr, reg_exit_dependency,
-        reg_exit_other, reg_exit_unknown
+        reg_exit_other, reg_exit_unknown,
+        // 1.3.66: foreground-service hold for the registration slot (the
+        // started hold still died by signal on device) and the exit
+        // details that were missing from the 1.3.65 log: signal category,
+        // scheduling importance and subreason, all inside the reg budget
+        // (gms_subreason_* was evictable, so it never showed). Append only.
+        reg_hold_fgs_ok, reg_hold_fgs_failed,
+        reg_hold_fgs_stopped, reg_hold_fgs_stop_failed,
+        reg_signal_9, reg_signal_other, reg_signal_unknown,
+        reg_importance_foreground, reg_importance_visible,
+        reg_importance_background, reg_importance_cached, reg_importance_unknown,
+        reg_subreason_none, reg_subreason_unknown, reg_subreason_other,
+        reg_subreason_too_many_cached, reg_subreason_too_many_empty,
+        reg_subreason_trim_empty, reg_subreason_trim_cached,
+        reg_subreason_excessive_cpu, reg_subreason_system_update_done,
+        reg_subreason_kill_all_fg, reg_subreason_kill_all_bg,
+        reg_subreason_imperceptible, reg_subreason_remove_lru,
+        reg_subreason_isolated_not_needed, reg_subreason_invalid_start,
+        reg_subreason_invalid_state, reg_subreason_invalid_pid,
+        reg_subreason_invalid_uid, reg_subreason_undelivered_broadcast,
+        reg_subreason_short_fgs_timeout
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -184,7 +204,8 @@ public final class NotificationChecks {
         String name = e.event.name();
         return name.startsWith("reg_lease_") || name.startsWith("reg_gate_") ||
                 name.startsWith("reg_proc_") || name.startsWith("reg_hold_") ||
-                name.startsWith("reg_exit_");
+                name.startsWith("reg_exit_") || name.startsWith("reg_signal_") ||
+                name.startsWith("reg_importance_") || name.startsWith("reg_subreason_");
     }
 
     private static boolean persistentEvent(Entry e) {
@@ -438,7 +459,10 @@ public final class NotificationChecks {
         reg_client_trigger_runtime_exception,
         // 1.3.65: started-hold rejection reasons in the slot process
         // (gms_bind_ prefix routes these to the provider number).
-        gms_bind_hold_reject_init, gms_bind_hold_reject_config
+        gms_bind_hold_reject_init, gms_bind_hold_reject_config,
+        // 1.3.66: slot-side foreground-hold start result (gms_bind_
+        // prefix routes these to the provider process number).
+        gms_bind_hold_fgs_ok, gms_bind_hold_fgs_failed
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.

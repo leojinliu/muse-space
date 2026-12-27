@@ -56,9 +56,22 @@ final class ExitDiagnostics {
             NotificationChecks.process(Event.reg_exit_unknown,user,label);
             return;
         }
+        // 1.3.66: the 1.3.65 log showed reg_exit_signal but the subreason
+        // row was evicted (gms_subreason_* had no retention budget) and
+        // signal/importance were never recorded, so who reaped the slot
+        // stayed unknown. Record all three as reg_* categories inside
+        // the reg budget. Categories only; no description or pid.
         if (Build.VERSION.SDK_INT >= 31)
-            NotificationChecks.process(subreason(row),user,label);
-        NotificationChecks.process(classifyRegistration(row.getReason()),user,label);
+            NotificationChecks.process(regSubreason(row),user,label);
+        Event reason = classifyRegistration(row.getReason());
+        if (reason == Event.reg_exit_signal) {
+            int signal = 0;
+            try { signal = row.getStatus(); } catch (RuntimeException | LinkageError ignored) {}
+            NotificationChecks.process(signal == 9 ? Event.reg_signal_9 :
+                    signal > 0 ? Event.reg_signal_other : Event.reg_signal_unknown,user,label);
+            NotificationChecks.process(regImportance(row),user,label);
+        }
+        NotificationChecks.process(reason,user,label);
     }
 
     @android.annotation.TargetApi(30)
@@ -185,6 +198,23 @@ final class ExitDiagnostics {
     }
 
     @android.annotation.TargetApi(30)
+    // Same coarse subreason classification as subreason(), mapped into
+    // the reg_* namespace so the row shares the reg retention budget.
+    static Event regSubreason(ApplicationExitInfo row) {
+        return Event.valueOf("reg_" + subreason(row).name().substring(4));
+    }
+
+    // Scheduling importance at exit, same bands as importance(), in the
+    // reg_* namespace. Describes state, never the killer or its motive.
+    private static Event regImportance(ApplicationExitInfo row) {
+        int value = 0;
+        try { value = row.getImportance(); } catch (RuntimeException | LinkageError ignored) {}
+        return value <= 0 || value >= 1000 ? Event.reg_importance_unknown :
+                value <= 100 ? Event.reg_importance_foreground :
+                value <= 200 ? Event.reg_importance_visible :
+                value < 400 ? Event.reg_importance_background : Event.reg_importance_cached;
+    }
+
     private static Event rssBand(ApplicationExitInfo row) {
         long rss = 0;
         try { rss = row.getRss(); } catch (RuntimeException | LinkageError ignored) {}

@@ -1,9 +1,14 @@
 package top.niunaijun.blackbox.proxy;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.os.Binder;
+import android.os.Build;
 import android.os.IBinder;
 
 import androidx.annotation.Nullable;
@@ -28,8 +33,88 @@ public class ProxyService extends Service {
     // is never killed by our hold release (stopService would be).
     public static final String ACTION_REG_HOLD = "com.local.musespace.REG_HOLD";
     public static final String ACTION_REG_HOLD_STOP = "com.local.musespace.REG_HOLD_STOP";
+    // 1.3.66: foreground-service hold. On device the started hold still
+    // died by signal ~150ms after reg_lease_bound; a foreground service
+    // is the strongest process hold Android offers. The notification
+    // reuses the daemon's IMPORTANCE_MIN channel and wording, with a
+    // per-slot id so simultaneous leases (up to four profiles) never
+    // overwrite each other and one release cannot remove another
+    // slot's foreground notification. Type dataSync: the manifest
+    // already declares it for every ProxyService slot, the matching
+    // permission is declared, and push registration is network data
+    // work; specialUse would need a subtype property on all 50 slot
+    // entries. targetSdk is 28, so the Android 12+ background-FGS start
+    // restrictions and the dataSync runtime cap (target 35) do not
+    // apply; the daemon is itself a foreground service either way.
+    public static final String ACTION_REG_HOLD_FGS = "com.local.musespace.REG_HOLD_FGS";
+    private static final String HOLD_CHANNEL_ID = "musespace_daemon_channel";
+    private static final int HOLD_NOTIFY_BASE = 0x4d530000;
     private final Binder mKeepAliveBinder = new Binder();
     private int mHoldStartId = -1;
+    private boolean mHoldForeground = false;
+
+    private Notification holdNotification() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null && manager.getNotificationChannel(HOLD_CHANNEL_ID) == null) {
+                NotificationChannel channel = new NotificationChannel(HOLD_CHANNEL_ID,
+                        "Muse Space Background", NotificationManager.IMPORTANCE_MIN);
+                channel.setShowBadge(false);
+                channel.setSound(null, null);
+                channel.enableVibration(false);
+                manager.createNotificationChannel(channel);
+            }
+        }
+        int smallIcon = getApplicationInfo().icon;
+        if (smallIcon == 0) smallIcon = android.R.drawable.ic_dialog_info;
+        return new NotificationCompat.Builder(this, HOLD_CHANNEL_ID)
+                .setContentTitle("Muse Space")
+                .setContentText("Running in background")
+                .setSmallIcon(smallIcon)
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .build();
+    }
+
+    // Must run before any validation: a startForegroundService dispatch
+    // that does not reach startForeground promptly can get the slot
+    // process stopped (ForegroundServiceDidNotStartInTimeException on
+    // newer targets). Validate after, and drop foreground again if the
+    // hold is not really ours.
+    private boolean startHoldForeground(Intent intent) {
+        int slot = intent.getIntExtra("keep_slot", -1);
+        int id = HOLD_NOTIFY_BASE + (slot >= 0 && slot < 50 ? slot : 49);
+        try {
+            Notification notification = holdNotification();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    startForeground(id, notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                } catch (Throwable typeFailure) {
+                    startForeground(id, notification);
+                }
+            } else {
+                startForeground(id, notification);
+            }
+            return true;
+        } catch (Throwable failure) {
+            top.niunaijun.blackbox.core.system.notification.NotificationChecks.client(
+                    top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client.gms_bind_hold_fgs_failed);
+            return false;
+        }
+    }
+
+    private void stopHoldForeground() {
+        if (!mHoldForeground) return;
+        mHoldForeground = false;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            else
+                stopForeground(true);
+        } catch (Throwable ignored) { }
+    }
 
     // Shared keep-alive identity check for bind and started hold. The
     // caller supplies keep_user/keep_slot; both must match this slot's
@@ -75,17 +160,42 @@ public class ProxyService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && (ACTION_REG_HOLD.equals(intent.getAction())
+                || ACTION_REG_HOLD_FGS.equals(intent.getAction())
                 || ACTION_REG_HOLD_STOP.equals(intent.getAction()))) {
-            if (!keepConfigValid(intent, true)) return START_NOT_STICKY;
-            if (ACTION_REG_HOLD.equals(intent.getAction())) {
+            boolean fgs = ACTION_REG_HOLD_FGS.equals(intent.getAction());
+            // Foreground first, validate second (see startHoldForeground).
+            boolean foreground = fgs && startHoldForeground(intent);
+            if (!keepConfigValid(intent, true)) {
+                if (foreground) {
+                    mHoldForeground = true;
+                    stopHoldForeground();
+                }
+                // Only self-stop when no real hold is recorded, so a
+                // stale dispatch into a reused slot cannot destroy a
+                // guest started service that superseded it.
+                if (mHoldStartId < 0) stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+            if (ACTION_REG_HOLD_STOP.equals(intent.getAction())) {
+                if (mHoldStartId > 0) {
+                    int holdId = mHoldStartId;
+                    mHoldStartId = -1;
+                    stopHoldForeground();
+                    // Only stops if no newer start (e.g. a guest service)
+                    // superseded the hold; that newer start holds the
+                    // process anyway, so either way nothing leaks.
+                    stopSelf(holdId);
+                }
+            } else {
                 mHoldStartId = startId;
-            } else if (mHoldStartId > 0) {
-                int holdId = mHoldStartId;
-                mHoldStartId = -1;
-                // Only stops if no newer start (e.g. a guest service)
-                // superseded the hold; that newer start holds the
-                // process anyway, so either way nothing leaks.
-                stopSelf(holdId);
+                if (foreground) {
+                    mHoldForeground = true;
+                    top.niunaijun.blackbox.core.system.notification.NotificationChecks.client(
+                            top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client.gms_bind_hold_fgs_ok);
+                }
+                // If startForeground failed in the slot, this start is
+                // still a started-service hold (the 1.3.65 fallback);
+                // gms_bind_hold_fgs_failed in the guest ring says so.
             }
             return START_NOT_STICKY;
         }
@@ -104,6 +214,7 @@ public class ProxyService extends Service {
     @Override
     public void onDestroy() {
         mHoldStartId = -1;
+        mHoldForeground = false;
         super.onDestroy();
         AppServiceDispatcher.get().onDestroy();
     }

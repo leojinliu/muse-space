@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 495' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.65"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 496' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.66"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.65'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.66'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -140,3 +140,28 @@ assert 'ExitDiagnostics.registrationEnded(process)' in keeper
 assert 'static void registrationEnded' in exit_diag and 'classifyRegistration' in exit_diag
 assert 'REASON_EXIT_SELF' in exit_diag and 'REASON_LOW_MEMORY' in exit_diag
 print('1.3.65 hold and exit-reason source checks passed')
+
+# 1.3.66 foreground-service hold + exit details inside the reg budget.
+for event in ('reg_hold_fgs_ok','reg_hold_fgs_failed','reg_hold_fgs_stopped',
+              'reg_hold_fgs_stop_failed','reg_signal_9','reg_signal_other',
+              'reg_signal_unknown','reg_importance_foreground',
+              'reg_importance_cached','reg_importance_unknown',
+              'reg_subreason_none','reg_subreason_too_many_empty',
+              'reg_subreason_trim_empty','reg_subreason_unknown'):
+    assert event in checks, event
+assert 'name.startsWith("reg_signal_")' in checks
+assert 'name.startsWith("reg_importance_")' in checks
+assert 'name.startsWith("reg_subreason_")' in checks
+assert 'gms_bind_hold_fgs_ok' in checks and 'gms_bind_hold_fgs_failed' in proxy_service
+assert 'ACTION_REG_HOLD_FGS' in proxy_service and 'ACTION_REG_HOLD_FGS' in keeper
+assert 'startForegroundService(' in keeper
+# Slot must reach startForeground before validating the hold config.
+assert proxy_service.index('startHoldForeground(intent)') < proxy_service.index('keepConfigValid(intent, true)')
+assert 'FOREGROUND_SERVICE_TYPE_DATA_SYNC' in proxy_service
+assert 'stopHoldForeground()' in proxy_service and 'STOP_FOREGROUND_REMOVE' in proxy_service
+assert 'musespace_daemon_channel' in proxy_service and 'IMPORTANCE_MIN' in proxy_service
+assert 'regSubreason(row)' in exit_diag and 'regImportance(row)' in exit_diag
+assert 'Event.reg_signal_9' in exit_diag
+manifest = (root / 'Bcore/src/main/AndroidManifest.xml').read_text()
+assert 'FOREGROUND_SERVICE_DATA_SYNC' in manifest and 'dataSync' in manifest
+print('1.3.66 foreground hold and exit-detail source checks passed')

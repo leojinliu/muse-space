@@ -86,10 +86,13 @@ public final class NotificationTests {
         // 1.3.64: persistent churn across rotating aliases must not evict
         // registration-lease evidence from the 160-row history.
         try(var out=new java.io.DataOutputStream(new java.io.FileOutputStream(file))){
-            out.writeInt(4);
+            out.writeInt(7);
             out.writeLong(-System.currentTimeMillis()); out.writeUTF("reg_lease_bound/abcdef/P42");
-            out.writeLong(-System.currentTimeMillis()); out.writeUTF("reg_hold_start_ok/abcdef/P42");
+            out.writeLong(-System.currentTimeMillis()); out.writeUTF("reg_hold_fgs_ok/abcdef/P42");
             out.writeLong(-System.currentTimeMillis()); out.writeUTF("reg_exit_signal/abcdef/P42");
+            out.writeLong(-System.currentTimeMillis()); out.writeUTF("reg_signal_9/abcdef/P42");
+            out.writeLong(-System.currentTimeMillis()); out.writeUTF("reg_importance_cached/abcdef/P42");
+            out.writeLong(-System.currentTimeMillis()); out.writeUTF("reg_subreason_trim_empty/abcdef/P42");
             out.writeLong(-System.currentTimeMillis()); out.writeUTF("submitted/abcdef/N31");
         }
         var persistentStages=new NotificationChecks.Event[]{
@@ -110,7 +113,7 @@ public final class NotificationTests {
             Thread.sleep(10); leaseRetained=NotificationChecks.diagnostics(ctx);
             if(leaseRetained.contains("P998")) break;
         }
-        assert leaseRetained.contains("reg_lease_bound") && leaseRetained.contains("reg_hold_start_ok") && leaseRetained.contains("reg_exit_signal") && leaseRetained.contains("N31") && leaseRetained.contains("P998"):leaseRetained;
+        assert leaseRetained.contains("reg_lease_bound") && leaseRetained.contains("reg_hold_fgs_ok") && leaseRetained.contains("reg_exit_signal") && leaseRetained.contains("reg_signal_9") && leaseRetained.contains("reg_importance_cached") && leaseRetained.contains("reg_subreason_trim_empty") && leaseRetained.contains("N31") && leaseRetained.contains("P998"):leaseRetained;
         assert leaseRetained.lines().filter(row->row.contains("gms_persistent_")).count()<=40:leaseRetained;
         java.nio.file.Files.write(file.toPath(),oldLog);
         pass("registration lease evidence survives persistent churn across aliases");
@@ -892,34 +895,46 @@ public final class NotificationTests {
         f.end();
         pass("verified foreground resume replaces queued retry once without resetting failure budget");
     }
-    // 1.3.65: registration lease starts a started-service hold on the
-    // slot, extend does not duplicate it, reply stops it, and a dead
-    // slot records exit diagnostics instead of a stop start.
+    // 1.3.65/1.3.66: registration lease holds the slot foreground-first
+    // with started-service fallback, extend does not duplicate the
+    // hold, reply stops it, and a dead slot records exit diagnostics
+    // instead of a stop start.
     static void regHold()throws Exception {
         Fixture f=new Fixture();
         var reg=new ProcessRecord(1);
         reg.processName="com.google.android.gms"; reg.diagnosticNumber=77;
-        f.svc.startMode=1;
+        // Both dispatch paths refused: no hold, retried on extend.
+        f.svc.startMode=1; f.svc.fgsMode=1;
         f.keeper.registrationBind(1,"com.google.android.gms",reg);
         for(int i=0;i<200 && f.svc.count()==0;i++) Thread.sleep(10);
         assert f.svc.starts.isEmpty():f.svc.starts;
-        f.svc.startMode=0;
+        // Foreground dispatch accepted on extend; no duplicate after.
+        f.svc.startMode=0; f.svc.fgsMode=0;
         f.keeper.registrationBind(1,"com.google.android.gms",reg);
-        assert f.svc.starts.equals(java.util.List.of("hold")):f.svc.starts;
+        assert f.svc.starts.equals(java.util.List.of("hold_fgs")):f.svc.starts;
         f.keeper.registrationBind(1,"com.google.android.gms",reg);
         assert f.svc.starts.size()==1:f.svc.starts;
         f.keeper.registrationReply(1);
-        assert f.svc.starts.equals(java.util.List.of("hold","hold_stop")):f.svc.starts;
+        assert f.svc.starts.equals(java.util.List.of("hold_fgs","hold_stop")):f.svc.starts;
         assert ExitDiagnostics.regEnded==0;
+        // Foreground dispatch refused: started-service fallback holds.
+        f.svc.fgsMode=1;
         f.keeper.registrationBind(1,"com.google.android.gms",reg);
         for(int i=0;i<200 && f.svc.starts.size()<3;i++) Thread.sleep(10);
         assert f.svc.starts.size()==3 && f.svc.starts.get(2).equals("hold"):f.svc.starts;
+        f.keeper.registrationReply(1);
+        assert f.svc.starts.equals(java.util.List.of("hold_fgs","hold_stop","hold","hold_stop")):f.svc.starts;
+        // Dead slot: exit noted, no stop start into a dead process.
+        f.svc.fgsMode=0;
+        f.keeper.registrationBind(1,"com.google.android.gms",reg);
+        for(int i=0;i<200 && f.svc.starts.size()<5;i++) Thread.sleep(10);
+        assert f.svc.starts.size()==5 && f.svc.starts.get(4).equals("hold_fgs"):f.svc.starts;
         reg.asBinder().live=false;
         f.keeper.stop(1);
         assert ExitDiagnostics.regEnded==1;
-        assert f.svc.starts.size()==3:f.svc.starts;
+        assert f.svc.starts.size()==5:f.svc.starts;
         f.end();
-        pass("registration hold start retry, no duplicate on extend, stop on reply, exit noted on death");
+        pass("registration foreground hold, started fallback, no duplicate on extend, stop on reply, exit noted on death");
     }
     public static void main(String[] args)throws Exception {
         try { rows();queries();connections();warmups();backgroundMessages();regHold(); } catch(Throwable t){t.printStackTrace();System.exit(1);}

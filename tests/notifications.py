@@ -144,6 +144,10 @@ stubs={
  public android.content.ComponentName startService(android.content.Intent i){
   if(startMode==1)throw new IllegalStateException("background");
   starts.add(i.getAction());return i.cmp;}
+ public int fgsMode;
+ public android.content.ComponentName startForegroundService(android.content.Intent i){
+  if(fgsMode==1)throw new IllegalStateException("fgs background");
+  starts.add(i.getAction());return i.cmp;}
  public int count(){return count;} public void mode(int m){mode=m;}
  public android.content.ServiceConnection last(){return last;}
 }''',
@@ -155,7 +159,7 @@ stubs={
  public static String getHostPkg(){return "host";} public static BlackBoxCore getBActivityManager(){return new BlackBoxCore();} public void onGuestBackground(){}}''',
 'top.niunaijun.blackbox.utils.compat.BuildCompat':'class BuildCompat {public static boolean isOreo(){return true;}}',
 'top.niunaijun.blackbox.proxy.ProxyManifest':'class ProxyManifest {public static String getProxyService(int slot){return "p"+slot;}}',
-'top.niunaijun.blackbox.proxy.ProxyService':'class ProxyService {public static final String ACTION_KEEP_ALIVE="keep";public static final String ACTION_REG_HOLD="hold";public static final String ACTION_REG_HOLD_STOP="hold_stop";}',
+'top.niunaijun.blackbox.proxy.ProxyService':'class ProxyService {public static final String ACTION_KEEP_ALIVE="keep";public static final String ACTION_REG_HOLD="hold";public static final String ACTION_REG_HOLD_FGS="hold_fgs";public static final String ACTION_REG_HOLD_STOP="hold_stop";}',
 pkg+'.ExitDiagnostics':'class ExitDiagnostics {public static int regEnded;static void registrationEnded(ProcessRecord p){regEnded++;}}',
 'android.util.Log':'class Log {public static int w(String s,String m){return 0;}}',
 'top.niunaijun.blackbox.app.BActivityThread':'class BActivityThread {public static int getUserId(){return 1;}}',
