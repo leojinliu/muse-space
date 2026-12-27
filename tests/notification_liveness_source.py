@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 493' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.63"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 494' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.64"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.63'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.64'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -71,7 +71,7 @@ assert 'probeAlarmSet' in (base / 'fake/service/IAlarmManagerProxy.java').read_t
 assert 'probeWakeLockAcquire' in (base / 'fake/service/IPowerManagerProxy.java').read_text()
 print('1.3.60 registration lease source checks passed')
 
-# 1.3.63 registration-lease gate probes and client trigger must stay wired.
+# 1.3.64 registration-lease gate probes and client trigger must stay wired.
 daemon = (base / 'core/system/DaemonService.java').read_text()
 aidl = (root / 'Bcore/src/main/aidl/top/niunaijun/blackbox/core/system/am/IBActivityManagerService.aidl').read_text()
 proxy_am = (base / 'fake/service/IActivityManagerProxy.java').read_text()
@@ -101,4 +101,24 @@ assert keeper.index('reg_gate_process_null') < keeper.index('reg_proc_main')
 assert 'process.processName != null ? process.processName : process.getPackageName()' in keeper
 for client in ('gms_bind_keep_reject_init','gms_bind_keep_reject_config'):
     assert client in checks and client in proxy_service, client
-print('1.3.63 registration gate source checks passed')
+print('1.3.64 registration gate source checks passed')
+
+# 1.3.64 history retention + client trigger probes + action categories.
+for event in ('reg_gate_bind_null_gms','reg_gate_bind_other_gms'):
+    assert event in checks and event in active_services, event
+assert 'intent.getAction() == null' in active_services
+for client in ('reg_client_trigger_call','reg_client_trigger_ok',
+               'reg_client_trigger_service_null','reg_client_trigger_remote_exception',
+               'reg_client_trigger_runtime_exception'):
+    assert client in checks and client in proxy_am, client
+assert 'tag.startsWith("reg_client_")' in checks
+bam = (base / 'fake/frameworks/BActivityManager.java').read_text()
+assert 'public int onRegistrationBind(int userId, String processName)' in bam
+assert 'catch (RemoteException failure)' in bam and 'catch (RuntimeException failure)' in bam
+assert proxy_am.index('reg_client_trigger_call') < proxy_am.index('onRegistrationBind(userId,')
+# Retention budgets: reg rows keep newest 40, persistent capped per stage
+# across aliases and in total, daemon markers capped.
+assert 'reg > 40' in checks and 'persistent > 40' in checks
+assert 'capEvent(entries, entry.event, 4)' in checks
+assert 'regEvent(e)' in checks
+print('1.3.64 retention and trigger probe source checks passed')

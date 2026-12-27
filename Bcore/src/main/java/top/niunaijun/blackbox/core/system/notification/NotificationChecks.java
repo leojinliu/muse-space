@@ -90,7 +90,10 @@ public final class NotificationChecks {
         reg_gate_client_caller_unknown, reg_gate_client_caller_not_main,
         reg_gate_client_user_mismatch, reg_gate_client_name_invalid,
         reg_gate_client_no_gms_process, reg_gate_client_fallback_process,
-        reg_gate_client_triggered
+        reg_gate_client_triggered,
+        // 1.3.64: split unknown-action GMS binds into null vs other action,
+        // so a stripped action is distinguishable from a different action.
+        reg_gate_bind_null_gms, reg_gate_bind_other_gms
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -164,13 +167,48 @@ public final class NotificationChecks {
                 e.event.name().startsWith("native_");
     }
 
+    // 1.3.64: registration-lease evidence gets its own retention budget.
+    // The 1.3.63 device history was full at MAX with gms_persistent_*
+    // churn (112 of 160 rows; aliases change every daemon restart, so
+    // per-alias dedup never fired) and reg_* rows could be evicted,
+    // making their absence meaningless.
+    private static boolean regEvent(Entry e) {
+        String name = e.event.name();
+        return name.startsWith("reg_lease_") || name.startsWith("reg_gate_") ||
+                name.startsWith("reg_proc_");
+    }
+
+    private static boolean persistentEvent(Entry e) {
+        return e.event.name().startsWith("gms_persistent_");
+    }
+
+    // Keep only the newest `keep` rows of one event, across aliases.
+    private static void capEvent(ArrayDeque<Entry> entries, Event event, int keep) {
+        int count = 0;
+        for (Entry e : entries) if (e.event == event) count++;
+        java.util.Iterator<Entry> it = entries.iterator();
+        while (count >= keep && it.hasNext()) {
+            if (it.next().event == event) { it.remove(); count--; }
+        }
+    }
+
+    private static Entry oldest(ArrayDeque<Entry> entries,
+            java.util.function.Predicate<Entry> match) {
+        for (Entry e : entries) if (match.test(e)) return e;
+        return null;
+    }
+
     // A cancel call can succeed even when no row exists. Keep only the latest
     // request of each kind, including pending writes and history from 1.3.13.
     // Failures and delivery events retain their individual chronology.
     private static void append(ArrayDeque<Entry> entries, Entry entry) {
-        // Retain the latest lifecycle marker per profile and stage, within a bounded reserve.
-        if (entry.event.name().startsWith("gms_persistent_"))
-            entries.removeIf(old -> old.event == entry.event && old.alias.equals(entry.alias));
+        // Persistent lifecycle markers: newest 4 per stage across aliases
+        // (aliases rotate per daemon restart, so per-alias dedup alone
+        // let them accumulate without bound).
+        if (persistentEvent(entry)) capEvent(entries, entry.event, 4);
+        // Daemon restart markers likewise stay bounded.
+        if (entry.event == Event.daemon_started || entry.event == Event.daemon_stopped)
+            capEvent(entries, entry.event, 4);
         // Gate probes repeat on every registration bind; keep only the
         // latest marker per profile and gate.
         if (entry.event.name().startsWith("reg_gate_"))
@@ -182,26 +220,27 @@ public final class NotificationChecks {
                 entry.event == Event.resume_bound ||
                 (entry.event == Event.cancel_after_submit && entry.detail.isEmpty()))
             entries.removeIf(old -> old.event == entry.event && (old.alias.isEmpty() || old.alias.equals(entry.alias)));
-        // Keep up to 40 request and restart markers across bursts of service churn, but
-        // never keep a stale request in preference to a newer request.
         if (entries.size() == MAX) {
-            Entry drop = entries.peekFirst();
-            // Rapid provider restarts must not hide a main-process crash
-            // or displace the existing delivery budget. Keep the same file cap.
-            if (protect(drop) || mainExit(drop) || drop.event.name().startsWith("gms_persistent_")) {
-                int requests = 0, exits = 0, persistent = 0;
-                Entry other = null;
-                for (Entry e : entries) {
-                    if (protect(e)) requests++;
-                    else if (mainExit(e)) exits++;
-                    else if (e.event.name().startsWith("gms_persistent_")) persistent++;
-                    else if (other == null) other = e;
-                }
-                boolean reserve = protect(drop) ? requests <= 40 && !protect(entry)
-                        : mainExit(drop) ? exits <= 12 && !mainExit(entry)
-                        : persistent <= 40 && !entry.event.name().startsWith("gms_persistent_");
-                if (reserve && other != null) drop = other;
+            int reg = 0, persistent = 0, requests = 0, exits = 0;
+            for (Entry e : entries) {
+                if (regEvent(e)) reg++;
+                else if (persistentEvent(e)) persistent++;
+                else if (protect(e)) requests++;
+                else if (mainExit(e)) exits++;
             }
+            // Victim order keeps every budget: persistent churn above its
+            // cap first, then ordinary rows, then over-budget requests /
+            // exits / reg rows (reg keeps at least its newest 40), and
+            // only as a last resort the oldest row of any kind.
+            Entry drop = null;
+            if (persistent > 40) drop = oldest(entries, NotificationChecks::persistentEvent);
+            if (drop == null) drop = oldest(entries, e -> !regEvent(e) && !persistentEvent(e)
+                    && !protect(e) && !mainExit(e));
+            if (drop == null && requests > 40) drop = oldest(entries, NotificationChecks::protect);
+            if (drop == null && exits > 12) drop = oldest(entries, NotificationChecks::mainExit);
+            if (drop == null && reg > 40) drop = oldest(entries, NotificationChecks::regEvent);
+            if (drop == null) drop = oldest(entries, NotificationChecks::persistentEvent);
+            if (drop == null) drop = entries.peekFirst();
             entries.removeFirstOccurrence(drop);
         }
         entries.addLast(entry);
@@ -381,7 +420,13 @@ public final class NotificationChecks {
         back_resume_candidate, back_resume_reverified,
         // 1.3.63: keep-alive onBind rejection reasons (guest ring; the
         // gms_bind_ prefix routes these to the provider process number).
-        gms_bind_keep_reject_init, gms_bind_keep_reject_config
+        gms_bind_keep_reject_init, gms_bind_keep_reject_config,
+        // 1.3.64: client-side lease-trigger call and wrapper result, in the
+        // guest PUSH ring so server-history churn cannot hide whether the
+        // trigger call was made or how it failed. Append only.
+        reg_client_trigger_call, reg_client_trigger_ok,
+        reg_client_trigger_service_null, reg_client_trigger_remote_exception,
+        reg_client_trigger_runtime_exception
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -814,7 +859,8 @@ public final class NotificationChecks {
             Ring ring = tag.startsWith("back_") ? Ring.BACK :
                     tag.startsWith("push_") || tag.startsWith("notify_") || event == Client.token_event ||
                     event == Client.registration_response || tag.startsWith("registration_reply_") ? Ring.DELIVERY :
-                    provider || tag.startsWith("registration_") ? Ring.PUSH : Ring.GUEST;
+                    provider || tag.startsWith("registration_") ||
+                    tag.startsWith("reg_client_") ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];
                 if (elapsed >= 0 && elapsed < 1000 && ring == Ring.GUEST) return;

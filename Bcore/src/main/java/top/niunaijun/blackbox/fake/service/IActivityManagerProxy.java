@@ -433,10 +433,19 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 // released and startProcessLocked has already run; this
                 // binder call cannot deadlock against that lock, and the
                 // keeper only schedules async work. Failure here must
-                // never break the guest bind (wrapper swallows errors).
-                if (tracked)
-                    BlackBoxCore.getBActivityManager().onRegistrationBind(userId,
+                // never break the guest bind. 1.3.64: record the call and
+                // the wrapper outcome in the guest PUSH ring (enum only),
+                // so a trigger that never reaches the server is visible
+                // even if server history churns.
+                if (tracked) {
+                    NotificationChecks.client(Client.reg_client_trigger_call);
+                    int trigger = BlackBoxCore.getBActivityManager().onRegistrationBind(userId,
                             resolveInfo.serviceInfo.processName);
+                    NotificationChecks.client(trigger == 0 ? Client.reg_client_trigger_ok
+                            : trigger == 1 ? Client.reg_client_trigger_service_null
+                            : trigger == 2 ? Client.reg_client_trigger_remote_exception
+                            : Client.reg_client_trigger_runtime_exception);
+                }
                 if (connection != null) {
                     if (intent.getComponent() == null && resolveInfo != null) {
                         intent.setComponent(new ComponentName(resolveInfo.serviceInfo.packageName, resolveInfo.serviceInfo.name));

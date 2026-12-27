@@ -368,11 +368,19 @@ public class BActivityManager extends BlackManager<IBActivityManagerService> {
         }
     }
 
-    public void onRegistrationBind(int userId, String processName) {
+    // 1.3.64: return the outcome instead of swallowing it, so the caller
+    // can record an enum probe in the guest ring. 0 ok, 1 service null,
+    // 2 RemoteException, 3 RuntimeException. Never throws into the bind.
+    public int onRegistrationBind(int userId, String processName) {
         try {
             IBActivityManagerService service = getService();
-            if (service != null) service.onRegistrationBind(userId, processName);
-        } catch (RemoteException | RuntimeException ignored) {
+            if (service == null) return 1;
+            service.onRegistrationBind(userId, processName);
+            return 0;
+        } catch (RemoteException failure) {
+            return 2;
+        } catch (RuntimeException failure) {
+            return 3;
         }
     }
 

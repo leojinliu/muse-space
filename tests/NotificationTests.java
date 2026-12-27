@@ -83,6 +83,35 @@ public final class NotificationTests {
         assert persistent.contains("gms_persistent_attempt_scheduled") && persistent.contains("N31") && persistent.contains("P999"):persistent;
         java.nio.file.Files.write(file.toPath(),oldLog);
         pass("persistent startup and requests survive main churn");
+        // 1.3.64: persistent churn across rotating aliases must not evict
+        // registration-lease evidence from the 160-row history.
+        try(var out=new java.io.DataOutputStream(new java.io.FileOutputStream(file))){
+            out.writeInt(2);
+            out.writeLong(-System.currentTimeMillis()); out.writeUTF("reg_lease_bound/abcdef/P42");
+            out.writeLong(-System.currentTimeMillis()); out.writeUTF("submitted/abcdef/N31");
+        }
+        var persistentStages=new NotificationChecks.Event[]{
+            NotificationChecks.Event.gms_persistent_attempt_scheduled,
+            NotificationChecks.Event.gms_persistent_attempt_started,
+            NotificationChecks.Event.gms_persistent_start_call,
+            NotificationChecks.Event.gms_persistent_bind_call,
+            NotificationChecks.Event.gms_persistent_bind_returned,
+            NotificationChecks.Event.gms_persistent_bind_lt10,
+            NotificationChecks.Event.gms_persistent_lease_requested,
+            NotificationChecks.Event.gms_persistent_lease_bound,
+            NotificationChecks.Event.gms_persistent_sample_live};
+        for(int i=0;i<600;i++)
+            NotificationChecks.record(persistentStages[i%persistentStages.length],1000+i);
+        NotificationChecks.process(NotificationChecks.Event.gms_ended,1,998);
+        String leaseRetained="";
+        for(int i=0;i<300;i++) {
+            Thread.sleep(10); leaseRetained=NotificationChecks.diagnostics(ctx);
+            if(leaseRetained.contains("P998")) break;
+        }
+        assert leaseRetained.contains("reg_lease_bound") && leaseRetained.contains("N31") && leaseRetained.contains("P998"):leaseRetained;
+        assert leaseRetained.lines().filter(row->row.contains("gms_persistent_")).count()<=40:leaseRetained;
+        java.nio.file.Files.write(file.toPath(),oldLog);
+        pass("registration lease evidence survives persistent churn across aliases");
         NotificationChecks.record(NotificationChecks.Event.disconnected);
         NotificationChecks.record(NotificationChecks.Event.cancel_failed);
         for(int i=0;i<100;i++){

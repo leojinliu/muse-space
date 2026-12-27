@@ -113,10 +113,15 @@ public class ActiveServices {
         ServiceInfo serviceInfo = resolveInfo.serviceInfo;
         boolean targetGms = "com.google.android.gms".equals(serviceInfo.packageName);
         if (knownAction || targetGms) {
+            // 1.3.64: unknown_gms alone could not say whether the action
+            // was stripped to null on the way here or was a different
+            // action altogether; record the category (enum only).
             NotificationChecks.record(knownAction
                     ? (targetGms ? NotificationChecks.Event.reg_gate_bind_known_gms
                             : NotificationChecks.Event.reg_gate_bind_known_other)
-                    : NotificationChecks.Event.reg_gate_bind_unknown_gms, userId);
+                    : intent.getAction() == null
+                            ? NotificationChecks.Event.reg_gate_bind_null_gms
+                            : NotificationChecks.Event.reg_gate_bind_other_gms, userId);
             String name = serviceInfo.processName;
             NotificationChecks.record(name == null ? NotificationChecks.Event.reg_gate_name_null
                     : "com.google.android.gms".equals(name) ? NotificationChecks.Event.reg_gate_name_main

@@ -53,10 +53,11 @@ stubs={
   public void note(Step s){events.add(s);}
   public static void request(String action,String transport){}
  }
- public enum Client {registration_bind,registration_resolved,registration_unresolved,registration_filtered,registration_route_missing,registration_bind_error,registration_unbound,registration_callback_error,registration_dead,registration_null,registration_connected,registration_wait_5s,registration_released_pending,registration_callback_enter,registration_release_fast,registration_release_later,registration_unbind_client,registration_unbind_cleanup,registration_reply_before_release,registration_no_reply_before_release}
+ public enum Client {registration_bind,registration_resolved,registration_unresolved,registration_filtered,registration_route_missing,registration_bind_error,registration_unbound,registration_callback_error,registration_dead,registration_null,registration_connected,registration_wait_5s,registration_released_pending,registration_callback_enter,registration_release_fast,registration_release_later,registration_unbind_client,registration_unbind_cleanup,registration_reply_before_release,registration_no_reply_before_release,reg_client_trigger_call,reg_client_trigger_ok,reg_client_trigger_service_null,reg_client_trigger_remote_exception,reg_client_trigger_runtime_exception}
  public static Runnable pending; public static void afterBind(Runnable sample){pending=sample;}
  public static Client last,previous;
- public static void client(Client c){previous=last;last=c;}
+ public static java.util.List<Client> triggerEvents=new java.util.ArrayList<>();
+ public static void client(Client c){previous=last;last=c;if(c.name().startsWith("reg_client_trigger_"))triggerEvents.add(c);}
  public static boolean knownRegistrationAction(String a){return false;}
  public static boolean registration(String a,String p){return p.equals("com.google.android.gms");}
  public static void registrationResult(Object r){} public static boolean replySince(long e){return false;}
@@ -99,7 +100,7 @@ public class ServiceTest {
   }
   void unbindService(IBinder b,int u){assert key==b && u==8;key=null;}
   static int leaseTriggers;
-  void onRegistrationBind(int u,String name){assert u==8 && "com.google.android.gms".equals(name);leaseTriggers++;}
+  int onRegistrationBind(int u,String name){assert u==8 && "com.google.android.gms".equals(name);leaseTriggers++;return 0;}
  }
 """+methods+"""
  private static class PrivateDispatcher extends IServiceConnection.Stub {
@@ -160,6 +161,7 @@ public class ServiceTest {
        // Lease trigger fires once per tracked bind whose server route
        // resolved (not when the proxy route is missing, result==2).
        assert BlackBoxCore.leaseTriggers==(result==2?4:prior+1);
+       assert NotificationChecks.triggerEvents.size()==BlackBoxCore.leaseTriggers*2 && NotificationChecks.triggerEvents.get(NotificationChecks.triggerEvents.size()-2)==Client.reg_client_trigger_call && NotificationChecks.triggerEvents.get(NotificationChecks.triggerEvents.size()-1)==Client.reg_client_trigger_ok;
        System.out.println("PASS registration "+result+" clean state, no replay");
     }
  }
