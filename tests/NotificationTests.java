@@ -68,6 +68,21 @@ public final class NotificationTests {
         assert burst.lines().filter(row->row.contains("gms_started")).count()==155;
         java.nio.file.Files.write(file.toPath(),oldLog);
         pass("provider turnover preserves main exit evidence and requests within 160 rows");
+        try(var out=new java.io.DataOutputStream(new java.io.FileOutputStream(file))){
+            out.writeInt(2);
+            out.writeLong(-System.currentTimeMillis()); out.writeUTF("gms_persistent_attempt_scheduled/abcdef");
+            out.writeLong(-System.currentTimeMillis()); out.writeUTF("submitted/abcdef/N31");
+        }
+        for(int i=0;i<500;i++) NotificationChecks.process(NotificationChecks.Event.gms_started,1,100+i);
+        NotificationChecks.process(NotificationChecks.Event.gms_ended,1,999);
+        String persistent="";
+        for(int i=0;i<200;i++) {
+            Thread.sleep(10); persistent=NotificationChecks.diagnostics(ctx);
+            if(persistent.contains("P999")) break;
+        }
+        assert persistent.contains("gms_persistent_attempt_scheduled") && persistent.contains("N31") && persistent.contains("P999"):persistent;
+        java.nio.file.Files.write(file.toPath(),oldLog);
+        pass("persistent startup and requests survive main churn");
         NotificationChecks.record(NotificationChecks.Event.disconnected);
         NotificationChecks.record(NotificationChecks.Event.cancel_failed);
         for(int i=0;i<100;i++){
