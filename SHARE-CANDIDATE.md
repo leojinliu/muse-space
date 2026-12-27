@@ -1,3 +1,22 @@
+# Muse Space 1.3.57（487）真机候选版
+
+基于 test-1.3.55 的 dc233675455154739357b110c6e66a0afccb2700，整合 Codex 1.3.56 补丁与 1.3.55 的 GMS 注册 grace 修补。沿用 com.local.musespace、arm64-v8a 和原发布签名。无需重建快捷方式。
+
+## Space 打开时的画面
+
+- 从桌面恢复独立 Space，退到后台不足 30 秒且原窗口、标签及上次记录匹配时直接展示。闲置较久或缺少匹配记录时，等待现有的稳定性检查。发现标签行消失或恢复到主聊天时重新遮挡。沿用原来的选页次数、授权及返回判定。
+- 切换后等目标选中并提交一帧再移除深色遮罩。帧回调等候上限 100 毫秒，整个启动遮罩共用 3.2 秒预算。触摸、窗口失焦或验证失败时沿用原来的退出保护。超时会显示底层页面。系统在应用窗口绘制前展示的任务快照不在遮罩控制范围内。
+- 在配置好 Android SDK 和 JDK 21 的仓库根目录运行以下检查。后两组使用 JVM 上的 Android 模拟对象。
+
+```sh
+./gradlew :app:assembleRelease :app:lintVitalRelease
+python3 tests/check_candidate.py
+SOURCE_ONLY=1 COVER_ONLY=1 python3 tests/dual_pins.py
+SOURCE_ONLY=1 BIND_ONLY=1 python3 tests/dual_pins.py
+```
+
+真机请先打开第二个 Space，右滑回桌面，分别立即、间隔一分钟和长时间闲置后再次打开。然后切换同一分身的不同 Space，检查主聊天是否闪现、是否只需点一次、手势能否直接返回桌面。最后检查主图标进入主聊天。以下为历史记录。
+
 # Muse Space 1.3.53（483）候选版
 
 基于 test-1.3.52 的 ce5673c0b90b0eb97c062767cb6957f9cdeb1476。沿用原包名和权限。需要原发布签名才能覆盖安装。

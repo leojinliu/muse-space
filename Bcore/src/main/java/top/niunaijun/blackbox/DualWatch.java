@@ -218,6 +218,7 @@ public final class DualWatch {
     // A single successful Back carries only local tab fingerprints and
     // window identity through STOPPED. No Activity, View or grant is retained.
     private TabProbe.Landing parked;
+    private long stoppedAt = -1L;
     // A new intent invalidates navigation. Keep only the previous landing
     // fingerprint for a single independent Back check on this same Activity.
     private TabProbe.Landing interruptedLanding;
@@ -259,7 +260,7 @@ public final class DualWatch {
                         disarm();
                         interrupt();
                     });
-            entrance.show(1600L - (android.os.SystemClock.elapsedRealtime() - originalStart));
+            entrance.showUntil(originalStart + SpaceEntrance.COVER_MS);
         }
 
         void disarm() {
@@ -330,7 +331,7 @@ public final class DualWatch {
         }
         void watchFocus(Activity a) {
             if (guard != this || newRoot || consumed || restored || entrance == null ||
-                    !entrance.covered() || !installed() || !sameWindow(a) || initialToken == null ||
+                    !entrance.withinEntryWindow() || !installed() || !sameWindow(a) || initialToken == null ||
                     !initialDecor.isAttachedToWindow() || a.hasWindowFocus() || initialDecor.hasWindowFocus()) return;
             try {
                 focusTree = initialDecor.getViewTreeObserver();
@@ -354,7 +355,7 @@ public final class DualWatch {
                     a == null || owner == null || owner.get() != a || !sameWindow(a) ||
                     initialToken == null || !initialDecor.isAttachedToWindow() ||
                     a.hasWindowFocus() != first || initialDecor.hasWindowFocus() != first ||
-                    entrance == null || !entrance.covered() || original.getCallback() == null ||
+                    entrance == null || !entrance.withinEntryWindow() || original.getCallback() == null ||
                     original.getCallback() == delegate || original.getCallback() instanceof InputGuard ||
                     a.isFinishing() || a.isDestroyed() || a.isChangingConfigurations() ||
                     !a.isTaskRoot() || active.get(a.getTaskId()) != DualWatch.this) return;
@@ -371,14 +372,14 @@ public final class DualWatch {
                 if (!probe.postDelayed(fresh.expire,left)) { releaseGuard(); return; }
                 fresh.document(a,false,installedAt);
                 fresh.parkedResume = parkedResume;
-                if (!fresh.entrance.covered()) { releaseGuard(); return; }
+                if (!fresh.entrance.withinEntryWindow()) { releaseGuard(); return; }
                 NotificationChecks.client(first ? Client.resume_first_focus : Client.resume_before_focus);
             } catch (RuntimeException | LinkageError problem) { releaseGuard(); }
         }
         boolean turnQueued, restored;
         void restoreDelegate(Activity a, boolean late) {
             if (a == null || guard != this || newRoot || entrance == null || restored ||
-                    !entrance.covered() || !resumed || consumed || resume != ticket ||
+                    !entrance.withinEntryWindow() || !resumed || consumed || resume != ticket ||
                     owner == null || owner.get() != a || guardStop != 0 || interrupted ||
                     delegate == null || initialToken == null || !sameWindow(a) ||
                     !initialDecor.isAttachedToWindow() || original.getCallback() != delegate ||
@@ -540,7 +541,7 @@ public final class DualWatch {
                 interrupted || consumed || g == null || g.ticket != before.ticket ||
                 g.initialToken != before.initialToken || !g.current(a) ||
                 !a.hasWindowFocus() || !g.initialDecor.hasWindowFocus() ||
-                g.entrance == null || !g.entrance.covered() ||
+                g.entrance == null || !g.entrance.withinEntryWindow() ||
                 !m.getData().getBinder("grant").isBinderAlive()) {
             cancelBegin();
             return;
@@ -1040,7 +1041,10 @@ public final class DualWatch {
                 phase = LOST;
             }
             if (a.isFinishing() || a.isDestroyed() || a.isChangingConfigurations()) phase = LOST;
-            if (phase == STOPPED) w.rememberRoot();
+            if (phase == STOPPED) {
+                if (!w.stopped) w.stoppedAt = android.os.SystemClock.elapsedRealtime();
+                w.rememberRoot();
+            }
             w.endSeries();
             IBinder next = w.pendingDesktop;
             w.pendingDesktop = null;
@@ -1225,7 +1229,7 @@ public final class DualWatch {
                     boolean connecting = link != null && link.requested && !link.ended && link.remote == null;
                     if (!invalidRequest && !g.newRoot && !g.restored && g.focusTree != null &&
                             !a.hasWindowFocus() && !g.initialDecor.hasWindowFocus() &&
-                            g.entrance != null && g.entrance.covered() && g.sameWindow(a) &&
+                            g.entrance != null && g.entrance.withinEntryWindow() && g.sameWindow(a) &&
                             g.initialToken != null && guardStop == 0 && backOnly == null &&
                             document.startsWith("ms-space-") && data.getInt("slot",-1) == 0 &&
                             active.get(id) == this && id == a.getTaskId() &&
@@ -1253,7 +1257,7 @@ public final class DualWatch {
                             link != null && !link.ended && link.remote != null && link.remote.isBinderAlive() &&
                             link.remote == data.getBinder("endpoint") && active.get(id) == this &&
                             a.getTaskId() == id && user == BActivityThread.getUserId() &&
-                            g.entrance != null && g.entrance.covered()) {
+                            g.entrance != null && g.entrance.withinEntryWindow()) {
                         long left = data.getLong("end",0) - android.os.SystemClock.elapsedRealtime();
                         if (left > 0 && left <= Budget.DOCUMENT) {
                             consumed = true;
@@ -1318,6 +1322,10 @@ public final class DualWatch {
                 coldRun.entrance = g.entrance;
                 coldRun.parkedResume = g.parkedResume;
                 coldRun.newRoot = g.newRoot;
+                // Freshness affects the display only, never the authority to
+                // select a tab or claim Back. Include time asleep.
+                long idle = android.os.SystemClock.elapsedRealtime() - stoppedAt;
+                coldRun.quickReturn = stoppedAt >= 0L && idle >= 0L && idle < 30_000L;
                 reportBegin(request,0);
                 coldRun.begin();
             } catch (Exception | LinkageError ignored) {

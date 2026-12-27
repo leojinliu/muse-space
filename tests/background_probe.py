@@ -5,7 +5,7 @@ root=Path(__file__).resolve().parents[1]
 b=root/'Bcore/src/main/java/top/niunaijun/blackbox'
 folder=b/'core/system/notification'
 checks=(folder/'NotificationChecks.java').read_text()
-push=checks[checks.index('public static boolean registration('):checks.index('public static void delivery(')].replace('android.os.', '').replace('5000L','5000').replace('android.content.Intent','Intent')
+push=checks[checks.index('public static boolean knownRegistrationAction('):checks.index('public static void delivery(')].replace('android.os.', '').replace('5000L','5000').replace('android.content.Intent','Intent')
 inner=(b/'fake/delegate/InnerReceiverDelegate.java').read_text()
 perform=inner[inner.index('public void performReceive('):]
 code='''
@@ -134,6 +134,8 @@ class Run {
         System.out.println("PASS wrong profile, component, package and missing user fail closed");
     }
     assert NotificationChecks.registration("com.google.android.c2dm.intent.REGISTER","com.google.android.gms");
+    assert NotificationChecks.registration("com.google.iid.TOKEN_REQUEST","com.google.android.gms");
+    assert NotificationChecks.registration("com.google.android.gms.iid.MessengerCompat","com.google.android.gms");
     assert !NotificationChecks.registration("com.google.android.c2dm.intent.REGISTER","foreign");
     assert !NotificationChecks.registration("unrelated","com.google.android.gms");
     events.clear();NotificationChecks.registrationResult(1);NotificationChecks.registrationResult(0);

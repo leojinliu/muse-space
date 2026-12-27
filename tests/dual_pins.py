@@ -723,6 +723,12 @@ stubs = {
  public void onWindowFocusChanged(boolean focus){delegate.onWindowFocusChanged(focus);}
 }""",
 "android.view.ViewTreeObserver":"""class ViewTreeObserver {
+ public Runnable commit;
+ public void registerFrameCommitCallback(Runnable r){assert commit==null;commit=r;}
+ public boolean unregisterFrameCommitCallback(Runnable r){
+   if(commit!=r)return false;
+   commit=null;return true;
+ }
  public interface OnWindowAttachListener {void onWindowAttached(); void onWindowDetached();}
  public OnWindowAttachListener attachListener;
  public void addOnWindowAttachListener(OnWindowAttachListener l){assert attachListener==null;attachListener=l;}
@@ -777,6 +783,15 @@ stubs = {
  public interface OnAttachStateChangeListener {void onViewAttachedToWindow(View v);void onViewDetachedFromWindow(View v);}
  public OnAttachStateChangeListener attachment;
  public final ViewTreeObserver observer=new ViewTreeObserver();
+ public boolean hardware=true, stallFrame;
+ public boolean isHardwareAccelerated(){return hardware;}
+ public void invalidate(){
+   Runnable pending=observer.commit;
+   if(!stallFrame && pending!=null)
+     new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(()->{
+       if(observer.unregisterFrameCommitCallback(pending))pending.run();
+     },16);
+ }
  public ViewTreeObserver getViewTreeObserver(){return observer;}
  public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){assert attachment==null;attachment=l;}
  public void removeOnAttachStateChangeListener(OnAttachStateChangeListener l){if(attachment==l)attachment=null;}
@@ -1717,6 +1732,20 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False,popup=False):
             subprocess.run(["java","-ea","-Dtest.popup="+str(popup).lower(),"-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        if os.environ.get("COVER_ONLY"):
+            for case in ("rejoinFlipLateIdleSecond","rejoinFlipLateIdleSingle","rejoinFlipLateIdleLocal",
+                         "rejoinFlipParked","rejoinFlipRecentParked","rejoinFlipLateIdleInput","rejoinFlipLateIdleOther",
+                         "rejoinRowSame","rejoinRowTimeout","rejoinRowToken"):
+                folder=t/case;folder.mkdir()
+                run_source(folder,case,"SourceChecks")
+            for case in ("DoorFrame","DoorFrameLost","DoorFrameTimeout","DoorFrameSoftware",
+                         "DoorTimeout","DoorEarly","DoorStay","DoorBack","DoorFast200",
+                         "DoorFastFocus","DoorFastDelegate","DoorFastSwapped","DoorPause",
+                         "DoorWarm","BootIdle","BootIdleLate","BootIdleLost","DoorTraceParkPassiveRepeat"):
+                folder=t/case;folder.mkdir()
+                run_source(folder,"extraSeed","SourceChecks")
+                run_source(folder,"extra"+case,"SourceChecks")
+            raise SystemExit(0)
         for case in ("singlePassiveLoadReady","singlePassiveLoadPause","singlePassiveLoadTimeout","singlePassiveLoadToken","singlePassiveLoadSwitch","rejoinFlipLateIdleSingle","rejoinFlipLateIdleLocal","rejoinFlipLateIdleOther","rejoinFlipLateIdleInput","singlePassiveRecent","singlePassiveChanged","singlePassiveReplace","singlePassiveStop","singlePassiveDrift","singleRefocusSame","rejoinFlipParked","rejoinFlipTrackedSingle"):
             folder=t/("redraw-"+case);folder.mkdir()
             run_source(folder,case,"SourceChecks")

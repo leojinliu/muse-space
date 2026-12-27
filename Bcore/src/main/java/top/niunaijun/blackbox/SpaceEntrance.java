@@ -66,10 +66,22 @@ final class SpaceEntrance {
         decor = activity.getWindow().getDecorView();
     }
 
-    void show() { show(1600L); }
+    static final long COVER_MS = 3200L;
+    private long deadline;
+    private Runnable frame;
+    private android.view.ViewTreeObserver frameTree;
 
-    void show(long remaining) {
-        if (remaining <= 0 || remaining > 1600L) return;
+    // One absolute budget per guarded entry, even if the callback is replaced
+    // or a matching parked tab subsequently rolls back to the Chat row.
+    void showUntil(long end) {
+        if (deadline != 0L) return;
+        deadline = end;
+        coverPending();
+    }
+
+    void coverPending() {
+        long remaining = deadline - android.os.SystemClock.elapsedRealtime();
+        if (cover != null || remaining <= 0 || remaining > COVER_MS) return;
         try {
             if (closed || activity.isInMultiWindowMode() || activity.isInPictureInPictureMode()) return;
             cover = new Cover();
@@ -82,7 +94,43 @@ final class SpaceEntrance {
 
     boolean covered() { return cover != null; }
 
+    // The visual budget must not extend callback replacement, BEGIN or
+    // early sampling eligibility past the original 1.6 s guard window.
+    boolean withinEntryWindow() {
+        return covered() && android.os.SystemClock.elapsedRealtime() < deadline - COVER_MS + 1600L;
+    }
+
+    // Compose may expose the selected node before painting its content.
+    // Keep the opaque drawable for one submitted frame. A stalled renderer
+    // must never trap the user, even if its callback arrives after a pause.
+    private void afterSelectionFrame() {
+        if (cover == null || closed || frame != null) return;
+        try {
+            frame = new Runnable() {
+                @Override public void run() {
+                    if (frame == this) reveal();
+                }
+            };
+            if (!handler.postDelayed(frame, 100L)) { reveal(); return; }
+            if (decor.isHardwareAccelerated()) {
+                frameTree = decor.getViewTreeObserver();
+                frameTree.registerFrameCommitCallback(frame);
+                decor.invalidate();
+            }
+        } catch (RuntimeException | LinkageError ignored) { reveal(); }
+    }
+
     void reveal() {
+        Runnable pendingFrame = frame;
+        frame = null;
+        if (pendingFrame != null) {
+            handler.removeCallbacks(pendingFrame);
+            try {
+                if (frameTree != null && frameTree.isAlive())
+                    frameTree.unregisterFrameCommitCallback(pendingFrame);
+            } catch (RuntimeException | LinkageError ignored) { }
+            frameTree = null;
+        }
         Cover old = cover;
         if (old == null) return;
         cover = null;
@@ -97,7 +145,14 @@ final class SpaceEntrance {
     boolean armed() { return !closed && dispatcher != null; }
 
     void selected(TabProbe.Landing proof, boolean restored) {
-        reveal();
+        selected(proof, restored, Reveal.NOW);
+    }
+
+    enum Reveal { NOW, AFTER_FRAME, AFTER_STABLE }
+
+    void selected(TabProbe.Landing proof, boolean restored, Reveal when) {
+        if (when == Reveal.AFTER_FRAME) afterSelectionFrame();
+        else if (when == Reveal.NOW) reveal();
         if (closed || proof == null || dispatcher != null) return;
         try {
             if (!current.getAsBoolean()) return;

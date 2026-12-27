@@ -733,8 +733,33 @@ public final class SourceChecks {
                     assert g.window.forwarded==2;
                     android.os.Handler.advance(8000);
                     assert nodes[i].clicks==0 && g.backs.pending==null;
+                }else if(mode.startsWith("extraDoorFrame")){
+                    v.stallFrame=true;
+                    v.hardware=!mode.endsWith("Software");
+                    android.os.Handler.advance(679);
+                    assert nodes[i].clicks==1 && v.overlay.cover!=null;
+                    tabs(g,i,5);
+                    for(int ms=0;g.backs.pending==null && ms<160;ms++)android.os.Handler.advance(1);
+                    assert g.backs.pending!=null && v.overlay.cover!=null && v.layout!=null;
+                    var cb=v.observer.commit;
+                    assert (cb!=null)==v.hardware;
+                    if(mode.endsWith("Lost")){
+                        g.window.callback.onWindowFocusChanged(false);
+                        assert v.overlay.cover==null && v.observer.commit==null;
+                        cb.run();
+                        assert g.backs.pending==null;
+                    }else if(mode.endsWith("Timeout") || !v.hardware){
+                        android.os.Handler.advance(99);
+                        assert v.overlay.cover!=null;
+                        android.os.Handler.advance(2);
+                    }else{
+                        v.observer.unregisterFrameCommitCallback(cb);
+                        cb.run();
+                    }
+                    assert v.overlay.cover==null && v.layout==null && v.observer.commit==null;
+                    assert nodes[i].clicks==1;
                 }else if(mode.endsWith("Timeout")){
-                    android.os.Handler.advance(1590);
+                    android.os.Handler.advance(3190);
                     assert v.overlay.cover!=null;
                     android.os.Handler.advance(20);
                     assert v.overlay.cover==null && v.layout==null && g.backs.pending==null;
@@ -1060,8 +1085,12 @@ public final class SourceChecks {
                     tabs(g,i,5);
                     android.os.Handler.advance(208);
                 }
-                assert g.window.decor.overlay.cover==null;
                 assert (g.backs.pending!=null)==!mode.endsWith("Lost");
+                if(!mode.endsWith("Lost")){
+                    assert g.window.decor.observer.commit!=null || g.window.decor.overlay.cover==null;
+                    android.os.Handler.advance(16);
+                }
+                assert g.window.decor.overlay.cover==null && g.window.decor.observer.commit==null;
                 android.os.Handler.advance(11000);
                 assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==1;
                 assert records.load(host,7,pin.action).getLife().equals(saved.getLife())==mode.endsWith("Lost");
@@ -1542,7 +1571,7 @@ public final class SourceChecks {
         tabs(g,saved?targetIndex:-1,count);
         DualWatch.event(g,1);DualWatch.event(g,2);
         if(saved)android.os.Handler.advance(12000);
-        boolean parked=mode.equals("rejoinFlipParked");
+        boolean parked=mode.equals("rejoinFlipParked") || mode.equals("rejoinFlipRecentParked");
         if(parked){
             assert g.backs.pending!=null;
             g.backs.pending.onBackInvoked();
@@ -1553,7 +1582,7 @@ public final class SourceChecks {
         if(!saved)assert first(pin)!=null;
         if(mode.startsWith("rejoinFlipTracked")) DualWatch.event(g,DualWatch.LOST);
         if(!mode.endsWith("Local"))dropManager(pin,observer);
-        if(flip || cardTest)android.os.Handler.advance(14400000);
+        if(flip || cardTest)android.os.Handler.advance(mode.equals("rejoinFlipRecentParked")?1000:14400000);
         boolean selected=mode.equals("rejoinSelected");
         boolean other=mode.equals("rejoinOther");
         var nodes=tabs(g,selected?0:other?1:-1,other?2:count);
@@ -1680,10 +1709,13 @@ public final class SourceChecks {
             selected=mode.endsWith("Same");
         } else if(flip){
             android.os.Handler.advance(mode.contains("LateIdle")?490:165);
-            if(parked)assert g.backs.pending!=null;
+            if(parked)assert g.backs.pending!=null &&
+                    (g.window.decor.overlay.cover==null)==mode.equals("rejoinFlipRecentParked");
+            else if(mode.contains("LateIdle"))assert g.window.decor.overlay.cover!=null:"premature reveal "+mode+android.util.Log.timeline;
             nodes=tabs(g,mode.endsWith("Other")?1:-1,count);
             android.os.Handler.advance(165);
-            if(parked)assert g.backs.pending==null;
+            if(parked)assert g.backs.pending==null && g.window.decor.overlay.cover!=null;
+            if(mode.contains("LateIdle") && !mode.endsWith("Other"))assert g.window.decor.overlay.cover!=null;
             if(mode.endsWith("Input"))g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
             if(mode.endsWith("Revoke"))pin.enabled=false;
             if(mode.endsWith("Again"))tabs(g,0,count);
@@ -1694,6 +1726,7 @@ public final class SourceChecks {
                 assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0;
                 System.out.println("PASS interrupted warm check "+mode);return;
             }
+            if(mode.contains("LateIdle"))assert g.window.decor.overlay.cover!=null;
             android.os.Handler.advance(mode.contains("LateIdle") ? 200 : 300);
             assert android.view.accessibility.AccessibilityNodeInfo.total==0;
             if(!mode.contains("LateIdle"))assert android.util.Log.timeline.toString().contains("event=warm_recheck "):android.util.Log.timeline;
@@ -1708,12 +1741,14 @@ public final class SourceChecks {
         }
         android.os.Handler.advance(1350);
         assert nodes[targetIndex].clicks==(selected?0:1):android.util.Log.events;
+        if(mode.contains("LateIdle"))assert g.window.decor.overlay.cover!=null:"Chat exposed while switching";
         if(multi){
             nodes=tabs(g,0,3);
             TabChecks.tree(g.window.decor,nodes[2],nodes[0],nodes[1]);
         } else if(!selected)tabs(g,targetIndex,count);
         android.os.Handler.advance(12000);
         assert extra.idle() && records.load(host,7,pin.target.action)!=null;
+        assert g.window.decor.overlay.cover==null && g.window.decor.layout==null;
         if(gap){
             String history=extra.reportForHelp();
             assert history.contains("resume_row_stable"):history;

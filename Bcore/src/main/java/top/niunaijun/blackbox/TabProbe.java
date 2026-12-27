@@ -1034,7 +1034,7 @@ final class TabProbe {
         }
         SpaceEntrance entrance;
         Landing parkedResume;
-        boolean newRoot;
+        boolean newRoot, quickReturn;
         private static final ColdStartGate firstDocument = new ColdStartGate();
         private long settlingSince = -1;
 
@@ -1084,7 +1084,7 @@ final class TabProbe {
             // do one read between it and 400 ms. Never retry the action,
             // displace the 400 ms check or advance an incomplete row.
             if (multi && acted && early == 0 && !positive && !gap && !idleRecheck &&
-                    elapsed <= 160 && entrance != null && entrance.covered()) {
+                    elapsed <= 160 && entrance != null && entrance.withinEntryWindow()) {
                 idleRecheck = true;
                 mark("idle_recheck");
                 schedule(192 - elapsed);
@@ -1545,6 +1545,7 @@ final class TabProbe {
                 rowUntil = Math.min(firstBy,(stage == 1 ? candidateAt : now) + 750L);
                 rowWaiting = true;
                 entrance.clearLanding();
+                entrance.coverPending();
                 positive = false;
                 postFlags = 0;
                 postPage = -1;
@@ -1672,6 +1673,7 @@ final class TabProbe {
                     SystemClock.elapsedRealtime() - candidateAt <= 750L) {
                 warmRecheck = true;
                 entrance.clearLanding();
+                entrance.coverPending();
                 positive = false;
                 postFlags = 0;
                 postPage = -1;
@@ -1724,8 +1726,15 @@ final class TabProbe {
                         newRoot ? "entry_preselected" : "entry_existing");
                 if (initial) mark("back_preselected");
                 if (restored || initial || (stage >= 4 && acted && !entrance.armed()))
-                    entrance.selected(new Landing(p,at,window),restored);
-                else entrance.reveal();
+                    entrance.selected(new Landing(p,at,window),restored,
+                            acted ? SpaceEntrance.Reveal.AFTER_FRAME :
+                            restored && !quickReturn ? SpaceEntrance.Reveal.AFTER_STABLE :
+                            SpaceEntrance.Reveal.NOW);
+                // A recent parked fingerprint unlocks the fast path above. An
+                // unproven warm selection can be the stale pre-reset row.
+                // Use the existing stable checks and commit, never a timer
+                // or an additional click, to release this cover.
+                else if (newRoot || (stage >= 3 && !acted)) entrance.reveal();
             }
             if (!positive && chosen == at) {
                 positive = true;
@@ -1744,7 +1753,7 @@ final class TabProbe {
             if (stage == 1 && checks < 2) { checks++; return; }
             // A warm document can still fall back to Chat after +384 ms.
             // Observe twice more before committing a no-op. A genuine
-            // target stays visible with Back armed throughout. The existing
+            // parked target keeps Back armed throughout. The existing
             // single drift exception still requires four fresh idle reads.
             if (stage == 1 && multi && !newRoot && entrance != null && selected == at &&
                     !acted && !warmRecheck && preselectedReads < 2 &&
