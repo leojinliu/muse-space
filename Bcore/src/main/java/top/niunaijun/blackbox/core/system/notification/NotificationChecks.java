@@ -368,7 +368,9 @@ public final class NotificationChecks {
             gms_bind, gms_release_last, gms_release_shared, release_requested, gms_reply_start,
             bind_messenger_compat, bind_token_request, bind_register, bind_other,
             start_messenger_compat, start_token_request, start_register, start_other,
-            broadcast_messenger_compat, broadcast_token_request, broadcast_register, broadcast_other
+            broadcast_messenger_compat, broadcast_token_request, broadcast_register, broadcast_other,
+            gms_grace_enter, gms_grace_rebind, gms_grace_destroy,
+            receive_other_target, receive_no_target, reply_other_target, reply_no_target
         }
         private static final int CAP = 128, SIZE = 40;
         private static final java.util.concurrent.atomic.AtomicInteger ids = new java.util.concurrent.atomic.AtomicInteger();
@@ -406,11 +408,17 @@ public final class NotificationChecks {
         static void signal(Step s) { appendStep(s,0,-1,-1); }
         public static void outgoing(String action, String target, boolean service) {
             if (providerProcess == 0 || action == null) return;
-            if ("com.facebook.aura".equals(target)) {
-                if ("com.google.android.c2dm.intent.REGISTRATION".equals(action))
-                    signal(service ? Step.gms_reply_start : Step.gms_reply_dispatch);
-                if ("com.google.android.c2dm.intent.RECEIVE".equals(action))
-                    signal(Step.gms_to_muse_dispatch);
+            boolean receive = "com.google.android.c2dm.intent.RECEIVE".equals(action);
+            boolean reply = "com.google.android.c2dm.intent.REGISTRATION".equals(action);
+            if (receive || reply) {
+                if ("com.facebook.aura".equals(target)) {
+                    if (reply) signal(service ? Step.gms_reply_start : Step.gms_reply_dispatch);
+                    if (receive) signal(Step.gms_to_muse_dispatch);
+                } else if (target == null || target.isEmpty()) {
+                    signal(receive ? Step.receive_no_target : Step.reply_no_target);
+                } else {
+                    signal(receive ? Step.receive_other_target : Step.reply_other_target);
+                }
             }
             if (!service && "com.google.android.gtalkservice.intent.GTALK_SERVICE_CONNECTED".equals(action))
                 signal(Step.transport_connected_signal);
@@ -444,7 +452,8 @@ public final class NotificationChecks {
             } catch (RuntimeException | LinkageError ignored) { }
         }
         private static final class Stats {
-            int intoGms, dispatch, app, dynamic, service, replies, returned;
+            int intoGms, dispatch, dispatchOther, dispatchNoTarget, app, dynamic, service, replies, repliesOther, repliesNoTarget, returned;
+            int graceEnter, graceRebind, graceDestroy;
             long refresh, transport;
             boolean connected;
             final int[][] channels = new int[3][4];
@@ -458,6 +467,13 @@ public final class NotificationChecks {
                     case app_dynamic: dynamic++; break;
                     case app_service: service++; break;
                     case gms_reply_dispatch: case gms_reply_start: replies++; break;
+                    case receive_other_target: dispatchOther++; break;
+                    case receive_no_target: dispatchNoTarget++; break;
+                    case reply_other_target: repliesOther++; break;
+                    case reply_no_target: repliesNoTarget++; break;
+                    case gms_grace_enter: graceEnter++; break;
+                    case gms_grace_rebind: graceRebind++; break;
+                    case gms_grace_destroy: graceDestroy++; break;
                     case app_reply: returned++; break;
                     case new_token_event: refresh=Math.max(refresh,time); break;
                     case transport_connected_signal: case transport_disconnected_signal:
@@ -505,14 +521,19 @@ public final class NotificationChecks {
             for (java.util.Map.Entry<Integer,Stats> entry : byProfile.entrySet()) {
                 Stats v=entry.getValue();
                 out.append('\n').append(String.format(java.util.Locale.US,"%06x",entry.getKey()))
-                    .append(" · token present/expiry unknown · last NEW_TOKEN ")
+                    .append(" · token state unknown · last NEW_TOKEN ")
                     .append(v.refresh==0?"unknown":stamp(now,v.refresh,true))
                     .append("\nMCS current/reason unknown · last transport signal ")
                     .append(v.transport==0?"unknown":(v.connected?"connected ":"disconnected ")+stamp(now,v.transport,true))
                     .append("\nRECEIVE callbacks GMS ").append(v.intoGms).append(" · GMS→Muse attempts ").append(v.dispatch)
+                    .append(" (other target ").append(v.dispatchOther).append(" · no target ").append(v.dispatchNoTarget).append(")")
                     .append(" · app receiver ").append(v.app).append(" · dynamic ").append(v.dynamic)
                     .append(" · service starts ").append(v.service)
-                    .append("\nReply intents GMS attempts ").append(v.replies).append(" · app observed ").append(v.returned)
+                    .append("\nReply intents GMS attempts ").append(v.replies)
+                    .append(" (other target ").append(v.repliesOther).append(" · no target ").append(v.repliesNoTarget).append(")")
+                    .append(" · app observed ").append(v.returned)
+                    .append("\nGMS grace enter/rebind/destroy = ").append(v.graceEnter).append('/')
+                    .append(v.graceRebind).append('/').append(v.graceDestroy)
                     .append("\nChannels bind mc/tr/reg/other = ");
                 for (int transport=0; transport<3; transport++) {
                     if (transport > 0) out.append(transport == 1 ? " · start = " : " · broadcast = ");
@@ -606,9 +627,12 @@ public final class NotificationChecks {
             if (event == Client.gms_bind_enter) Registration.signal(Registration.Step.gms_bind);
             if (event == Client.gms_bind_last) Registration.signal(Registration.Step.gms_release_last);
             if (event == Client.gms_bind_shared) Registration.signal(Registration.Step.gms_release_shared);
+            if (event == Client.gms_grace_enter) Registration.signal(Registration.Step.gms_grace_enter);
+            if (event == Client.gms_grace_rebind) Registration.signal(Registration.Step.gms_grace_rebind);
+            if (event == Client.gms_grace_destroy) Registration.signal(Registration.Step.gms_grace_destroy);
         }
         String tag = event.name();
-        boolean provider = tag.startsWith("gms_bind_") || tag.startsWith("gms_filtered_");
+        boolean provider = tag.startsWith("gms_bind_") || tag.startsWith("gms_filtered_") || tag.startsWith("gms_grace_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;

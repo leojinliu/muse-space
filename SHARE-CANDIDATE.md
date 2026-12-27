@@ -1,3 +1,15 @@
+# Muse Space 1.3.59（489）真机候选版
+
+基于 test-1.3.58。只修诊断记录，不改通知行为、Space 逻辑和 grace 时长。沿用原包名、权限、架构和发布签名，覆盖安装保数据。
+
+- GMS grace 事件（gms_grace_enter/rebind/destroy）现在能进日志，Registration 报告新增 grace enter/rebind/destroy 计数。
+- Registration 报告不再写死 token present，改为 token state unknown（仍不记录 token 本身）。
+- GMS 发出的 RECEIVE/REGISTRATION 分发，目标不是 Muse、或没有目标时也计数（other target / no target），只记类别不记内容。
+
+真机请装上后触发一条普通消息（不是 approve），收到没收到都导出一份诊断日志，看 grace 计数、GMS→Muse attempts 的 other/no target、app receiver 是否变化。
+
+## 历史版本
+
 # Muse Space 1.3.58（488）真机候选版
 
 基于 test-1.3.57 的 c67c7d9c0727a5f93af83eb26c55d89c4d40b2f6。沿用原包名、权限、架构和发布签名。现有快捷方式无需重建。

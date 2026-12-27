@@ -413,6 +413,12 @@ public final class NotificationTests {
         NotificationChecks.Registration.outgoing("com.google.android.c2dm.intent.REGISTRATION","com.facebook.aura",false);
         NotificationChecks.Registration.outgoing("com.google.android.c2dm.intent.RECEIVE","com.facebook.aura",false);
         NotificationChecks.Registration.outgoing("com.google.android.c2dm.intent.RECEIVE","other",false);
+        NotificationChecks.Registration.outgoing("com.google.android.c2dm.intent.RECEIVE",null,false);
+        NotificationChecks.Registration.outgoing("com.google.android.c2dm.intent.REGISTRATION","other",false);
+        NotificationChecks.Registration.outgoing("com.google.android.c2dm.intent.REGISTRATION","",true);
+        NotificationChecks.client(NotificationChecks.Client.gms_grace_enter);
+        NotificationChecks.client(NotificationChecks.Client.gms_grace_rebind);
+        NotificationChecks.client(NotificationChecks.Client.gms_grace_destroy);
         NotificationChecks.Registration.outgoing("com.google.android.gtalkservice.intent.GTALK_SERVICE_DISCONNECTED",null,false);
         NotificationChecks.identify("com.facebook.aura",55,"123abc");
         NotificationChecks.delivery("com.google.android.c2dm.intent.RECEIVE",false);
@@ -423,7 +429,10 @@ public final class NotificationTests {
         }
         assert trace.contains("abcdef P52 R1 release_client +113ms connected+72ms") && trace.contains("R2 release_cleanup +72ms"):trace;
         assert trace.contains("last NEW_TOKEN 20") && trace.contains("last transport signal disconnected") &&
-             trace.contains("GMS→Muse attempts 1 · app receiver 1") && trace.contains("GMS attempts 1 · app observed 0"):trace;
+             trace.contains("GMS→Muse attempts 1 (other target 1 · no target 1)") &&
+             trace.contains("GMS attempts 1 (other target 1 · no target 1) · app observed 0") &&
+             trace.contains("GMS grace enter/rebind/destroy = 1/1/1") &&
+             trace.contains("token state unknown") && !trace.contains("token present"):trace;
         assert trace.contains("R2 start_messenger_compat") && trace.contains("R2 broadcast_other") : trace;
         assert trace.contains("Channels bind mc/tr/reg/other = 0/2/0/0 · start = 1/0/0/0 · broadcast = 0/0/0/1") : trace;
         assert !trace.contains("com.facebook");

@@ -20,10 +20,16 @@ assert 'gms_persistent_start_slots_full' in process
 assert 'NotificationChecks.reply(stubRecord.mServiceIntent)' in dispatch
 assert 'NotificationChecks.replySince(callbackAt)' in delegate
 assert 'registration_no_reply_before_release' in delegate
+# Diagnostic blind spots fixed in 1.3.59 must stay fixed.
+assert 'tag.startsWith("gms_grace_")' in checks
+assert 'token state unknown' in checks and 'token present' not in checks
+for step in ('receive_other_target','receive_no_target','reply_other_target','reply_no_target',
+             'gms_grace_enter','gms_grace_rebind','gms_grace_destroy'):
+    assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 488' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.58"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 489' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.59"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -38,4 +44,4 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.58'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.59'" in (root / "build.gradle").read_text()
