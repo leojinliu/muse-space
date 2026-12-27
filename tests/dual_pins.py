@@ -80,6 +80,7 @@ stubs = {
  public boolean isInstalled(String p,int u){return installed && (u==7||u==8);}
 }""",
 "top.niunaijun.blackbox.core.system.ProcessRecord":"""class ProcessRecord {
+ public static class Lock { public boolean block(long ms){return true;} } public Lock initLock=new Lock();
  public int userId,bpid,pid,diagnosticNumber=1; public String museOwner; public String processName="com.facebook.aura";
  public String getPackageName(){return processName;}
  public ThreadDouble bActivityThread=new ThreadDouble();
@@ -107,6 +108,10 @@ stubs = {
  private static final Object mProcessLock=new Object();
  public static final java.util.List<ProcessRecord> mPidsSelfLocked=new java.util.ArrayList<>();
  public static BProcessManagerService get(){return new BProcessManagerService();}
+ public java.util.List<ProcessRecord> getPackageProcessAsUser(String pkg,int user){
+  return mPidsSelfLocked.stream().filter(r -> r.userId==user && pkg.equals(r.getPackageName())).toList();
+ }
+ private java.util.List<ProcessRecord> occupiedSlots(){return new java.util.ArrayList<>(mPidsSelfLocked);}
  public boolean canRecoverMuse(int u,int slot){return free && u==7 && slot==0;}
  public ProcessRecord findProcessRecord(String p,String proc,int u){
   for(ProcessRecord r:mPidsSelfLocked)if(MuseProcesses.isMain(r,u))return r;
@@ -1802,6 +1807,10 @@ class Rewrite {
             raise SystemExit(0)
         if os.environ.get("BACK_ONLY") or not any(os.environ.get(name) for name in
                 ("COVER_ONLY", "BIND_ONLY", "REDRAW_ONLY", "REPAIR_ONLY")):
+            for suffix in ("Normal","Passive","Mismatch","Installed","PassiveAgain","Token","Keyboard","Missing","Other","Stop"):
+                mode="singleLabFirst"+suffix
+                dest=t/mode;dest.mkdir()
+                run_source(dest,mode,"SourceChecks")
             for suffix in ("System","RowRestored","RowEmptyRestored","RowIdle","RowOther","RowIme",
                            "Local","Tap","Reverse","Cancelled","Changed","Keyboard","Pause","Focus"):
                 mode="singleLabCoverBack"+suffix

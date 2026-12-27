@@ -49,7 +49,42 @@ public class BProcessManagerService implements ISystemService {
         return sBProcessManagerService;
     }
 
+    // Guarded by mProcessLock. Keep in-flight GMS records private until
+    // provider initialization AND client attachment have both returned.
+    private static final class GmsStart {
+        final ProcessRecord record;
+        final Thread owner = Thread.currentThread();
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        boolean cancelled;
+        GmsStart(ProcessRecord record) { this.record = record; }
+    }
+    private final List<GmsStart> startingGms = new ArrayList<>();
+
+    private boolean slotReserved(int slot) {
+        for (GmsStart start : startingGms) if (start.record.bpid == slot) return true;
+        return false;
+    }
+
+    private List<ProcessRecord> occupiedSlots() {
+        List<ProcessRecord> all = new ArrayList<>(mPidsSelfLocked);
+        for (GmsStart start : startingGms) all.add(start.record);
+        return all;
+    }
+
+    private void cancelStarts(String pkg, int user) {
+        if (!"com.google.android.gms".equals(pkg)) return;
+        for (GmsStart start : startingGms) {
+            if (user >= 0 && start.record.userId != user) continue;
+            // Keep the slot reserved until the original IPC exits. A late
+            // provider reply cannot be allowed to overwrite a new occupant.
+            start.cancelled = true;
+            start.done.countDown();
+        }
+    }
+
     public ProcessRecord startProcessLocked(String packageName, String processName, int userId, int bpid, int callingPid) {
+        if ("com.google.android.gms".equals(packageName))
+            return startGms(processName, userId, bpid, callingPid, () -> true);
         ApplicationInfo info = BPackageManagerService.get().getApplicationInfo(packageName, 0, userId);
         if (info == null)
             return null;
@@ -64,24 +99,17 @@ public class BProcessManagerService implements ISystemService {
             if (bpid == -1) {
                 app = bProcess.get(processName);
                 if (app != null) {
-                    if (app.initLock != null) {
-                        app.initLock.block();
-                    }
-                    if (app.bActivityThread != null) {
-                        if (app.bActivityThread.asBinder().isBinderAlive()) return app;
-                        onProcessDie(app);
-                    }
+                    // Initialization is serialized by mProcessLock. A reentrant
+                    // lookup cannot wait for the outer call to finish here.
+                    if (app.bActivityThread == null) return null;
+                    if (app.bActivityThread.asBinder().isBinderAlive()) return app;
+                    onProcessDie(app);
                 }
                 bpid = getUsingBPidL();
                 Slog.d(TAG, "init bUid = " + buid + ", bPid = " + bpid);
             }
-            if (bpid == -1) {
-                if ("com.google.android.gms".equals(packageName)) {
-                    if (packageName.equals(processName)) NotificationChecks.record(NotificationChecks.Event.gms_main_start_slots_full, userId);
-                    else if ((packageName + ":persistent").equals(processName)) NotificationChecks.record(NotificationChecks.Event.gms_persistent_start_slots_full, userId);
-                }
-                throw new RuntimeException("No processes available");
-            }
+            if (bpid == -1) throw new RuntimeException("No processes available");
+            if (slotReserved(bpid)) return null;
             app = new ProcessRecord(info, processName);
             app.uid = Process.myUid();
             app.bpid = bpid;
@@ -98,30 +126,122 @@ public class BProcessManagerService implements ISystemService {
                 bProcess.put(processName, app);
                 mProcessMap.put(buid, bProcess);
             }
-            if (!initAppProcessL(app)) {
-                
-                synchronized (mProcessMap) {
-                    MuseProcesses.removeExact(mProcessMap, buid, app);
-                }
-                mPidsSelfLocked.remove(app);
-                app = null;
-            } else {
-                if (app.pid <= 0)
-                    app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
-                if ("com.google.android.gms".equals(packageName)) {
-                    NotificationChecks.process(NotificationChecks.Event.gms_started,userId,app.diagnosticNumber);
-                    NotificationChecks.process(gmsClass(true, app.processName),userId,app.diagnosticNumber);
+            boolean initialized = false;
+            try {
+                initialized = initAppProcessL(app);
+            } finally {
+                // Don't leave a retry waiting on an unfinished record under mProcessLock.
+                if (!initialized) {
+                    synchronized (mProcessMap) {
+                        MuseProcesses.removeExact(mProcessMap, buid, app);
+                    }
+                    mPidsSelfLocked.remove(app);
+                    // Wake registration workers even if the provider never replied.
+                    if (app.initLock != null) app.initLock.open();
                 }
             }
+            if (!initialized) return null;
+            createProc(app);
+            if (app.pid <= 0)
+                app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
         }
         return app;
+    }
+
+    private ProcessRecord startGms(String name, int user, int slot, int caller,
+                                   java.util.function.BooleanSupplier allowed) {
+        if (Thread.holdsLock(mProcessLock) || name == null) return null;
+        String pkg = "com.google.android.gms";
+        ApplicationInfo info = BPackageManagerService.get().getApplicationInfo(pkg, 0, user);
+        if (info == null) return null;
+        int appId = BPackageManagerService.get().getAppId(pkg);
+        if (appId < 0) return null;
+        int key = BUserHandle.getUid(user, appId);
+        GmsStart pending = null;
+        synchronized (mProcessLock) {
+            if (!allowed.getAsBoolean()) return null;
+            ProcessRecord live = findProcessRecord(pkg, name, user);
+            if (live != null) {
+                if (live.bActivityThread != null && live.bActivityThread.asBinder().isBinderAlive())
+                    return slot < 0 || slot == live.bpid ? live : null;
+                onProcessDie(live);
+            }
+            for (GmsStart start : startingGms) {
+                if (start.record.userId == user && name.equals(start.record.processName)) {
+                    if (start.cancelled || start.owner == Thread.currentThread() ||
+                            (slot >= 0 && slot != start.record.bpid)) return null;
+                    pending = start;
+                    break;
+                }
+            }
+            if (pending == null) {
+                if (slot == -1) slot = getUsingBPidL();
+                if (slot == -1) {
+                    if (pkg.equals(name)) NotificationChecks.record(NotificationChecks.Event.gms_main_start_slots_full, user);
+                    else if ((pkg + ":persistent").equals(name))
+                        NotificationChecks.record(NotificationChecks.Event.gms_persistent_start_slots_full, user);
+                    throw new RuntimeException("No processes available");
+                }
+                if (slot < 0 || slot >= ProxyManifest.FREE_COUNT || slotReserved(slot)) return null;
+                for (ProcessRecord r : mPidsSelfLocked) if (r.bpid == slot) return null;
+                ProcessRecord record = new ProcessRecord(info, name);
+                record.uid = Process.myUid();
+                record.bpid = slot;
+                record.buid = appId;
+                record.callingBUid = getBUidByPidOrPackageName(caller, pkg);
+                record.userId = user;
+                pending = new GmsStart(record);
+                startingGms.add(pending);
+            }
+        }
+
+        ProcessRecord app = pending.record;
+        if (pending.owner != Thread.currentThread()) {
+            // Only a duplicate for this exact profile/process may wait.
+            try {
+                if (!pending.done.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) return null;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+            synchronized (mProcessLock) {
+                return !pending.cancelled && allowed.getAsBoolean() && findProcessRecord(pkg,name,user) == app &&
+                        app.bActivityThread != null && app.bActivityThread.asBinder().isBinderAlive() ? app : null;
+            }
+        }
+
+        try {
+            // Both provider.call and getActivityThread can block indefinitely.
+            if (!initAppProcessL(app)) return null;
+            if (app.pid <= 0)
+                app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
+            synchronized (mProcessLock) {
+                if (pending.cancelled || BPackageManagerService.get().getAppId(pkg) != appId ||
+                        !allowed.getAsBoolean() || findProcessRecord(pkg,name,user) != null ||
+                        app.bActivityThread == null || !app.bActivityThread.asBinder().isBinderAlive()) return null;
+                createProc(app);
+                mPidsSelfLocked.add(app);
+                synchronized (mProcessMap) {
+                    mProcessMap.computeIfAbsent(key, ignored -> new HashMap<>()).put(name,app);
+                }
+                NotificationChecks.process(NotificationChecks.Event.gms_started,user,app.diagnosticNumber);
+                NotificationChecks.process(gmsClass(true,name),user,app.diagnosticNumber);
+                return app;
+            }
+        } finally {
+            synchronized (mProcessLock) {
+                startingGms.remove(pending);
+                if (app.initLock != null) app.initLock.open();
+                pending.done.countDown();
+            }
+        }
     }
 
     private int getUsingBPidL() {
         ActivityManager manager = (ActivityManager) BlackBoxCore.getContext().getSystemService(Context.ACTIVITY_SERVICE);
         List<ActivityManager.RunningAppProcessInfo> runningAppProcesses = manager.getRunningAppProcesses();
         Set<Integer> usingPs = new HashSet<>();
-        for (ProcessRecord r : mPidsSelfLocked) usingPs.add(r.bpid);
+        for (ProcessRecord r : occupiedSlots()) usingPs.add(r.bpid);
         for (ActivityManager.RunningAppProcessInfo runningAppProcess : runningAppProcesses) {
             int i = parseBPid(runningAppProcess.processName);
             usingPs.add(i);
@@ -136,14 +256,17 @@ public class BProcessManagerService implements ISystemService {
     }
 
     public void restartAppProcess(String packageName, String processName, int userId) {
+        int callingPid = Binder.getCallingPid();
+        if ("com.google.android.gms".equals(packageName)) {
+            if (findProcessByPid(callingPid) != null) return;
+            int slot = parseBPid(getProcessName(BlackBoxCore.getContext(), callingPid));
+            if (slot >= 0) startGms(processName,userId,slot,callingPid,() -> findProcessByPid(callingPid) == null);
+            return;
+        }
         synchronized (mProcessLock) {
-            int callingUid = Binder.getCallingUid();
-            int callingPid = Binder.getCallingPid();
-            ProcessRecord app = findProcessByPid(callingPid);;
-            if (app == null) {
-                String stubProcessName = getProcessName(BlackBoxCore.getContext(), callingPid);
-                int bpid = parseBPid(stubProcessName);
-                startProcessLocked(packageName, processName, userId, bpid, callingPid);
+            if (findProcessByPid(callingPid) == null) {
+                int slot = parseBPid(getProcessName(BlackBoxCore.getContext(), callingPid));
+                startProcessLocked(packageName, processName, userId, slot, callingPid);
             }
         }
     }
@@ -173,6 +296,7 @@ public class BProcessManagerService implements ISystemService {
         bundle.putInt("_ms_process_number", record.diagnosticNumber);
         bundle.putString("_ms_trace_label", NotificationChecks.profileLabel(record.userId));
         Bundle init = ProviderCall.callSafely(record.getProviderAuthority(), "_Black_|_init_process_", null, bundle);
+        if (init == null) return false;
         IBinder appThread = BundleCompat.getBinder(init, "_Black_|_client_");
         if (appThread == null || !appThread.isBinderAlive()) {
             return false;
@@ -181,10 +305,7 @@ public class BProcessManagerService implements ISystemService {
         // initLock. Never take a PID from guest data. Retry once after attach
         // if Android's process snapshot has not caught up yet.
         record.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(record.bpid));
-        if (!attachClientL(record, appThread)) return false;
-
-        createProc(record);
-        return true;
+        return attachClientL(record, appThread);
     }
 
     private boolean attachClientL(final ProcessRecord app, final IBinder appThread) {
@@ -271,6 +392,7 @@ public class BProcessManagerService implements ISystemService {
 
     public void killAllByPackageName(String packageName) {
         synchronized (mProcessLock) {
+            cancelStarts(packageName, -1);
             synchronized (mPidsSelfLocked) {
                 List<ProcessRecord> tmp = new ArrayList<>(mPidsSelfLocked);
                 int appId = BPackageManagerService.get().getAppId(packageName);
@@ -293,6 +415,7 @@ public class BProcessManagerService implements ISystemService {
 
     public void killPackageAsUser(String packageName, int userId) {
         synchronized (mProcessLock) {
+            cancelStarts(packageName, userId);
             int buid = BUserHandle.getUid(userId, BPackageManagerService.get().getAppId(packageName));
             Map<String, ProcessRecord> process;
             synchronized (mProcessMap) {
@@ -333,15 +456,13 @@ public class BProcessManagerService implements ISystemService {
     }
 
     boolean prepareTokenProcess(ProcessRecord main, String name) {
-        synchronized (mProcessLock) {
-            int user = main.userId;
-            String pkg = "com.google.android.gms";
-            if (main.pid <= 0 || main.pid != Binder.getCallingPid() || !ownsMuse(main,user) ||
-                    !DaemonService.holds(main) || !PushReceiver.providerForCaller(user)) return false;
-            ProcessRecord target = startProcessLocked(pkg,name,user,-1,main.pid);
-            return PushReceiver.alive(target) && target.userId == user &&
-                    pkg.equals(target.getPackageName()) && name.equals(target.processName);
-        }
+        int user = main.userId;
+        int caller = Binder.getCallingPid();
+        ProcessRecord target = startGms(name,user,-1,caller,() ->
+                main.pid > 0 && main.pid == caller && ownsMuse(main,user) &&
+                DaemonService.holds(main) && PushReceiver.providerForCaller(user));
+        return PushReceiver.alive(target) && target.userId == user &&
+                "com.google.android.gms".equals(target.getPackageName()) && name.equals(target.processName);
     }
 
     boolean preparePushProcess(ProcessRecord sender, ProcessRecord main, String name) {
@@ -366,7 +487,7 @@ public class BProcessManagerService implements ISystemService {
             if (old != null) {
                 return scope.equals(old.museOwner) && ownsMuse(old, user) ? new MuseProcesses.Target(old, false) : null;
             }
-            int slot = MuseProcesses.vacant(user, mPidsSelfLocked, MuseProcesses.snapshot());
+            int slot = MuseProcesses.vacant(user, occupiedSlots(), MuseProcesses.snapshot());
             if (slot < 0 || !MuseProcesses.installed(user, scope)) return null;
             Log.i("MuseAudit", "event=keep_cold_start");
             ProcessRecord fresh = startProcessLocked(pkg, pkg, user, slot, -1);
@@ -386,6 +507,7 @@ public class BProcessManagerService implements ISystemService {
     // Do not authorize a recovery if a proxy process has been reassigned to another guest.
     boolean canRecoverMuse(int userId, int bpid) {
         synchronized (mProcessLock) {
+            if (slotReserved(bpid)) return false;
             for (ProcessRecord p : mPidsSelfLocked) {
                 boolean same = userId == p.userId && "com.facebook.aura".equals(p.getPackageName())
                         && "com.facebook.aura".equals(p.processName);

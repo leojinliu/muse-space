@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox;
 
 import android.app.Activity;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
 import android.os.*;
 import android.view.Display;
@@ -1041,7 +1042,7 @@ final class TabProbe {
             return decor.isLayoutRequested() || !decor.isLaidOut() || decor.isInLayout();
         }
         SpaceEntrance entrance;
-        Landing parkedResume;
+        Landing parkedResume, resumeCandidate;
         boolean newRoot, quickReturn;
         private static final ColdStartGate firstDocument = new ColdStartGate();
         private long settlingSince = -1;
@@ -1733,7 +1734,12 @@ final class TabProbe {
                 if (stage == 0) mark(restored ? "entry_parked" :
                         newRoot ? "entry_preselected" : "entry_existing");
                 if (initial) mark("back_preselected");
-                if (restored || initial || (stage >= 4 && acted && !entrance.armed()))
+                // A passive mismatch discarded Back. Re-establish it only after
+                // a new authenticated commit and a full stable root comparison.
+                boolean reconfirmed = stage == 3 && !newRoot && !acted && selected == at &&
+                        resumeCandidate != null && p.pages == 1 && resumeCandidate.sameRoot(p,window,at) &&
+                        ready() && entrance.keyboardHidden();
+                if (restored || initial || reconfirmed || (stage >= 4 && acted && !entrance.armed()))
                     entrance.selected(new Landing(p,at,window),restored,
                             acted ? SpaceEntrance.Reveal.AFTER_FRAME :
                             restored && !quickReturn ? SpaceEntrance.Reveal.AFTER_STABLE :
@@ -1743,6 +1749,7 @@ final class TabProbe {
                 // Use the existing stable checks and commit, never a timer
                 // or an additional click, to release this cover.
                 else if (newRoot || (stage >= 3 && !acted)) entrance.reveal();
+                if (reconfirmed && entrance.armed()) NotificationChecks.client(Client.back_resume_reverified);
             }
             if (!positive && chosen == at) {
                 positive = true;

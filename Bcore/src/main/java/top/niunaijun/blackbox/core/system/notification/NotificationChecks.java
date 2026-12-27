@@ -362,7 +362,8 @@ public final class NotificationChecks {
         // 1.3.60 probes. Append only.
         gms_grace_cancel_start, gms_grace_cancel_stop, gms_grace_cancel_replaced,
         gms_grace_skip_record, gms_grace_skip_started, gms_grace_skip_connected,
-        gms_conn_cb_ok, gms_conn_cb_fail
+        gms_conn_cb_ok, gms_conn_cb_fail,
+        back_resume_candidate, back_resume_reverified
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.

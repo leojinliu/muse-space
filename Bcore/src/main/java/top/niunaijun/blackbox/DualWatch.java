@@ -222,6 +222,9 @@ public final class DualWatch {
     // A new intent invalidates navigation. Keep only the previous landing
     // fingerprint for a single independent Back check on this same Activity.
     private TabProbe.Landing interruptedLanding;
+    // Only for comparison on a subsequent explicit document commit. Never
+    // expose this to passive Back, quick return or navigation decisions.
+    private TabProbe.Landing resumeCandidate;
 
     // Attach only on the specifically challenged resume. Never read coordinates,
     // key values or text. Only a gesture started on the opaque cover is
@@ -703,6 +706,11 @@ public final class DualWatch {
                             if (android.os.SystemClock.elapsedRealtime() + delay < retryUntil &&
                                     probe.postDelayed(this,delay)) return;
                         }
+                        if (passive && !refocusing && result != TabProbe.Landing.Result.SAME &&
+                                current() && !waiting && old.parkedResume.hadPage) {
+                            resumeCandidate = old.parkedResume;
+                            NotificationChecks.client(Client.back_resume_candidate);
+                        }
                         if (result == TabProbe.Landing.Result.SAME && current() && !waiting &&
                                 activity.hasWindowFocus() && old.initialDecor.hasWindowFocus() &&
                                 (redraws == 0 || android.os.SystemClock.elapsedRealtime() < retryUntil)) {
@@ -1069,6 +1077,7 @@ public final class DualWatch {
                 w.epoch++;
                 w.endSeries();
                 w.pendingDesktop = w.repairTicket = w.resume = null;
+                w.resumeCandidate = null;
                 w.interruptedLanding = w.parked;
                 w.parked = null;
                 w.report(id, INTERRUPTED);
@@ -1137,6 +1146,8 @@ public final class DualWatch {
             boolean passiveResume = phase == RESUMED && w.stopped && w.guard == null &&
                     next == null && repair == null && !w.measureResume && !awaitAttach;
             TabProbe.Landing previous = w.parked != null ? w.parked : w.interruptedLanding;
+            if (phase == LOST || previous != null)
+                w.resumeCandidate = null;
             w.interruptedLanding = null;
             if (phase != STOPPED) w.parked = null;
             w.stopped = phase == STOPPED;
@@ -1374,6 +1385,10 @@ public final class DualWatch {
                 coldRun.invalidReason = invalid;
                 coldRun.entrance = g.entrance;
                 coldRun.parkedResume = g.parkedResume;
+                if (!g.newRoot && g.entrance != null && g.parkedResume == null &&
+                        resumeCandidate != null && resumeCandidate.token == g.initialToken)
+                    coldRun.resumeCandidate = resumeCandidate;
+                resumeCandidate = null;
                 coldRun.newRoot = g.newRoot;
                 // Freshness affects the display only, never the authority to
                 // select a tab or claim Back. Include time asleep.

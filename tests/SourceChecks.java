@@ -2175,6 +2175,29 @@ public final class SourceChecks {
             g.backs.pending.onBackInvoked();
             assert g.parked==1;
             DualWatch.paused(g);DualWatch.event(g,3);
+            var resumedTarget=MarkChecks.item(tags[0],true);
+            if(mode.startsWith("singleLabFirst")){
+                android.os.Handler.advance(11023);
+                if(!mode.endsWith("Normal")){
+                    if(!mode.endsWith("Passive"))TabChecks.tree(g.window.decor,MarkChecks.item(tags[0],false));
+                    DualWatch.event(g,2); DualWatch.afterResume(g);
+                    android.os.Handler.advance(4300);
+                    assert (g.backs.pending!=null)==mode.endsWith("Passive");
+                    DualWatch.paused(g);DualWatch.event(g,3);
+                    TabChecks.tree(g.window.decor,MarkChecks.page(),resumedTarget);
+                    if(mode.endsWith("PassiveAgain")){
+                        DualWatch.event(g,2); DualWatch.afterResume(g);
+                        android.os.Handler.advance(1000);
+                        assert g.backs.pending==null;
+                        DualWatch.paused(g);DualWatch.event(g,3);
+                    }
+                }
+                android.os.Handler.advance(418000);
+                if(mode.endsWith("Token"))g.window.decor.token=new android.os.Binder();
+                if(mode.endsWith("Keyboard"))android.view.WindowInsets.ime=true;
+                if(mode.endsWith("Missing"))TabChecks.tree(g.window.decor,resumedTarget);
+                if(mode.endsWith("Other"))TabChecks.tree(g.window.decor,MarkChecks.page(),MarkChecks.item("other-tab",true));
+            }
             android.os.Handler.advance(mode.startsWith("singleLabCoverBack")?40000:295);
             assert start(p.target).finished && am.moved.equals(List.of(g.task));
             var current=MarkChecks.item(tags[0],false);
@@ -2213,6 +2236,28 @@ public final class SourceChecks {
                     System.out.println("PASS stopped before focus "+mode);return;
                 }
                 onFocus=true;
+            }
+            if(mode.startsWith("singleLabFirst")){
+                boolean recover=mode.endsWith("Mismatch") || mode.endsWith("Installed") ||
+                        mode.endsWith("PassiveAgain");
+                android.os.Handler.advance(165);
+                if(recover)assert g.backs.pending==null : "armed before commit";
+                if(mode.endsWith("Stop")){DualWatch.paused(g);DualWatch.event(g,3);}
+                android.os.Handler.advance(1412);
+                var back=g.backs.pending;
+                boolean expected=recover || mode.endsWith("Normal") || mode.endsWith("Passive");
+                assert (back!=null)==expected :mode+" "+extra.reportForHelp();
+                if(expected){
+                    assert g.window.decor.overlay.cover==null;
+                    g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
+                    assert extra.reportForHelp().contains("target_seen_before_input"):extra.reportForHelp();
+                    back.onBackInvoked();
+                    back.onBackInvoked();
+                }
+                assert g.parked==(expected?2:1) && g.nativeBack==0;
+                assert card.removals==0 && Activity.launched.size()==1 && resumedTarget.clicks==0 && wanted.clicks==1;
+                System.out.println("PASS "+mode);
+                return;
             }
             if(mode.startsWith("singleLabCoverBack")){
                 // A parked document has a valid callback before its cover lifts.

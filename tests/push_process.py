@@ -139,6 +139,11 @@ public class Replay {
   void removeProc(ProcessRecord p){removed++;}
   void onNotificationProcessExit(ProcessRecord p){dead++;}
   boolean ownsMuse(ProcessRecord p,int u){return p==main&&p.alive&&findProcessRecord(pkg,pkg,u)==p;}
+  ProcessRecord startGms(String name,int u,int slot,int caller,java.util.function.BooleanSupplier allowed){
+   assert !Thread.holdsLock(mProcessLock);
+   synchronized(mProcessLock){if(!allowed.getAsBoolean())return null;}
+   return startProcessLocked(gms,name,u,slot,caller);
+  }
   ProcessRecord startProcessLocked(String pkg,String name,int u,int slot,int caller){
    starts++;ProcessRecord p=new ProcessRecord(name,u,12);add(p);return p;
   }
