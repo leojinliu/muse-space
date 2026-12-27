@@ -518,6 +518,30 @@ internal object SpaceSessions {
         return SessionRecovery.InProcess(saved,b.process as IBinder,b.instance as IBinder,b.task,b.key,true,carry)
     }
 
+    // The volatile relay can disappear before the guest. A fresh reply channel
+    // belongs to a single lookup and cannot transfer a ticket across taps.
+    @RequiresApi(34)
+    private suspend fun locateRoot(host: Context, saved: SessionRecovery,
+        detail: (String) -> Unit): Bundle? {
+        val answer = CompletableDeferred<Pair<Int,Bundle>>()
+        val mailbox = Messenger(Handler(Looper.getMainLooper()) { msg ->
+            if (!answer.isCompleted && msg.arg2 == saved.user)
+                answer.complete(msg.arg1 to if (msg.what == DualWatch.CONFIRMED) Bundle(msg.data) else Bundle())
+            true
+        })
+        try {
+            val candidates = withContext(Dispatchers.IO) {
+                try { saved.locate(mailbox.binder) } catch (_: Exception) { null }
+            }
+            if (candidates == null) { detail("root_service_missing"); return null }
+            val result = withTimeoutOrNull(650) { answer.await() }
+            if (result == null) { detail("root_lookup_timeout"); return null }
+            val row = saved.contact(host,candidates,result.first,result.second)
+            detail(if (row == null) "root_no_match" else "root_found")
+            return row
+        } finally { answer.cancel() }
+    }
+
     // The service only hands off a session after its former observer died.
     // The guest must acknowledge the replacement and original document key.
     suspend fun resume(host: DualEntryActivity, source: String, user: Int, ready: () -> Boolean): Boolean {
@@ -538,14 +562,32 @@ internal object SpaceSessions {
         }
         val rejoin = current == null
         val s = current ?: run {
-            val old = withContext(Dispatchers.IO) { DualRelay.read(CHANNEL,user,source) }
-            if (old == null) {
-                if (Build.VERSION.SDK_INT < 34) return false
-                val saved = try { SessionRecovery.load(host,user,source) } catch (_: Exception) {
+            val link = withContext(Dispatchers.IO) { DualRelay.read(CHANNEL,user,source) }
+            val record = if (link == null && Build.VERSION.SDK_INT >= 34) {
+                try { SessionRecovery.load(host,user,source) } catch (_: Exception) {
                     detail("record_unreadable")
                     hint(host,"Shortcut record unavailable. Choose Reset shortcut in Muse Space.")
                     return true
-                } ?: FirstPage.find(host,user,source) ?: return false
+                }
+            } else null
+            fun waiting() = ready() && idle() && sessions[source] == null
+            val old = if (link == null && Build.VERSION.SDK_INT >= 34 && record != null &&
+                    exits[source] == null && waiting() && record.held(host)) {
+                detail("root_lookup")
+                val direct = locateRoot(host,record,::detail)
+                if (!waiting()) return true
+                // A handoff may have become visible while the guest replied.
+                val late = withContext(Dispatchers.IO) { DualRelay.read(CHANNEL,user,source) }
+                if (!waiting()) return true
+                if (late != null) detail("relay_recovered")
+                late ?: direct?.also {
+                    if (!record.held(host)) return true
+                    it.putInt("directRoot",1)
+                }
+            } else link
+            if (old == null) {
+                if (Build.VERSION.SDK_INT < 34) return false
+                val saved = record ?: FirstPage.find(host,user,source) ?: return false
                 detail(if (saved is SessionRecovery) "stored_record" else "first_pin")
                 var next: PageGrant = saved
                 var verified = saved.valid(host)
@@ -567,9 +609,10 @@ internal object SpaceSessions {
                 }
                 if (!ready()) return true
                 if (!verified) {
-                    note(if (saved is SessionRecovery && DualLife.inspect(host,saved.life) == DualLife.State.HELD)
-                        "previous_guest_live" else "previous_unverified")
-                    hint(host,"Could not verify the previous task. Try again or choose Reset shortcut in Muse Space.")
+                    val held = saved is SessionRecovery && DualLife.inspect(host,saved.life) == DualLife.State.HELD
+                    note(if (held) "previous_guest_live" else "previous_unverified")
+                    hint(host,if (held) "暂时无法确认原任务。请从最近任务返回，或稍后再试。无需重置快捷方式。"
+                        else "Could not verify the previous task. Try again or choose Reset shortcut in Muse Space.")
                     return true
                 }
                 if (next is SessionRecovery.InProcess) {
@@ -592,6 +635,13 @@ internal object SpaceSessions {
                 it.proxy = proxy
                 it.endedLink = old.getInt("endedOnly",0) == 1
                 check(it.state.recover(old.getInt("task",-1),old.getBinder("process"),old.getBinder("instance"),null))
+                if (Build.VERSION.SDK_INT >= 34 && old.getInt("directRoot",0) == 1) {
+                    val root = record ?: return true
+                    val binding = DualBinding(CHANNEL,it.state,key,proxy,null)
+                    if (!root.matches(binding) || !root.held(host)) return true
+                    it.interrupted = true // Never degrade to resume-only on a discovered contact.
+                    detail("direct_session")
+                }
                 if (Build.VERSION.SDK_INT >= 34 && (old.getString("handoffLife") != null ||
                         old.getByteArray("handoffTag") != null)) {
                     val binding = DualBinding(CHANNEL,it.state,key,proxy,null)
@@ -932,6 +982,8 @@ private object ShortcutHistory {
         "selection_lt100", "selection_lt500", "selection_lt1800", "selection_later",
         "selection_settle", "selection_paused", "stop_retry", "stop_refused",
         "cold_settling", "cold_recheck", "selection_pending", "selection_returned",
+        "root_lookup", "root_service_missing", "root_no_match", "root_lookup_timeout",
+        "root_found", "relay_recovered", "direct_session",
         "guest_died", "root_binder_died", "dead_session", "local_session", "relay_session", "stored_record", "first_pin", "pin_setup", "observe_begin",
         "prepare_task", "prepare_rejected", "start_activity", "start_failed", "page_check",
         "target_seen_before_input", "bring_front", "restore_failed", "wait_stop", "record_unreadable",

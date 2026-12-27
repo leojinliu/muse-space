@@ -1076,6 +1076,19 @@ public class BActivityThread extends IBActivityThread.Stub {
 
 
     @Override
+    public void locateSpaceRoot(IBinder owner, int userId, int task, String life, byte[] document, IBinder reply) {
+        // Calling UID is virtualized here. Authenticate the service's exact
+        // ProcessRecord installed at initProcess, including after a rebind.
+        AppConfig config = getAppConfig();
+        if (config == null || owner == null || config.token != owner || config.userId != userId ||
+                reply == null || document == null || document.length != 32) return;
+        mH.post(() -> {
+            if (getAppConfig() == config && owner.isBinderAlive())
+                top.niunaijun.blackbox.DualWatch.locateSpaceRoot(userId, task, life, document, reply);
+        });
+    }
+
+    @Override
     public IBinder getActivityThread() {
         return BRActivityThread.get(BlackBoxCore.mainThread()).getApplicationThread();
     }

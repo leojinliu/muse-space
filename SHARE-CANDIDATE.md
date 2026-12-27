@@ -1,3 +1,26 @@
+# Muse Space 1.3.58（488）真机候选版
+
+基于 test-1.3.57 的 c67c7d9c0727a5f93af83eb26c55d89c4d40b2f6。沿用原包名、权限、架构和发布签名。现有快捷方式无需重建。
+
+从 Space 桌面快捷方式进入后，如果系统返回时标签栏暂时缺失，或原标签仍选中但页面标记暂缺，持有输入监听的窗口会等待 48 毫秒再核对一次。复查超过 120 毫秒不再执行。只有原窗口及同一 Space 的根页核验通过，才将任务移到后台。已明确切页时保留应用内返回。新触摸、失焦、键盘弹出或暂停时避免重放旧手势。
+
+如果管理进程被回收，且服务中也找不到原任务的交接记录，点击原图标会尝试联系原分身。仅在已签名的绑定记录、进程、任务和文档一致，原观察者失效，且原根页面确认已停止时才恢复。若页面明确结束，还要通过独立的结束核验并确认旧任务已移除，才按原绑定重建。进程仍在但凭据不足时保留图标，不自动选择其他会话，不重启分身。
+
+真机请先保留原桌面图标。重启手机后先打开第一个 Space，再依次打开同分身其他 Space，返回桌面后点回第一个。也请测试放置一段时间后再次打开。出现异常时请核对 Shortcuts 中的 root_lookup、root_found、direct_session、relay_recovered 和后续结果。root_found 只表示找到候选任务。root_service_missing、root_no_match、root_lookup_timeout 分别表示没有取得服务响应信息、凭据或页面状态不匹配、原分身未及时回应。无需先重置图标。
+
+在完成 release 构建后运行以下检查。
+
+```sh
+python3 tests/check_candidate.py
+SOURCE_ONLY=1 ROOT_ONLY=1 python3 tests/dual_pins.py
+SOURCE_ONLY=1 BACK_ONLY=1 python3 tests/dual_pins.py
+SOURCE_ONLY=1 COVER_ONLY=1 python3 tests/dual_pins.py
+```
+
+真机请从桌面连续打开机器人 Space 并从左边缘右滑，再试一次闲置后重进。确认能回桌面，键盘和详情页保留正常返回。若仍退到 Main Chat，请保留当时 Back checks 和 Shortcuts 的时间段。back_retry_loading 表示安排了一次复查，back_retry_cancelled 表示取消。back_parked 表示已移到后台。
+
+## 历史版本
+
 # Muse Space 1.3.57（487）真机候选版
 
 基于 test-1.3.55 的 dc233675455154739357b110c6e66a0afccb2700，整合 Codex 1.3.56 补丁与 1.3.55 的 GMS 注册 grace 修补。沿用 com.local.musespace、arm64-v8a 和原发布签名。无需重建快捷方式。

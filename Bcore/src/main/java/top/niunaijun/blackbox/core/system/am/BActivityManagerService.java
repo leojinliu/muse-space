@@ -117,6 +117,27 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
         return dualRelay.get(slot, userId, icon);
     }
 
+    // Private lookup only. Never allocate a process, create a task or hand out a
+    // generic thread Binder. The guest replies directly to a fresh one-shot mailbox.
+    @Override
+    public Bundle locateSpaceRoot(int userId, int task, String life, byte[] document, IBinder reply)
+            throws RemoteException {
+        if (!dualManager() || android.os.Build.VERSION.SDK_INT < 34 || userId < 0 || task < 0 ||
+                life == null || life.length() != 36 || document == null || document.length != 32 ||
+                reply == null || !reply.isBinderAlive()) return null;
+        final String pkg = "com.facebook.aura";
+        ProcessRecord app = BProcessManagerService.get().findProcessRecord(pkg, pkg, userId);
+        if (app == null || app.userId != userId || !pkg.equals(app.getPackageName()) ||
+                app.bpid < 0 || app.bActivityThread == null) return null;
+        Bundle proxies = new Bundle();
+        proxies.putParcelable("normal", new ComponentName(BlackBoxCore.getHostPkg(),
+                top.niunaijun.blackbox.proxy.ProxyManifest.getProxyActivity(app.bpid)));
+        proxies.putParcelable("transparent", new ComponentName(BlackBoxCore.getHostPkg(),
+                top.niunaijun.blackbox.proxy.ProxyManifest.TransparentProxyActivity(app.bpid)));
+        app.bActivityThread.locateSpaceRoot(app, userId, task, life, document, reply);
+        return proxies;
+    }
+
     @Override
     public int dualKeepAlive(int userId, String scope, int operation) {
         if (!dualManager() || userId < 0) return top.niunaijun.blackbox.DualPause.REJECTED;

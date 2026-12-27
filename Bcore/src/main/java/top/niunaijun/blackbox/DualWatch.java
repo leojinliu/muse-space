@@ -249,7 +249,7 @@ public final class DualWatch {
             parkedResume = parked;
             unfocusedAtInstall = !a.hasWindowFocus() && !initialDecor.hasWindowFocus();
             int task = a.getTaskId(), user = BActivityThread.getUserId();
-            entrance = new SpaceEntrance(a,probe,() ->
+            entrance = new SpaceEntrance(a,probe,true,() ->
                     (guard == this || landingGuard == this) && sameWindow(a) && installed() &&
                     resumed && resume == ticket && owner.get() == a && active.get(task) == DualWatch.this &&
                     SpaceTrace.shortcuts() && user == BActivityThread.getUserId() &&
@@ -626,7 +626,7 @@ public final class DualWatch {
             task = id;
             user = profile;
             tree = g.initialDecor.getViewTreeObserver();
-            door = new SpaceEntrance(a,probe,this::current, proof -> {
+            door = new SpaceEntrance(a,probe,false,this::current, proof -> {
                 if (backOnly == this) {
                     parked = proof;
                     close();
@@ -933,6 +933,44 @@ public final class DualWatch {
     private int finishedTask = -1;
     private String finishedLife;
 
+    // Keep a bounded set of witnessed finishes across launcher death. No
+    // activity or view is retained here. A new owner of the task id retires it.
+    private static final java.util.LinkedHashMap<Integer,DualWatch> closedRoots =
+            new java.util.LinkedHashMap<>();
+
+    private void rememberFinish(int task) {
+        if (finishedLife == null || document == null || !document.startsWith("ms-space-")) return;
+        closedRoots.put(task,this);
+        if (closedRoots.size() > 8) closedRoots.remove(closedRoots.keySet().iterator().next());
+    }
+
+    // Main looper. This is discovery only; CHECK must still prove stop or exit.
+    public static void locateSpaceRoot(int user, int task, String life, byte[] digest, IBinder reply) {
+        try {
+            Message result = Message.obtain(null, LOST, task, user);
+            if (SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 34 &&
+                    user == BActivityThread.getUserId() && "com.facebook.aura".equals(BActivityThread.getAppPackageName()) &&
+                    life != null && life.equals(DualLife.current()) && digest != null && digest.length == 32) {
+                DualWatch w = active.get(task);
+                boolean closed = w == null;
+                if (closed) w = closedRoots.get(task);
+                if (w != null && w.document != null && w.document.startsWith("ms-space-") &&
+                        java.security.MessageDigest.isEqual(digest, java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(w.document.getBytes(java.nio.charset.StandardCharsets.UTF_8))) &&
+                        (closed ? w.finishedTask == task && life.equals(w.finishedLife) :
+                                w.stopped && !w.starting && !w.resumed)) {
+                    IBinder prior = w.host.getBinder();
+                    if (!prior.isBinderAlive() || !prior.pingBinder()) {
+                        result = w.message(task, CONFIRMED);
+                        result.getData().putString("key", w.document);
+                        if (closed) result.getData().putInt("endedOnly",1);
+                    }
+                }
+            }
+            new Messenger(reply).send(result);
+        } catch (Exception | LinkageError ignored) { /* new tap required */ }
+    }
+
     private DualWatch(IBinder observer, String document) {
         host = new Messenger(observer);
         this.document = document;
@@ -951,6 +989,7 @@ public final class DualWatch {
                 Log.i("MuseDual", "event=claim_failed");
                 return;
             }
+            closedRoots.remove(taskId);
             DualWatch fresh = new DualWatch(observer, document);
             fresh.armFirst = watchFirstResume && android.os.Build.VERSION.SDK_INT >= 34;
             DualWatch old = active.put(taskId, fresh);
@@ -1100,6 +1139,7 @@ public final class DualWatch {
             if (ending && phase == LOST && android.os.Build.VERSION.SDK_INT >= 34) {
                 w.finishedTask = id;
                 w.finishedLife = DualLife.current();
+                w.rememberFinish(id);
             }
             if (w.host.getBinder().isBinderAlive()) {
                 if (ending && phase == LOST) {
@@ -1463,6 +1503,7 @@ public final class DualWatch {
                     if (missedFinish) {
                         finishedLife = DualLife.current();
                         finishedTask = id;
+                        rememberFinish(id);
                         active.remove(id);
                         endSeries();
                     }

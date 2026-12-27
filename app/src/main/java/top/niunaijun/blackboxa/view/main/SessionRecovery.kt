@@ -73,6 +73,38 @@ internal class SessionRecovery private constructor(override val user: Int, overr
     fun matches(b: DualBinding) = b.index == 2 && b.user == user &&
         identifies(b.task,b.key,b.proxy as android.content.ComponentName)
 
+    // Discover only the exact signed predecessor. Never treat a process lock,
+    // a task number, or a reply by itself as permission to navigate.
+    fun held(app: Context) = count(app) == boot && owner(user) == scope &&
+        safe(app,user,source) && DualLife.inspect(app,life) == DualLife.State.HELD &&
+        load(app,user,source)?.bytes()?.contentEquals(bytes()) == true
+
+    fun locate(reply: IBinder): Bundle? = top.niunaijun.blackbox.BlackBoxCore
+        .getBActivityManager().service?.locateSpaceRoot(user,task,life,document.copyOf(),reply)
+
+    @Suppress("DEPRECATION")
+    fun contact(app: Context, candidates: Bundle, id: Int, result: Bundle): Bundle? {
+        val key = result.getString("key") ?: return null
+        val component = listOfNotNull(candidates.getParcelable<android.content.ComponentName>("normal"),
+            candidates.getParcelable<android.content.ComponentName>("transparent")).singleOrNull {
+                it.packageName == app.packageName && identifies(id,key,it)
+            } ?: return null
+        if (!held(app)) return null
+        val process = result.getBinder("process") ?: return null
+        val instance = result.getBinder("instance") ?: return null
+        if (!process.isBinderAlive || !instance.isBinderAlive) return null
+        return Bundle().apply {
+            putString("icon",source)
+            putInt("user",user)
+            putInt("task",id)
+            putString("key",key)
+            putParcelable("proxy",component)
+            putBinder("process",process)
+            putBinder("instance",instance)
+            if (result.getInt("endedOnly",0) == 1) putInt("endedOnly",1)
+        }
+    }
+
     // This branch is deliberately separate from valid(): no general exception
     // to the cold-start process-death requirement. Never persisted or exported.
     class InProcess(val saved: SessionRecovery, val process: IBinder, private val instance: IBinder,

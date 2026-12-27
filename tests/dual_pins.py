@@ -948,6 +948,7 @@ stubs = {
  android.content.Intent prepareDualTask(int user,android.os.IBinder observer);
  android.os.IBinder claimDualTask(int task,android.os.IBinder observer);
  boolean setDualLink(int i,int u,String id,android.os.Bundle data);
+ android.os.Bundle locateSpaceRoot(int user,int task,String life,byte[] document,android.os.IBinder reply);
  android.os.Bundle getDualLink(int i,int u,String id);
  int dualKeepAlive(int u,String owner,int op);
 }""",
@@ -999,6 +1000,18 @@ stubs = {
   return top.niunaijun.blackbox.core.system.DaemonService.control(u,owner,op,server);
  }
  public boolean setDualLink(int i,int u,String id,android.os.Bundle data){return server.set(i,u,id,data);}
+ public static String lookupFault="";
+ public static int lookupsRoot;
+ public android.os.Bundle locateSpaceRoot(int user,int task,String life,byte[] document,android.os.IBinder reply){
+  lookupsRoot++;
+  if(lookupFault.equals("Offline"))return null;
+  if(lookupFault.equals("Late")){stale=false;return null;}
+  if(lookupFault.equals("Life"))life=java.util.UUID.randomUUID().toString();
+  if(lookupFault.equals("Digest"))document[0]^=1;
+  if(lookupFault.equals("User"))user++;
+  if(lookupFault.equals("Task"))task++;
+  return new LookupBridge(lookupFault).locateSpaceRoot(user,task,life,document,reply);
+ }
  public static int relayFault,relayReads;
  public android.os.Bundle getDualLink(int i,int u,String id){
   if(stale)throw new IllegalStateException();
@@ -1619,6 +1632,50 @@ with TemporaryDirectory() as tmp:
     for name,src in stubs.items():
         parent,cls=name.rsplit(".",1)
         (t/(cls+".java")).write_text(f"package {parent}; public {src}")
+    # Exercise the two production AIDL method bodies, including ProcessRecord
+    # identity. Substitute thread dispatch, proxy names and the process table.
+    def lookup_method(path,signature):
+        text=(current_core/path).read_text()
+        start=text.index("    public "+signature+" locateSpaceRoot(")
+        return text[start:text.index("\n    }",start)+6]
+    service=lookup_method("core/system/am/BActivityManagerService.java","Bundle")
+    thread=lookup_method("app/BActivityThread.java","void")
+    (t/"LookupBridge.java").write_text("""
+package top.niunaijun.blackbox;
+import android.os.*;
+import android.content.*;
+import top.niunaijun.blackbox.proxy.ProxyActivity;
+final class LookupBridge {
+    final String fault;
+    final ProcessRecord process=new ProcessRecord();
+    LookupBridge(String fault){
+        this.fault=fault;
+        if(fault.equals("Owner"))process.config.token=new Binder();
+    }
+    boolean dualManager(){return !fault.equals("Denied");}
+    ProcessRecord findProcessRecord(String pkg,String name,int user) {
+        return fault.equals("Absent")?null:process;
+    }
+    class AppConfig { IBinder token; int userId=7; }
+    class ProcessRecord extends Binder {
+        int userId=7,bpid=0;
+        String getPackageName(){return "com.facebook.aura";}
+        final ProcessRecord bActivityThread=this;
+        final AppConfig config=new AppConfig();
+        ProcessRecord(){config.token=this;}
+        AppConfig getAppConfig(){return config;}
+        final Dispatcher mH=new Dispatcher();
+        class Dispatcher {
+            void post(Runnable work){if(!fault.equals("Silence"))work.run();}
+        }
+""" +thread+"""
+    }
+    ComponentName normal(int id){return new ComponentName(BlackBoxCore.getContext(),
+        fault.equals("Proxy")?ProxyActivity.P1.class:ProxyActivity.P0.class);}
+    ComponentName transparent(int id){return new ComponentName(BlackBoxCore.getContext(),Object.class);}
+""" +service.replace("throws RemoteException","").replace("BProcessManagerService.get().","")
+        .replace("new ComponentName(BlackBoxCore.getHostPkg(),\n                top.niunaijun.blackbox.proxy.ProxyManifest.getProxyActivity(app.bpid))","normal(app.bpid)")
+        .replace("new ComponentName(BlackBoxCore.getHostPkg(),\n                top.niunaijun.blackbox.proxy.ProxyManifest.TransparentProxyActivity(app.bpid))","transparent(app.bpid)")+"}")
     (t/"TrialTest.java").write_text(f"package {pkg};"+trial_test)
     (t/"AuditTest.java").write_text(f"package {pkg};"+audit_test)
     # Compile the real proxy rewrite with an Android launcher double.
@@ -1732,6 +1789,27 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False,popup=False):
             subprocess.run(["java","-ea","-Dtest.popup="+str(popup).lower(),"-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        if os.environ.get("ROOT_ONLY"):
+            for case in ("Direct","DirectSecond","DirectThird","Late","Life","Task","User",
+                         "Digest","Proxy","Observer","Owner","Denied","Absent","Recycled","Stack","Gone","Revoke",
+                         "NoProof","Silence","Offline","Finish","FinishConflict"):
+                folder=t/case;folder.mkdir()
+                run_source(folder,"rejoinFlipLookup"+case,"SourceChecks")
+            for case in ("extraBootReverse","extraConflict","extraSwap","extraLostLock","extraCorrupt"):
+                folder=t/case;folder.mkdir()
+                run_source(folder,"extraSeed","SourceChecks")
+                run_source(folder,case,"SourceChecks")
+            raise SystemExit(0)
+        if os.environ.get("BACK_ONLY") or not any(os.environ.get(name) for name in
+                ("COVER_ONLY", "BIND_ONLY", "REDRAW_ONLY", "REPAIR_ONLY")):
+            for suffix in ("Stable","Gap","MissingPage","Changed","Refused","Pause","NewTouch",
+                           "Keyboard","Token","StillMissing","Drift","Expired","Replaced",
+                           "NewGesture","Idle","Blur"):
+                mode="singleLabRobotSwipe"+suffix
+                dest=t/mode;dest.mkdir()
+                run_source(dest,mode,"SourceChecks")
+            if os.environ.get("BACK_ONLY"):
+                raise SystemExit(0)
         if os.environ.get("COVER_ONLY"):
             for case in ("rejoinFlipLateIdleSecond","rejoinFlipLateIdleSingle","rejoinFlipLateIdleLocal",
                          "rejoinFlipParked","rejoinFlipRecentParked","rejoinFlipLateIdleInput","rejoinFlipLateIdleOther",

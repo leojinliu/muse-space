@@ -343,7 +343,8 @@ public final class NotificationChecks {
         registration_reply_unknown, registration_reply_ambiguous, registration_reply_unreadable,
         registration_unbind_client, registration_unbind_cleanup,
         registration_reply_before_release, registration_no_reply_before_release,
-        gms_grace_enter, gms_grace_rebind, gms_grace_destroy
+        gms_grace_enter, gms_grace_rebind, gms_grace_destroy,
+        back_retry_loading, back_retry_cancelled
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.

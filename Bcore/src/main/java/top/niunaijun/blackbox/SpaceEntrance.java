@@ -21,6 +21,8 @@ final class SpaceEntrance {
     private final BooleanSupplier current;
     private final java.util.function.Consumer<TabProbe.Landing> leave;
     private final Runnable timeout = this::reveal;
+    private final boolean observesInput;
+    private Runnable backRetry;
     private OnBackInvokedCallback back;
     private TabProbe.Landing pending;
     private final Runnable retry = this::afterTap;
@@ -58,7 +60,8 @@ final class SpaceEntrance {
         }
     }
 
-    SpaceEntrance(Activity activity, Handler handler, BooleanSupplier current, java.util.function.Consumer<TabProbe.Landing> leave) {
+    SpaceEntrance(Activity activity, Handler handler, boolean observesInput, BooleanSupplier current, java.util.function.Consumer<TabProbe.Landing> leave) {
+        this.observesInput = observesInput;
         this.activity = activity;
         this.handler = handler;
         this.current = current;
@@ -159,7 +162,10 @@ final class SpaceEntrance {
             landing = proof;
             back = new android.window.OnBackAnimationCallback() {
                 @Override public void onBackStarted(android.window.BackEvent ignored) {
-                    if (back == this) NotificationChecks.client(Client.back_system_started);
+                    if (back == this) {
+                        cancelBackRetry();
+                        NotificationChecks.client(Client.back_system_started);
+                    }
                 }
                 @Override public void onBackCancelled() {
                     if (back == this) NotificationChecks.client(Client.back_system_cancelled);
@@ -183,6 +189,7 @@ final class SpaceEntrance {
 
     // Keep the input guard but drop the Back handler for the vanished root.
     void clearLanding() {
+        cancelBackRetry();
         handler.removeCallbacks(retry);
         pending = landing = null;
         OnBackInvokedCallback prior = back;
@@ -199,6 +206,7 @@ final class SpaceEntrance {
     // On very fast follow-up input, validate immediately instead of permanently
     // dropping the handler. The original gesture still goes through the normal checks.
     void beforeDown() {
+        cancelBackRetry();
         if (pending == null) return;
         handler.removeCallbacks(retry);
         afterTap();
@@ -245,18 +253,65 @@ final class SpaceEntrance {
         return park(false);
     }
 
-    @SuppressWarnings("deprecation")
+    private void cancelBackRetry() {
+        if (backRetry == null) return;
+        handler.removeCallbacks(backRetry);
+        NotificationChecks.client(Client.back_retry_cancelled);
+        backRetry = null;
+    }
+
     private boolean park(boolean systemBack) {
+        if (backRetry != null) return false;
+        return park(systemBack, false);
+    }
+
+    // Only the input guard can cancel on a new touch. Never delay an unclaimed
+    // edge UP, or a Back from a passive observer with no control of input.
+    private boolean recheckBack(TabProbe.Landing proof) {
+        long until = android.os.SystemClock.elapsedRealtime() + 120L;
+        backRetry = new Runnable() {
+            @Override public void run() {
+                if (backRetry != this) return;
+                backRetry = null;
+                try {
+                    if (armed() && landing == proof && current.getAsBoolean() &&
+                            proof.token == decor.getWindowToken() && activity.hasWindowFocus() &&
+                            decor.hasWindowFocus() && keyboardHidden() && activity.isTaskRoot() &&
+                            !activity.isInMultiWindowMode() && !activity.isInPictureInPictureMode() &&
+                            android.os.SystemClock.elapsedRealtime() <= until) {
+                        park(true, true);
+                        return;
+                    }
+                } catch (RuntimeException | LinkageError ignored) { }
+                NotificationChecks.client(Client.back_retry_cancelled);
+            }
+        };
+        if (handler.postDelayed(backRetry, 48L)) {
+            NotificationChecks.client(Client.back_retry_loading);
+            return true;
+        }
+        backRetry = null;
+        return false;
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean park(boolean systemBack, boolean retrying) {
         if (!armed()) return false;
-        NotificationChecks.client(systemBack ? Client.back_system_invoked : Client.back_edge_attempt);
+        if (!retrying) NotificationChecks.client(systemBack ? Client.back_system_invoked : Client.back_edge_attempt);
         TabProbe.Landing proof = landing;
         boolean parked = false;
         Client outcome = Client.back_changed;
         try {
-            if (current.getAsBoolean() && keyboardHidden() && proof.matches(activity, decor, current) &&
-                    armed() && landing == proof && current.getAsBoolean()) {
-                parked = activity.moveTaskToBack(false);
-                outcome = parked ? Client.back_parked : Client.back_refused;
+            if (current.getAsBoolean() && keyboardHidden()) {
+                TabProbe.Landing.Result state = proof.inspect(activity, decor, current, false);
+                if (armed() && landing == proof && current.getAsBoolean()) {
+                    if (state == TabProbe.Landing.Result.LOADING && observesInput && systemBack &&
+                            !retrying && recheckBack(proof)) return false;
+                    if (state == TabProbe.Landing.Result.SAME) {
+                        parked = activity.moveTaskToBack(false);
+                        outcome = parked ? Client.back_parked : Client.back_refused;
+                    }
+                }
             }
         } catch (Exception | LinkageError ignored) { /* Let Muse handle this Back below. */ }
         mark(outcome.name());

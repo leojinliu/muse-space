@@ -885,6 +885,10 @@ final class TabProbe {
 
         enum Result { SAME, LOADING, MISMATCH }
         Result inspect(Activity a, View decor, BooleanSupplier current) throws Exception {
+            return inspect(a, decor, current, true);
+        }
+
+        Result inspect(Activity a, View decor, BooleanSupplier current, boolean allowIdle) throws Exception {
             BooleanSupplier valid = () -> current.getAsBoolean() && token != null &&
                     token == decor.getWindowToken() && a.getWindow().getDecorView() == decor &&
                     decor.isAttachedToWindow() && decor.hasWindowFocus() && a.hasWindowFocus() &&
@@ -912,6 +916,9 @@ final class TabProbe {
             for (int i=0; i<order.length; i++) {
                 Item item = p.items.get(i);
                 int role = item.flags & 29;
+                // During a committed Back an idle target can already mean Chat.
+                // Only passive resume checks may wait for selection to return.
+                if (!allowIdle && i == position && role != 17) return Result.MISMATCH;
                 if (!MessageDigest.isEqual(order[i],item.local) ||
                         (role != 28 && !(i == position && role == 17))) return Result.MISMATCH;
             }

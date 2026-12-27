@@ -24,4 +24,5 @@ interface IBActivityThread {
     void handleNewIntent(IBinder token, in Intent intent);
 
     void scheduleReceiver(in ReceiverData data);
+    oneway void locateSpaceRoot(IBinder owner, int userId, int task, String life, in byte[] document, IBinder reply);
 }

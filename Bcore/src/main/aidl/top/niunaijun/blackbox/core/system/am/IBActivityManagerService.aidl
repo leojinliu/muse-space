@@ -65,4 +65,5 @@ interface IBActivityManagerService {
     boolean setDualLink(int slot, int userId, String icon, in Bundle link);
     Bundle getDualLink(int slot, int userId, String icon);
     int dualKeepAlive(int userId, String scope, int operation);
+    Bundle locateSpaceRoot(int userId, int task, String life, in byte[] document, IBinder reply);
 }

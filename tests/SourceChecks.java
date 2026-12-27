@@ -1582,6 +1582,45 @@ public final class SourceChecks {
         if(!saved)assert first(pin)!=null;
         if(mode.startsWith("rejoinFlipTracked")) DualWatch.event(g,DualWatch.LOST);
         if(!mode.endsWith("Local"))dropManager(pin,observer);
+        if(mode.startsWith("rejoinFlipLookup")){
+            String test=mode.substring("rejoinFlipLookup".length());
+            if(test.equals("Late"))BlackBoxCore.stale=true;
+            else BlackBoxCore.server=new top.niunaijun.blackbox.DualRelay();
+            BlackBoxCore.lookupFault=test;
+            if(test.equals("Observer"))observer.responding=true;
+            if(test.equals("Recycled"))card.info.taskId++;
+            if(test.equals("Stack"))card.info.numActivities++;
+            if(test.equals("Gone"))am.tasks.remove(card);
+            if(test.equals("Revoke"))android.os.Messenger.atCheck=()->pin.enabled=false;
+            if(test.equals("NoProof") || test.startsWith("Finish")){
+                observer.live=false;
+                if(test.startsWith("Finish"))g.finish();
+                DualWatch.event(g,DualWatch.LOST);
+                if(!test.endsWith("Conflict"))am.tasks.remove(card);
+            }
+            if(!test.startsWith("Direct") && !test.equals("Late")){
+                int[] delays=test.equals("Offline")?new int[]{0,24580,26723,3457}:new int[]{0};
+                for(int delay:delays){
+                    android.os.Handler.advance(delay);
+                    assert start(pin.target).finished && am.moved.isEmpty():extra.recentChecks();
+                    assert BlackBoxCore.lookupsRoot>0 && card.removals==0;
+                    if(test.equals("Finish")){
+                        assert Activity.launched.size()==2:extra.recentChecks();
+                        assert !doc.key.equals(Activity.launched.get(1).key);
+                        assert Activity.launched.get(1).watch==1;
+                    }else{
+                        assert Activity.launched.size()==1 && extra.idle():extra.recentChecks();
+                        if(!test.equals("Revoke"))assert records.load(host,7,pin.target.action)!=null;
+                    }
+                }
+                if(test.equals("Offline")){
+                    BlackBoxCore.lookupFault="";
+                    assert start(pin.target).finished && am.moved.equals(List.of(g.task)):extra.recentChecks();
+                    assert Activity.launched.size()==1;
+                }
+                System.out.println("PASS exact-root guard "+test);return;
+            }
+        }
         if(flip || cardTest)android.os.Handler.advance(mode.equals("rejoinFlipRecentParked")?1000:14400000);
         boolean selected=mode.equals("rejoinSelected");
         boolean other=mode.equals("rejoinOther");
@@ -1668,6 +1707,11 @@ public final class SourceChecks {
             System.out.println("PASS refuse recycled task on manager rejoin");return;
         }
         assert am.moved.equals(List.of(g.task)) && !extra.idle():android.util.Log.events;
+        if(mode.startsWith("rejoinFlipLookup")){
+            assert BlackBoxCore.lookupsRoot==1;
+            String report=extra.reportForHelp();
+            assert report.contains(mode.endsWith("Late")?"relay_recovered":"direct_session"):report;
+        }
         if(mode.equals("rejoinLate"))android.os.Handler.advance(3600);
         DualWatch.event(g,2);
         if(gap){
@@ -2171,6 +2215,49 @@ public final class SourceChecks {
                 onFocus=true;
             }
             android.os.Handler.advance(1200);
+            if(mode.startsWith("singleLabRobotSwipe")){
+                android.os.Handler.advance(22);
+                var v=g.window.decor;
+                var back=(android.window.OnBackAnimationCallback)g.backs.pending;
+                assert back!=null && g.parked==1 && v.overlay.cover==null:mode;
+                android.view.WindowInsets.strip=28;
+                g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
+                back.onBackStarted(new android.window.BackEvent());
+                g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(3));
+                if(mode.endsWith("Changed"))TabChecks.tree(v,MarkChecks.item("other-tab",true));
+                else if(mode.endsWith("Idle"))TabChecks.tree(v,MarkChecks.item(tags[0],false));
+                else if(mode.endsWith("MissingPage"))TabChecks.tree(v,MarkChecks.item(tags[0],true));
+                else if(mode.endsWith("Refused"))g.canPark=false;
+                else if(!mode.endsWith("Stable"))TabChecks.tree(v);
+                back.onBackInvoked();
+                if(mode.endsWith("Stable"))assert g.parked==2 && g.nativeBack==0;
+                else if(mode.endsWith("Changed") || mode.endsWith("Idle") || mode.endsWith("Refused"))
+                    assert g.parked==1 && g.nativeBack==1;
+                else assert g.parked==1 && g.nativeBack==0;
+                android.os.Handler.advance(16);
+                if(mode.endsWith("Expired"))android.os.SystemClock.now+=140;
+                if(mode.endsWith("Replaced"))g.window.setCallback(new android.view.Window.Callback(){});
+                if(mode.endsWith("Blur"))v.focus(false);
+                if(mode.endsWith("NewGesture")){
+                    back.onBackStarted(new android.window.BackEvent());
+                    back.onBackCancelled();
+                }
+                if(mode.endsWith("Pause")){DualWatch.paused(g);DualWatch.event(g,3);}
+                if(mode.endsWith("NewTouch"))g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
+                if(mode.endsWith("Keyboard"))android.view.WindowInsets.ime=true;
+                if(mode.endsWith("Token"))v.token=new android.os.Binder();
+                if(mode.endsWith("Drift"))TabChecks.tree(v,MarkChecks.item("other-tab",true));
+                else if(!mode.endsWith("StillMissing"))TabChecks.tree(v,MarkChecks.page(),MarkChecks.item(tags[0],true));
+                android.os.Handler.advance(500);
+                assert extra.reportForHelp().contains("target_seen_before_input"):extra.reportForHelp();
+                boolean park=mode.endsWith("Stable") || mode.endsWith("Gap") || mode.endsWith("MissingPage");
+                boolean delegate=mode.endsWith("Changed") || mode.endsWith("Idle") || mode.endsWith("Refused") ||
+                        mode.endsWith("StillMissing") || mode.endsWith("Drift");
+                assert g.parked==(park?2:1) && g.nativeBack==(delegate?1:0):mode;
+                assert card.removals==0 && Activity.launched.size()==1 && current.clicks==0;
+                System.out.println("PASS "+mode);
+                return;
+            }
             if(mode.contains("ForeignRobot") && !onFocus){
                 assert g.window.getCallback()==foreign && current.clicks==0;
                 assert extra.recentChecks().endsWith("callback_changed"):extra.recentChecks();
