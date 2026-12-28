@@ -660,7 +660,14 @@ public final class NotificationChecks {
         reg_onbind_error_security, reg_onbind_error_runtime,
         reg_onbind_error_other, back_tap_loading,
         // 1.3.86: getPackageUid guest identity fix applied/fallback.
-        reg_id_pkguid_fix_applied, reg_id_pkguid_fix_fallback
+        reg_id_pkguid_fix_applied, reg_id_pkguid_fix_fallback,
+        // 1.3.87: safe registration binder wrapper. Direction,
+        // oneway and code categories only; parcel never read.
+        // Append only.
+        reg_reply_transact_in, reg_reply_transact_out,
+        reg_reply_transact_error, reg_reply_oneway,
+        reg_reply_code_first, reg_reply_code_ping,
+        reg_reply_code_other
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1388,7 +1395,7 @@ public final class NotificationChecks {
                 || tag.startsWith("gms_gsf_") || tag.startsWith("gms_gms_")
                 || tag.startsWith("gms_bc_") || tag.startsWith("gms_net_") || tag.startsWith("reg_req_")
                 || tag.startsWith("reg_msg_") || tag.startsWith("reg_id_")
-                || tag.startsWith("reg_onbind_");
+                || tag.startsWith("reg_onbind_") || tag.startsWith("reg_reply_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -1403,6 +1410,7 @@ public final class NotificationChecks {
                 || tag.startsWith("gms_bc_") || tag.startsWith("gms_net_")
                 || tag.startsWith("reg_req_") || tag.startsWith("reg_msg_")
                 || tag.startsWith("reg_id_") || tag.startsWith("reg_onbind_")
+                || tag.startsWith("reg_reply_")
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
@@ -1416,7 +1424,8 @@ public final class NotificationChecks {
                     tag.startsWith("registration_") || tag.startsWith("reg_client_") ||
                     tag.startsWith("reg_unbind_") || tag.startsWith("reg_req_") ||
                     tag.startsWith("reg_msg_") || tag.startsWith("gms_net_") ||
-                    tag.startsWith("reg_id_") || tag.startsWith("reg_onbind_") ? Ring.REG :
+                    tag.startsWith("reg_id_") || tag.startsWith("reg_onbind_") ||
+                    tag.startsWith("reg_reply_") ? Ring.REG :
                     provider ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];

@@ -15,6 +15,12 @@ stubs = {
  public interface DeathRecipient {void binderDied();}
  public void linkToDeath(DeathRecipient d,int flags)throws RemoteException {}
  public void unlinkToDeath(DeathRecipient d,int flags){}
+ public static final int FLAG_ONEWAY=1,FIRST_CALL_TRANSACTION=1,PING_TRANSACTION=1599098439;
+ public boolean transact(int c,Parcel d,Parcel r,int f)throws RemoteException {return true;}
+}''',
+'android.os.Parcel':'class Parcel {}',
+'android.os.Binder':'''class Binder extends IBinder {
+ protected boolean onTransact(int c,Parcel d,Parcel r,int f)throws RemoteException {return false;}
 }''',
 'android.os.RemoteException':'class RemoteException extends Exception {}',
 'android.os.Handler':'''class Handler {
@@ -77,14 +83,14 @@ pkg+'core.system.notification.NotificationChecks':'''class NotificationChecks {
  public enum Client {push_bind,push_bound,push_bind_failed,gms_bind_enter,gms_bind_ready,gms_bind_failed,
  gms_bind_service,gms_bind_cached,gms_bind_null,gms_bind_shared,gms_bind_last,gms_bind_setup_slow,gms_bind_call_slow,
  gms_bind_unbound,gms_bind_destroying,gms_bind_destroyed,gms_bind_retained,
- gms_bind_release_failed,gms_bind_detached,gms_bind_release_slow,gms_grace_enter,gms_grace_rebind,gms_grace_destroy,gms_grace_cancel_start,gms_grace_cancel_stop,gms_grace_cancel_replaced,gms_grace_skip_record,gms_grace_skip_started,gms_grace_skip_connected}
+ gms_bind_release_failed,gms_bind_detached,gms_bind_release_slow,gms_grace_enter,gms_grace_rebind,gms_grace_destroy,gms_grace_cancel_start,gms_grace_cancel_stop,gms_grace_cancel_replaced,gms_grace_skip_record,gms_grace_skip_started,gms_grace_skip_connected,reg_reply_transact_in,reg_reply_transact_out,reg_reply_transact_error,reg_reply_oneway,reg_reply_code_first,reg_reply_code_ping,reg_reply_code_other}
  public static String history="";
  public static Client last;
  public static int slowSetup,slowCall;
  public static boolean provider=true;
  public static void client(Client e){
    String tag=e.name();
-   boolean providerEvent=tag.startsWith("gms_bind_")||tag.startsWith("gms_filtered_")||tag.startsWith("gms_grace_");
+   boolean providerEvent=tag.startsWith("gms_bind_")||tag.startsWith("gms_filtered_")||tag.startsWith("gms_grace_")||tag.startsWith("reg_reply_");
    if(providerEvent!=provider)return;
    last=e;history+=tag+" ";if(e==Client.gms_bind_setup_slow)slowSetup++;if(e==Client.gms_bind_call_slow)slowCall++;}
  public static boolean registration(String a,String p){return a.equals("register");}

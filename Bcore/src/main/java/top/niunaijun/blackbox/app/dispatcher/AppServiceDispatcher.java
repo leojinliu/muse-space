@@ -6,8 +6,11 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
+import android.os.Binder;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.Parcel;
+import android.os.RemoteException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -75,7 +78,7 @@ public class AppServiceDispatcher {
                 if (provider) NotificationChecks.client(NotificationChecks.Client.gms_bind_cached);
                 IBinder cached = record.getBinder(intent);
                 accepted = cached != null;
-                return cached;
+                return provider ? wrapRegistrationBinder(cached) : cached;
             }
 
             try {
@@ -91,7 +94,7 @@ public class AppServiceDispatcher {
                 returnedNull = iBinder == null;
                 if (!returnedNull) record.addBinder(intent, iBinder);
                 accepted = iBinder != null;
-                return iBinder;
+                return provider ? wrapRegistrationBinder(iBinder) : iBinder;
             } catch (Throwable e) {
                 // 1.3.84: keep a safe exception category for the
                 // provider (registration) service instead of
@@ -257,7 +260,11 @@ public class AppServiceDispatcher {
         if (record == null) {
             return null;
         }
-        return record.getBinder(intent);
+        IBinder binder = record.getBinder(intent);
+        synchronized (mRegistrationWrappers) {
+            IBinder wrapped = mRegistrationWrappers.get(binder);
+            return wrapped != null ? wrapped : binder;
+        }
     }
 
     public void stopService(Intent intent) {
@@ -347,5 +354,57 @@ public class AppServiceDispatcher {
         record.setService(service);
         mService.put(new Intent.FilterComparison(intent), record);
         return service;
+    }
+
+    // 1.3.87 safe wrapper: thinnest form (.73 design, now on the
+    // single-persistent-lease baseline; .73 crash was the dual
+    // lease, wrapper unproven). Same thread, original parcel and
+    // flags straight to the delegate; no parcel read/copy, no
+    // async forward, no lock held across transact. Only direction,
+    // oneway and code categories are recorded; client() writes on
+    // its WRITER thread. Binder subclass: queryLocalInterface
+    // stays null so calls really transact; identity is stable via
+    // the cache (same delegate, same wrapper; peekService returns
+    // it too). Exceptions pass through unswallowed. The replyTo
+    // channel lives inside the parcel and is not read, so a GMS
+    // Messenger reply bypasses this wrapper; in/out here proves
+    // request delivery and synchronous return only.
+    private final Map<IBinder, IBinder> mRegistrationWrappers =
+            new java.util.WeakHashMap<>();
+
+    private IBinder wrapRegistrationBinder(final IBinder delegate) {
+        if (delegate == null) return null;
+        synchronized (mRegistrationWrappers) {
+            IBinder existing = mRegistrationWrappers.get(delegate);
+            if (existing != null) return existing;
+        }
+        IBinder wrapper = new Binder() {
+            @Override
+            protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
+                    throws RemoteException {
+                NotificationChecks.client(NotificationChecks.Client.reg_reply_transact_in);
+                if ((flags & IBinder.FLAG_ONEWAY) != 0)
+                    NotificationChecks.client(NotificationChecks.Client.reg_reply_oneway);
+                NotificationChecks.client(code == IBinder.FIRST_CALL_TRANSACTION
+                        ? NotificationChecks.Client.reg_reply_code_first
+                        : code == IBinder.PING_TRANSACTION
+                        ? NotificationChecks.Client.reg_reply_code_ping
+                        : NotificationChecks.Client.reg_reply_code_other);
+                try {
+                    boolean ok = delegate.transact(code, data, reply, flags);
+                    NotificationChecks.client(NotificationChecks.Client.reg_reply_transact_out);
+                    return ok;
+                } catch (RemoteException | RuntimeException e) {
+                    NotificationChecks.client(NotificationChecks.Client.reg_reply_transact_error);
+                    throw e;
+                }
+            }
+        };
+        synchronized (mRegistrationWrappers) {
+            IBinder existing = mRegistrationWrappers.get(delegate);
+            if (existing != null) return existing;
+            mRegistrationWrappers.put(delegate, wrapper);
+        }
+        return wrapper;
     }
 }
