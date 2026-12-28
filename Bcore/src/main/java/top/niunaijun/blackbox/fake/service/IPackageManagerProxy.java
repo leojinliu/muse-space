@@ -164,7 +164,44 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             
             
             if ("com.android.vending".equals(packageName)) {
-                IdentityTrace.mark(Op.pkg, Source.local, Fault.none);
+                // 1.3.89: the old fake PackageInfo carried no
+                // signatures/signingInfo, so GooglePlayServicesUtil
+                // reported "Google Play Store signature invalid"
+                // and Muse judged FCM unavailable. Present the
+                // host's real vending package info (read-only);
+                // the vending service-bind bloat filter is unchanged.
+                IdentityTrace.mark(Op.pkg, Source.platform, Fault.none);
+                try {
+                    Object[] hostArgs = args.clone();
+                    if (hostArgs.length > 1 && hostArgs[1] instanceof Number) {
+                        int f = ((Number) hostArgs[1]).intValue()
+                                | PackageManager.GET_SIGNATURES;
+                        if (Build.VERSION.SDK_INT >= 28) {
+                            f |= PackageManager.GET_SIGNING_CERTIFICATES;
+                        }
+                        hostArgs[1] = hostArgs[1] instanceof Long
+                                ? (Object) (long) f : (Object) f;
+                    }
+                    if (hostArgs.length > 2 && hostArgs[2] instanceof Number) {
+                        hostArgs[2] = BlackBoxCore.getHostUserId();
+                    }
+                    Object host = method.invoke(who, hostArgs);
+                    if (host instanceof PackageInfo) {
+                        PackageInfo pi = (PackageInfo) host;
+                        boolean sig = (pi.signatures != null
+                                && pi.signatures.length > 0)
+                                || (Build.VERSION.SDK_INT >= 28
+                                && pi.signingInfo != null);
+                        NotificationChecks.probeVendingPresentation(0);
+                        NotificationChecks.probeVendingPresentation(sig ? 3 : 4);
+                        return pi;
+                    }
+                    NotificationChecks.probeVendingPresentation(2);
+                } catch (Throwable ignored) {
+                    NotificationChecks.probeVendingPresentation(2);
+                }
+                NotificationChecks.probeVendingPresentation(1);
+                NotificationChecks.probeVendingPresentation(4);
                 return createFakeGooglePlayServicesPackageInfo();
             }
             
@@ -267,6 +304,40 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         }
     }
 
+    @ProxyMethod("checkSignatures")
+    public static class CheckSignatures extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            String a = args != null && args.length > 0
+                    && args[0] instanceof String ? (String) args[0] : null;
+            String b = args != null && args.length > 1
+                    && args[1] instanceof String ? (String) args[1] : null;
+            boolean googlePair = a != null && b != null
+                    && (("com.android.vending".equals(a)
+                            && "com.google.android.gms".equals(b))
+                        || ("com.google.android.gms".equals(a)
+                            && "com.android.vending".equals(b)));
+            if (googlePair) {
+                // 1.3.89: both are Google-signed on the host;
+                // guest PMS cannot answer this pair (vending is
+                // not guest-installed), which read as invalid.
+                NotificationChecks.probeVendingPresentation(7);
+                return PackageManager.SIGNATURE_MATCH;
+            }
+            Object result = method.invoke(who, args);
+            if ("com.android.vending".equals(a) || "com.android.vending".equals(b)
+                    || "com.google.android.gms".equals(a)
+                    || "com.google.android.gms".equals(b)) {
+                int r = result instanceof Number
+                        ? ((Number) result).intValue() : -99;
+                NotificationChecks.probeVendingPresentation(
+                        r == PackageManager.SIGNATURE_MATCH ? 7
+                        : r == PackageManager.SIGNATURE_NO_MATCH ? 8 : 9);
+            }
+            return result;
+        }
+    }
+
     @ProxyMethod("getProviderInfo")
     public static class GetProviderInfo extends MethodHook {
         @Override
@@ -364,6 +435,22 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
 
 
+            if ("com.android.vending".equals(packageName)) {
+                // 1.3.89: vending is not guest-installed, so this
+                // used to return null. Present host app info.
+                try {
+                    Object[] hostArgs = args.clone();
+                    if (hostArgs.length > 2 && hostArgs[2] instanceof Number) {
+                        hostArgs[2] = BlackBoxCore.getHostUserId();
+                    }
+                    Object host = method.invoke(who, hostArgs);
+                    NotificationChecks.probeVendingPresentation(
+                            host instanceof ApplicationInfo ? 5 : 6);
+                    if (host != null) return host;
+                } catch (Throwable ignored) {
+                    NotificationChecks.probeVendingPresentation(6);
+                }
+            }
             ApplicationInfo applicationInfo = BlackBoxCore.getBPackageManager().getApplicationInfo(packageName, flags, BlackBoxCore.getUserId());
             if (applicationInfo != null) {
                 SpaceLookupWindow.packageLookup(packageName, true, true);

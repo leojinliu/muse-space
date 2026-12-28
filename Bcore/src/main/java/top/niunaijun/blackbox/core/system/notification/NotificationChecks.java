@@ -685,7 +685,14 @@ public final class NotificationChecks {
         reg_identity_checkin_start, reg_identity_checkin_bind,
         reg_identity_checkin_broadcast,
         reg_identity_pair_same, reg_identity_pair_different,
-        reg_identity_pair_unknown
+        reg_identity_pair_unknown,
+        // 1.3.89: vending package/signature presentation.
+        // Categories only; signature values never recorded.
+        reg_vending_pkg_host, reg_vending_pkg_fake,
+        reg_vending_pkg_absent, reg_vending_sig_present,
+        reg_vending_sig_absent, reg_vending_app_host,
+        reg_vending_app_absent, reg_checksig_match,
+        reg_checksig_mismatch, reg_checksig_unknown
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1345,6 +1352,18 @@ public final class NotificationChecks {
                     + Math.max(0, Math.min(3, outcome))]);
         } catch (RuntimeException | LinkageError ignored) { }
     }
+    // 1.3.89: vending presentation outcome. kind: 0 package
+    // info from host, 1 fake fallback, 2 absent, 3 signature
+    // present, 4 signature absent, 5 app info from host,
+    // 6 app info absent, 7 checkSignatures match,
+    // 8 mismatch, 9 unknown.
+    public static void probeVendingPresentation(int kind) {
+        if (clientProcess == 0 && providerProcess == 0 && otherProcess == 0) return;
+        try {
+            client(Client.values()[Client.reg_vending_pkg_host.ordinal()
+                    + Math.max(0, Math.min(9, kind))]);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
     // 1.3.88: identity read path categories. uri/method/arg are
     // classified only; values are never read or recorded. A
     // settings provider call means the in-process name-value
@@ -1474,7 +1493,8 @@ public final class NotificationChecks {
                 || tag.startsWith("reg_msg_") || tag.startsWith("reg_id_")
                 || tag.startsWith("reg_onbind_") || tag.startsWith("reg_reply_")
                 || tag.startsWith("reg_fcm_") || tag.startsWith("reg_auth_")
-                || tag.startsWith("reg_result_") || tag.startsWith("reg_identity_");
+                || tag.startsWith("reg_result_") || tag.startsWith("reg_identity_")
+                || tag.startsWith("reg_vending_") || tag.startsWith("reg_checksig_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -1492,6 +1512,7 @@ public final class NotificationChecks {
                 || tag.startsWith("reg_reply_") || tag.startsWith("reg_fcm_")
                 || tag.startsWith("reg_auth_") || tag.startsWith("reg_result_")
                 || tag.startsWith("reg_identity_")
+                || tag.startsWith("reg_vending_") || tag.startsWith("reg_checksig_")
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
@@ -1508,7 +1529,8 @@ public final class NotificationChecks {
                     tag.startsWith("reg_id_") || tag.startsWith("reg_onbind_") ||
                     tag.startsWith("reg_reply_") || tag.startsWith("reg_fcm_") ||
                     tag.startsWith("reg_auth_") || tag.startsWith("reg_result_") ||
-                    tag.startsWith("reg_identity_") ? Ring.REG :
+                    tag.startsWith("reg_identity_") || tag.startsWith("reg_vending_") ||
+                    tag.startsWith("reg_checksig_") ? Ring.REG :
                     provider ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];

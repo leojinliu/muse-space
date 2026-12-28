@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 518' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.88"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 519' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.89"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.88'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.89'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -468,3 +468,15 @@ cps = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/fake/service/context/p
 sps = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/fake/service/context/providers/SystemProviderStub.java').read_text()
 assert 'probeIdentityProvider' in cps and 'probeIdentityProvider' in sps
 print('1.3.88 codex logcat probe source checks passed')
+
+# 1.3.89: vending signature presentation fix. The fake
+# PackageInfo had no signatures; host real info is presented,
+# vending app info comes from host, checkSignatures answers
+# the vending/gms pair, bloat filter unchanged.
+assert 'reg_vending_pkg_host' in checks and 'probeVendingPresentation' in checks
+assert 'reg_checksig_match' in checks
+assert 'tag.startsWith("reg_vending_")' in checks
+assert 'probeVendingPresentation' in ipm
+assert 'GET_SIGNING_CERTIFICATES' in ipm
+assert 'SIGNATURE_MATCH' in ipm and 'checkSignatures' in ipm
+print('1.3.89 vending signature source checks passed')
