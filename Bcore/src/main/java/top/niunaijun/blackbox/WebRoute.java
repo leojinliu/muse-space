@@ -58,10 +58,14 @@ public final class WebRoute {
             "/(?:a/[A-Za-z0-9_-]{1,256}|admin/machines(?:/[A-Za-z0-9_-]{1,256})?)/?");
 
     private static boolean devicePage(URI uri) {
-        return "https".equalsIgnoreCase(uri.getScheme()) &&
-                "login.tailscale.com".equalsIgnoreCase(uri.getRawAuthority()) &&
-                uri.getRawQuery() == null && uri.getRawFragment() == null &&
-                DEVICE_PATH.matcher(uri.getRawPath()).matches();
+        if (!"https".equalsIgnoreCase(uri.getScheme()) ||
+                uri.getRawQuery() != null || uri.getRawFragment() != null) return false;
+        String path = uri.getRawPath();
+        if ("auth.openai.com".equalsIgnoreCase(uri.getRawAuthority())) {
+            return "/codex/device".equals(path) || "/codex/device/".equals(path);
+        }
+        return "login.tailscale.com".equalsIgnoreCase(uri.getRawAuthority()) &&
+                DEVICE_PATH.matcher(path).matches();
     }
 
     private static Stage exclude(Intent intent, String type, int requestCode) {

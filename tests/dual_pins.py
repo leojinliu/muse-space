@@ -1844,7 +1844,16 @@ class Rewrite {
                 mode="singleLabRobotSwipe"+suffix
                 dest=t/mode;dest.mkdir()
                 run_source(dest,mode,"SourceChecks")
+            for suffix in ("Same","SecondSame","PageSame","RapidSame","Idle","Other","Changed",
+                           "Ime","Token","Pause","NewDown","Expired","StillMissing","Replaced","Blur"):
+                mode="singleTapGap"+suffix
+                dest=t/mode;dest.mkdir()
+                run_source(dest,mode,"SourceChecks")
             if os.environ.get("BACK_ONLY"):
+                for suffix in ("Same","RapidSame","FocusResume","Changed","Ime","Token","Pause","Resume"):
+                    mode="singleTap"+suffix
+                    dest=t/mode;dest.mkdir()
+                    run_source(dest,mode,"SourceChecks")
                 raise SystemExit(0)
         if os.environ.get("COVER_ONLY"):
             for case in ("rejoinFlipLateIdleSecond","rejoinFlipLateIdleSingle","rejoinFlipLateIdleLocal",

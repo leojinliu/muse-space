@@ -181,6 +181,24 @@ public class WebRoutingTest extends Instrumentation {
         test("internal space",view("https://agent.meta.ai/space/room"),false);
         test("internal case and dot",view("https://Agent.Meta.AI./space/room"),false);
         // Synthetic URLs only. This fixture has no network or real device credentials.
+        String codex="https://auth.openai.com/codex/device";
+        test("Codex device sign-in",view(codex),true);
+        test("Codex device trailing slash",view("https://AUTH.OPENAI.COM/codex/device/"),true);
+        retry("Codex browser fallback",view(codex).addFlags(NON_BROWSER),-91);
+        retry("Codex missing activity",view(codex).addFlags(DEFAULT),0);
+        handler=handler("auth.openai.com");
+        test("Codex device bypasses virtual handler",view(codex),true);
+        handler=handler(null);
+        for(String other:new String[]{"http://auth.openai.com/codex/device",
+                "https://auth.openai.com.example.invalid/codex/device",
+                "https://auth.openai.com:443/codex/device","https://user@auth.openai.com/codex/device",
+                "https://auth.openai.com/codex%2Fdevice","https://auth.openai.com/oauth/authorize",
+                codex+"?state=test",codex+"?",codex+"#test",codex+"#",codex+"/callback",codex+"/../device"})
+            test("restricted device URL",view(other),false);
+        test("Codex explicit",view(codex).setPackage("viewer"),false);
+        test("Codex extras",view(codex).putExtra("session","test"),false);
+        request=12;test("Codex for result",view(codex),false);request=-1;
+        denied=true;test("Codex denial",view(codex).addFlags(NON_BROWSER),true);denied=false;
         String deviceHost="https://login.tailscale.com";
         String device=deviceHost+"/a/fixture-only_123";
         test("device card escapes generic virtual viewer",view(device),true);

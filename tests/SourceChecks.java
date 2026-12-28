@@ -2156,6 +2156,23 @@ public final class SourceChecks {
             cb.dispatchTouchEvent(new android.view.MotionEvent(0));
             cb.dispatchTouchEvent(new android.view.MotionEvent(1));
             assert g.backs.pending==null;
+            if(mode.startsWith("singleTapGap")){
+                var v=g.window.decor;
+                if(mode.contains("Page"))TabChecks.tree(v,MarkChecks.item(tags[0],true));
+                else if(mode.contains("Idle"))TabChecks.tree(v,MarkChecks.item(tags[0],false));
+                else TabChecks.tree(v);
+                android.os.Handler.advance(160);
+                assert g.backs.pending==null && g.parked==0;
+                if(mode.contains("Second"))android.os.Handler.advance(100);
+                if(mode.endsWith("Expired"))android.os.SystemClock.now+=550;
+                if(mode.endsWith("StillMissing"))android.os.Handler.advance(210);
+                if(mode.endsWith("NewDown"))cb.dispatchTouchEvent(new android.view.MotionEvent(0));
+                if(mode.endsWith("Replaced"))g.window.setCallback(new android.view.Window.Callback(){});
+                if(mode.endsWith("Blur"))v.focus(false);
+                assert g.backs.pending==null;
+                TabChecks.tree(v,MarkChecks.page(),MarkChecks.item(tags[0],true));
+                if(mode.endsWith("Other"))TabChecks.tree(v,MarkChecks.page(),MarkChecks.item("other-tab",true));
+            }
             if(mode.endsWith("Changed"))TabChecks.tree(g.window.decor,MarkChecks.item(tags[0],false));
             if(mode.endsWith("Ime"))android.view.WindowInsets.ime=true;
             if(mode.endsWith("Token"))g.window.decor.token=new android.os.Binder();

@@ -27,7 +27,9 @@ final class SpaceEntrance {
     private TabProbe.Landing pending;
     // Available only after a previously armed root lost its row during warm-up.
     private TabProbe.Landing interruptedRow;
-    private final Runnable retry = this::afterTap;
+    private long tapUntil;
+    private int tapRetries;
+    private final Runnable retry = () -> afterTap(true);
     private OnBackInvokedDispatcher dispatcher;
     private TabProbe.Landing landing;
     private final long started = android.os.SystemClock.elapsedRealtime();
@@ -246,7 +248,7 @@ final class SpaceEntrance {
         cancelBackRetry();
         if (pending == null) return;
         handler.removeCallbacks(retry);
-        afterTap();
+        afterTap(false);
     }
 
     boolean checkingTap() { return pending != null; }
@@ -256,6 +258,8 @@ final class SpaceEntrance {
         TabProbe.Landing proof = landing;
         clearLanding(Client.back_drop_tap);
         pending = proof;
+        tapUntil = android.os.SystemClock.elapsedRealtime() + 500L;
+        tapRetries = 0;
         return handler.postDelayed(retry, 150L);
     }
 
@@ -264,17 +268,31 @@ final class SpaceEntrance {
         return insets != null && !insets.isVisible(android.view.WindowInsets.Type.ime());
     }
 
-    private void afterTap() {
+    // A redraw can briefly remove the row or its page. Stay disarmed while
+    // loading. A new DOWN ends the wait, and a deselected tab is final.
+    private void afterTap(boolean mayWait) {
         TabProbe.Landing proof = pending;
         if (closed || proof == null) return;
         try {
-            if (current.getAsBoolean() && keyboardHidden() && proof.matches(activity, decor, current) &&
-                    pending == proof && current.getAsBoolean()) {
-                pending = null;
-                selected(proof, true);
-                if (armed()) {
-                    NotificationChecks.client(Client.back_tap_restored);
-                    return;
+            if (current.getAsBoolean() && keyboardHidden() &&
+                    android.os.SystemClock.elapsedRealtime() <= tapUntil) {
+                TabProbe.Landing.Result state = proof.inspect(activity, decor, current, false);
+                if (closed || pending != proof) return;
+                long remaining = tapUntil - android.os.SystemClock.elapsedRealtime();
+                if (remaining >= 0 && current.getAsBoolean() && keyboardHidden()) {
+                    if (state == TabProbe.Landing.Result.SAME) {
+                        pending = null;
+                        selected(proof, true);
+                        if (armed()) {
+                            NotificationChecks.client(Client.back_tap_restored);
+                            return;
+                        }
+                    } else if (state == TabProbe.Landing.Result.LOADING && mayWait &&
+                            remaining >= 100L && tapRetries < 2 && handler.postDelayed(retry, 100L)) {
+                        tapRetries++;
+                        NotificationChecks.client(Client.back_tap_loading);
+                        return;
+                    }
                 }
             }
         } catch (Exception | LinkageError ignored) { }

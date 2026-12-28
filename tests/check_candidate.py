@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.84-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.85-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='514' versionName='1.3.84'" in info
+assert "package: name='com.local.musespace' versionCode='515' versionName='1.3.85'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -56,7 +56,7 @@ assert b"guest_lifecycle" in dex
 print('PASS no forced visibility in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','514'),('VERSION_NAME','"1.3.84"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','515'),('VERSION_NAME','"1.3.85"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -162,7 +162,7 @@ print("PASS guarded focus wait, passive Back, web exclusions and registration te
 
 for word in ("back_system_invoked","back_system_started","back_system_cancelled","back_attached",
              "back_focus_lost","back_edge_attempt","back_edge_cancel","back_tap_restored",
-             "back_tap_mismatch","back_resume_saved","registration_callback_enter",
+             "back_tap_mismatch","back_tap_loading","back_resume_saved","registration_callback_enter",
              "web_public_post","web_virtual_rejected","web_non_browser","web_default_only",
              "web_both_required","web_no_match","web_browser_retry"):
     assert word.encode() in dex,word
@@ -176,6 +176,7 @@ for word in ("back_wait_link","back_link_changed","back_window_changed","registr
 print("PASS service readiness, isolated histories, cancellation, group and provider markers")
 
 assert b"login.tailscale.com" in dex and b"admin/machines" in dex
+assert b"auth.openai.com" in dex and b"/codex/device" in dex
 print("PASS device page host and path filter in release DEX")
 for word in ("root_binder_died","web_missing_target"):
     assert word.encode() in dex,word

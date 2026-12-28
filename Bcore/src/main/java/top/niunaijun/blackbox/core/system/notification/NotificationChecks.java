@@ -658,7 +658,7 @@ public final class NotificationChecks {
         // The throwable was swallowed with only a failure enum;
         // keep a safe class category. Append only.
         reg_onbind_error_security, reg_onbind_error_runtime,
-        reg_onbind_error_other
+        reg_onbind_error_other, back_tap_loading
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
