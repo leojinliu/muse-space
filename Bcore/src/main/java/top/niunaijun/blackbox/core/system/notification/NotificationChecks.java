@@ -493,7 +493,14 @@ public final class NotificationChecks {
         // triggers GMS process cleanup. reg_unbind_ routes to the PUSH
         // ring under the Muse client number. Append only.
         reg_unbind_delayed, reg_unbind_extended, reg_unbind_released,
-        reg_unbind_failed, reg_unbind_rebind_cancelled
+        reg_unbind_failed, reg_unbind_rebind_cancelled,
+        // 1.3.76: guest GMS connectivity callback rewrite/arrival.
+        // Registration reaches GMS but no reply returns; observe
+        // whether network callbacks register and arrive. gms_conn_
+        // routes to the PUSH ring under the provider number (this
+        // also un-drops the older gms_conn_cb_ok/fail enums, which
+        // routing previously discarded). Enum only. Append only.
+        gms_conn_cb_rewrite, gms_conn_cb_arrival
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -834,6 +841,9 @@ public final class NotificationChecks {
         client(ok ? Client.gms_conn_cb_ok : Client.gms_conn_cb_fail);
         Registration.probe(ok ? Registration.C_CONN_OK : Registration.C_CONN_FAIL);
     }
+    // 1.3.76 probes. Enum only; arguments are never stored.
+    public static void probeConnRewrite() { client(Client.gms_conn_cb_rewrite); }
+    public static void probeConnArrival() { client(Client.gms_conn_cb_arrival); }
     public static void probeAlarmSet() {
         Registration.probe(providerProcess > 0 ? Registration.C_ALARM_GMS :
                 clientProcess > 0 ? Registration.C_ALARM_MUSE : Registration.C_ALARM_OTHER);
@@ -914,7 +924,7 @@ public final class NotificationChecks {
         }
         String tag = event.name();
         boolean provider = tag.startsWith("gms_bind_") || tag.startsWith("gms_filtered_") || tag.startsWith("gms_grace_")
-                || tag.startsWith("gms_kill_");
+                || tag.startsWith("gms_kill_") || tag.startsWith("gms_conn_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;

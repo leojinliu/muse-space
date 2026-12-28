@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 505' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.75"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 506' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.76"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.75'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.76'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -246,3 +246,18 @@ assert 'never lease the GMS main-process slot' in daemon
 assert 'gms.equals(process.processName)) process = null' in daemon
 assert 'if (process == null && !gms.equals(processName))' in daemon
 print('1.3.75 double-lease fix source checks passed')
+
+
+# 1.3.76: connectivity rewrite only, on the .75 baseline. No wakelock
+# pass-through, no checkin probes, no reply wrapper, no name flip.
+conn = (base / 'fake/service/IConnectivityManagerProxy.java').read_text()
+assert 'rewriteCallingPackage(args)' in conn and 'wrapCallback(args)' in conn
+assert 'unwrapCallback(args)' in conn
+assert 'probeConnArrival' in conn and 'probeConnRewrite' in conn
+for event in ('gms_conn_cb_rewrite', 'gms_conn_cb_arrival'):
+    assert event in checks, event
+assert 'tag.startsWith("gms_conn_")' in checks
+assert 'probeWakePass' not in checks and 'probeGmsService' not in checks
+assert 'passWakeLock' not in (base / 'fake/service/IPowerManagerProxy.java').read_text()
+assert 'probeAlarmCategory' not in (base / 'fake/service/IAlarmManagerProxy.java').read_text()
+print('1.3.76 connectivity-only source checks passed')

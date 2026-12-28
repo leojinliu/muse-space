@@ -19,6 +19,8 @@ import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.hook.ScanClass;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
+import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.utils.Slog;
 
 
@@ -191,6 +193,89 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
     }
 
 
+
+
+    // 1.3.76: guest GMS registers network callbacks with its own package
+    // name while running under the host uid; ConnectivityService
+    // validates calling package against uid and can throw
+    // SecurityException, which the hooks below used to swallow as a
+    // fake success (conn cb counters stayed 0/0 on device, and even the
+    // probe enum was dropped by routing). For the GMS caller only:
+    // rewrite a calling-package argument equal to the guest package to
+    // the host package, and wrap the INetworkCallback so callback
+    // arrival (onAvailable/onCapabilitiesChanged/...) is observable as
+    // an enum. The wrapper binder forwards every transact unchanged;
+    // unregister substitutes the same wrapper so identity matches.
+    private static final java.util.Map<android.os.IBinder, Object> sCallbackWrappers =
+            new java.util.WeakHashMap<>();
+
+    private static boolean gmsCaller() {
+        try {
+            return "com.google.android.gms".equals(BActivityThread.getAppPackageName());
+        } catch (RuntimeException | LinkageError ignored) { return false; }
+    }
+
+    private static void rewriteCallingPackage(Object[] args) {
+        if (args == null || !gmsCaller()) return;
+        String guest = BActivityThread.getAppPackageName();
+        String host = BlackBoxCore.getHostPkg();
+        if (guest == null || host == null || guest.equals(host)) return;
+        for (int i = 0; i < args.length; i++) {
+            if (guest.equals(args[i])) {
+                args[i] = host;
+                top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeConnRewrite();
+            }
+        }
+    }
+
+    private static void wrapCallback(Object[] args) {
+        if (args == null || !gmsCaller()) return;
+        for (int i = 0; i < args.length; i++) {
+            Object arg = args[i];
+            if (!(arg instanceof android.os.IInterface)) continue;
+            final android.os.IBinder delegate = ((android.os.IInterface) arg).asBinder();
+            if (delegate == null) continue;
+            synchronized (sCallbackWrappers) {
+                Object existing = sCallbackWrappers.get(delegate);
+                if (existing != null) { args[i] = existing; return; }
+            }
+            Class<?>[] interfaces = arg.getClass().getInterfaces();
+            if (interfaces.length == 0) return;
+            final android.os.Binder wrapperBinder = new android.os.Binder() {
+                @Override
+                protected boolean onTransact(int code, android.os.Parcel data,
+                        android.os.Parcel reply, int flags) throws android.os.RemoteException {
+                    top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeConnArrival();
+                    return delegate.transact(code, data, reply, flags);
+                }
+            };
+            Object proxy = java.lang.reflect.Proxy.newProxyInstance(
+                    arg.getClass().getClassLoader(), interfaces,
+                    (p, m, a) -> {
+                        if ("asBinder".equals(m.getName())) return wrapperBinder;
+                        try { return m.invoke(arg, a); }
+                        catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+                    });
+            synchronized (sCallbackWrappers) { sCallbackWrappers.put(delegate, proxy); }
+            args[i] = proxy;
+            return;
+        }
+    }
+
+    private static void unwrapCallback(Object[] args) {
+        if (args == null || !gmsCaller()) return;
+        for (int i = 0; i < args.length; i++) {
+            Object arg = args[i];
+            if (!(arg instanceof android.os.IInterface)) continue;
+            android.os.IBinder delegate = ((android.os.IInterface) arg).asBinder();
+            if (delegate == null) continue;
+            synchronized (sCallbackWrappers) {
+                Object existing = sCallbackWrappers.get(delegate);
+                if (existing != null) args[i] = existing;
+            }
+            return;
+        }
+    }
 
     @ProxyMethod("getNetworkInfo")
     public static class GetNetworkInfo extends MethodHook {
@@ -520,6 +605,8 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Slog.d(TAG, "Intercepting requestNetwork call for internet access");
+            rewriteCallingPackage(args);
+            wrapCallback(args);
             try {
                 
                 Object result = method.invoke(who, args);
@@ -563,6 +650,8 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Slog.d(TAG, "Intercepting registerNetworkCallback for internet access");
+            rewriteCallingPackage(args);
+            wrapCallback(args);
             try {
                 
                 Object result = method.invoke(who, args);
@@ -584,6 +673,8 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Slog.d(TAG, "Intercepting registerDefaultNetworkCallback for internet access");
+            rewriteCallingPackage(args);
+            wrapCallback(args);
             try {
                 
                 Object result = method.invoke(who, args);
@@ -760,6 +851,8 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Slog.d(TAG, "Intercepting registerNetworkCallback with NetworkRequest for internet access");
+            rewriteCallingPackage(args);
+            wrapCallback(args);
             try {
                 
                 Object result = method.invoke(who, args);
@@ -781,6 +874,7 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Slog.d(TAG, "Intercepting unregisterNetworkCallback for internet access");
+            unwrapCallback(args);
             try {
                 
                 Object result = method.invoke(who, args);
