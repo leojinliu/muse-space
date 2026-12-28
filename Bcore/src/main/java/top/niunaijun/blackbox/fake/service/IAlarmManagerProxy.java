@@ -32,6 +32,14 @@ public class IAlarmManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeAlarmSet();
+            // 1.3.78: category probe only, still swallowed. Guest
+            // PendingIntents are not proxied anywhere in this codebase,
+            // so passing the alarm to the host would fire it as the host
+            // uid at a guest component that never routes back into the
+            // guest -- wakeups with no delivery, across all profiles.
+            // MCS heartbeat/reconnect reliance is measured first via
+            // wakeup/interval categories.
+            top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeAlarmCategory(args);
             return 0;
         }
     }

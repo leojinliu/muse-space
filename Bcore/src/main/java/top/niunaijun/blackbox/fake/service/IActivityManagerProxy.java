@@ -254,6 +254,11 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 NotificationChecks.Registration.request(intent.getAction(), "start");
             if (intent != null) NotificationChecks.Registration.outgoing(intent.getAction(),
                     intent.getComponent() == null ? intent.getPackage() : intent.getComponent().getPackageName(),true);
+            // 1.3.78: checkin/MCS/GSF start category (enum only).
+            if (intent != null) NotificationChecks.probeGmsService(
+                    intent.getComponent() == null ? intent.getPackage() : intent.getComponent().getPackageName(),
+                    intent.getComponent() == null ? null : intent.getComponent().getClassName(),
+                    intent.getAction(), true, false);
             String resolvedType = (String) args[2];
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, 0, resolvedType, BActivityThread.getUserId());
             if (resolveInfo == null) {
@@ -401,9 +406,16 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, 0, resolvedType, userId);
             if (registration) NotificationChecks.client(resolveInfo != null && resolveInfo.serviceInfo != null
                     ? Client.registration_resolved : Client.registration_unresolved);
+            // 1.3.78: checkin/MCS/GSF bind category (enum only), recorded
+            // before the bloat filter so a blocked target is visible too.
+            if (resolveInfo != null && resolveInfo.serviceInfo != null)
+                NotificationChecks.probeGmsService(resolveInfo.serviceInfo.packageName,
+                        resolveInfo.serviceInfo.name, intent.getAction(), false, false);
             if (resolveInfo != null && resolveInfo.serviceInfo != null
                     && top.niunaijun.blackbox.core.GmsCore.isBlockedGmsBloatService(
                             resolveInfo.serviceInfo.packageName, resolveInfo.serviceInfo.name)) {
+                NotificationChecks.probeGmsService(resolveInfo.serviceInfo.packageName,
+                        resolveInfo.serviceInfo.name, intent.getAction(), false, true);
                 if (registration) NotificationChecks.client(Client.registration_filtered);
                 Slog.d(TAG, "Skipping bind to non-essential GMS service: " + resolveInfo.serviceInfo.name);
                 return 0;

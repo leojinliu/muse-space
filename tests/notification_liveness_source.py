@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 507' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.77"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 508' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.78"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.77'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.78'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -257,8 +257,6 @@ assert 'probeConnArrival' in conn and 'probeConnRewrite' in conn
 for event in ('gms_conn_cb_rewrite', 'gms_conn_cb_arrival'):
     assert event in checks, event
 assert 'tag.startsWith("gms_conn_")' in checks
-assert 'probeGmsService' not in checks
-assert 'probeAlarmCategory' not in (base / 'fake/service/IAlarmManagerProxy.java').read_text()
 print('1.3.76 connectivity-only source checks passed')
 
 
@@ -273,6 +271,26 @@ assert 'BlackBoxCore.getHostPkg()' in power
 for event in ('gms_wake_pass', 'gms_wake_swallowed'):
     assert event in checks, event
 assert 'tag.startsWith("gms_wake_")' in checks
-assert 'probeGmsService' not in checks
-assert 'probeAlarmCategory' not in (base / 'fake/service/IAlarmManagerProxy.java').read_text()
 print('1.3.77 wakelock-only source checks passed')
+
+# 1.3.78: checkin/MCS/GSF + swallowed-alarm probes only, on the .77
+# baseline. Pure observation: no behaviour change, no alarm
+# pass-through, no reply wrapper, no name flip.
+alarm = (base / 'fake/service/IAlarmManagerProxy.java').read_text()
+assert 'probeAlarmCategory(args)' in alarm
+assert 'return 0;' in alarm
+iam78 = (base / 'fake/service/IActivityManagerProxy.java').read_text()
+assert iam78.count('probeGmsService(') == 3
+assert 'intent.getAction(), true, false' in iam78
+assert 'intent.getAction(), false, true' in iam78
+for event in ('gms_alarm_wakeup', 'gms_alarm_interval_none',
+              'gms_alarm_interval_short', 'gms_alarm_interval_long',
+              'gms_svc_checkin_bind', 'gms_svc_checkin_start',
+              'gms_svc_mcs_bind', 'gms_svc_mcs_start',
+              'gms_svc_gsf_bind', 'gms_svc_gsf_start',
+              'gms_svc_blocked_bind'):
+    assert event in checks, event
+assert 'tag.startsWith("gms_alarm_")' in checks
+assert 'tag.startsWith("gms_svc_")' in checks
+assert 'event == Client.gms_svc_blocked_bind' in checks
+print('1.3.78 checkin/MCS/alarm probe-only source checks passed')

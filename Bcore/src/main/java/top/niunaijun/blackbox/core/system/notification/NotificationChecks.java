@@ -504,7 +504,21 @@ public final class NotificationChecks {
         // 1.3.77: GMS wakelock pass-through outcome. gms_wake_ routes
         // to the PUSH ring under the provider number. Enum only.
         // Append only.
-        gms_wake_pass, gms_wake_swallowed
+        gms_wake_pass, gms_wake_swallowed,
+        // 1.3.78: guest GMS checkin/MCS/GSF service bind/start and
+        // swallowed-alarm categories. Registration reaches GMS but no
+        // reply returns (.73 transact in/out, .77 token still unknown),
+        // so observe the layers under registration. Alarm stays
+        // swallowed: guest PendingIntents are not proxied, so a host
+        // alarm would fire misrouted. gms_alarm_/gms_svc_ route to the
+        // PUSH ring under the provider number. Enum only; no account,
+        // device id, token or contents. Append only.
+        gms_alarm_wakeup, gms_alarm_interval_none,
+        gms_alarm_interval_short, gms_alarm_interval_long,
+        gms_svc_checkin_bind, gms_svc_checkin_start,
+        gms_svc_mcs_bind, gms_svc_mcs_start,
+        gms_svc_gsf_bind, gms_svc_gsf_start,
+        gms_svc_blocked_bind
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -852,6 +866,49 @@ public final class NotificationChecks {
     public static void probeWakePass(boolean pass) {
         client(pass ? Client.gms_wake_pass : Client.gms_wake_swallowed);
     }
+    // 1.3.78 probes. All enum-only; arguments are classified, never
+    // stored. client() writes via the async WRITER thread, so no
+    // heavy lock is taken on binder/main threads.
+    // Alarm type/interval categories only. RTC_WAKEUP=0,
+    // ELAPSED_REALTIME_WAKEUP=2. Interval 0 = one-shot.
+    public static void probeAlarmCategory(Object[] args) {
+        if (providerProcess == 0 || args == null) return;
+        try {
+            if (args.length > 0 && args[0] instanceof Number) {
+                int type = ((Number) args[0]).intValue();
+                if (type == 0 || type == 2) client(Client.gms_alarm_wakeup);
+            }
+            long interval = -1;
+            if (args.length > 3 && args[3] instanceof Number)
+                interval = ((Number) args[3]).longValue();
+            client(interval == 0 ? Client.gms_alarm_interval_none
+                    : interval > 0 && interval < 60000L ? Client.gms_alarm_interval_short
+                    : interval >= 60000L ? Client.gms_alarm_interval_long
+                    : Client.gms_alarm_interval_none);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    // Checkin/MCS/GSF service bind/start categories. Class/action are
+    // matched against known substrings only; neither is recorded.
+    public static void probeGmsService(String pkg, String cls, String action,
+                                       boolean start, boolean blocked) {
+        // Blocked binds are seen in the caller's (often Muse) process,
+        // so they are recorded without the provider gate; the client()
+        // routing below falls back to the caller number for them.
+        if (providerProcess == 0 && !blocked) return;
+        try {
+            if (blocked) { client(Client.gms_svc_blocked_bind); return; }
+            String c = cls == null ? "" : cls.toLowerCase(java.util.Locale.US);
+            String a = action == null ? "" : action.toLowerCase(java.util.Locale.US);
+            if ("com.google.android.gsf".equals(pkg)) {
+                client(start ? Client.gms_svc_gsf_start : Client.gms_svc_gsf_bind);
+            } else if (c.contains("checkin") || a.contains("checkin")) {
+                client(start ? Client.gms_svc_checkin_start : Client.gms_svc_checkin_bind);
+            } else if (c.contains(".mcs.") || c.contains("mcsservice")
+                    || c.contains("gtalk") || a.contains("gtalk")) {
+                client(start ? Client.gms_svc_mcs_start : Client.gms_svc_mcs_bind);
+            }
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
     public static void probeAlarmSet() {
         Registration.probe(providerProcess > 0 ? Registration.C_ALARM_GMS :
                 clientProcess > 0 ? Registration.C_ALARM_MUSE : Registration.C_ALARM_OTHER);
@@ -932,7 +989,8 @@ public final class NotificationChecks {
         }
         String tag = event.name();
         boolean provider = tag.startsWith("gms_bind_") || tag.startsWith("gms_filtered_") || tag.startsWith("gms_grace_")
-                || tag.startsWith("gms_kill_") || tag.startsWith("gms_conn_") || tag.startsWith("gms_wake_");
+                || tag.startsWith("gms_kill_") || tag.startsWith("gms_conn_") || tag.startsWith("gms_wake_")
+                || tag.startsWith("gms_alarm_") || tag.startsWith("gms_svc_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -942,7 +1000,7 @@ public final class NotificationChecks {
         // was identified as instead of dropping non-GMS callers. The
         // fallback is kill-only: other provider events must still be
         // dropped when this process is not the provider.
-        int number = tag.startsWith("gms_kill_")
+        int number = tag.startsWith("gms_kill_") || event == Client.gms_svc_blocked_bind
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
