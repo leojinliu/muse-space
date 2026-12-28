@@ -208,13 +208,20 @@ public class DaemonService extends Service {
                 || processName.startsWith(gms + ":") || processName.startsWith(gms + "."));
         if (!nameValid)
             NotificationChecks.record(Event.reg_gate_client_name_invalid, user);
-        ProcessRecord process = nameValid
-                ? BProcessManagerService.get().findProcessRecord(gms, processName, user) : null;
-        // 1.3.70: the client still reports the declared main process
-        // name, but ActiveServices remapped the bind into the
-        // :persistent slot, so lease that slot (same user) instead of
-        // falling through to an arbitrary GMS process.
-        if (process == null && gms.equals(processName)) {
+        // 1.3.75: never lease the GMS main-process slot from the client
+        // trigger. ActiveServices remaps the registration bind into the
+        // :persistent slot and leases it there; the client still reports
+        // the declared main name, and a main record usually exists (other
+        // GMS binds), so the old lookup leased BOTH slots. On device
+        // (.73, 2026-12-28) the extra main slot got the FGS hold and
+        // ANR-died ~30s later in all four profiles, popping the host
+        // ANR dialog, while the persistent slot lived the full lease.
+        // For a main-name report, lease the persistent slot only; if it
+        // is absent or dead, lease nothing here (the ActiveServices
+        // path already leased whatever slot actually serves the bind,
+        // including its fallback-to-main case).
+        ProcessRecord process = null;
+        if (nameValid && gms.equals(processName)) {
             process = BProcessManagerService.get().findProcessRecord(
                     gms, gms + ":persistent", user);
             if (process != null && (process.bActivityThread == null
@@ -223,9 +230,12 @@ public class DaemonService extends Service {
             if (process != null)
                 NotificationChecks.process(Event.reg_remap_client_persistent, user,
                         process.diagnosticNumber);
+        } else if (nameValid) {
+            process = BProcessManagerService.get().findProcessRecord(gms, processName, user);
         }
-        if (process == null) {
+        if (process == null && !gms.equals(processName)) {
             process = BProcessManagerService.get().findAnyProcessRecord(gms, user);
+            if (process != null && gms.equals(process.processName)) process = null;
             if (process != null)
                 NotificationChecks.process(Event.reg_gate_client_fallback_process, user,
                         process.diagnosticNumber);
