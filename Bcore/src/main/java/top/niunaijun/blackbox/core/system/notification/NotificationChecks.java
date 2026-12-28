@@ -493,7 +493,15 @@ public final class NotificationChecks {
         // triggers GMS process cleanup. reg_unbind_ routes to the PUSH
         // ring under the Muse client number. Append only.
         reg_unbind_delayed, reg_unbind_extended, reg_unbind_released,
-        reg_unbind_failed, reg_unbind_rebind_cancelled
+        reg_unbind_failed, reg_unbind_rebind_cancelled,
+        // 1.3.73: registration-binder transact direction only. The
+        // 1.3.71/.72 process-name flip ANR'd on device twice, so .73
+        // returns to the .70 behaviour and keeps just this probe:
+        // transact_in = request reached the GMS slot, out = delegate
+        // returned, error = delegate threw. reg_reply_ routes to the
+        // PUSH ring under the provider number. Enum only; parcels are
+        // never read. Append only.
+        reg_reply_transact_in, reg_reply_transact_out, reg_reply_transact_error
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -914,7 +922,7 @@ public final class NotificationChecks {
         }
         String tag = event.name();
         boolean provider = tag.startsWith("gms_bind_") || tag.startsWith("gms_filtered_") || tag.startsWith("gms_grace_")
-                || tag.startsWith("gms_kill_");
+                || tag.startsWith("gms_kill_") || tag.startsWith("reg_reply_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -936,7 +944,8 @@ public final class NotificationChecks {
                     tag.startsWith("push_") || tag.startsWith("notify_") || event == Client.token_event ||
                     event == Client.registration_response || tag.startsWith("registration_reply_") ? Ring.DELIVERY :
                     provider || tag.startsWith("registration_") ||
-                    (tag.startsWith("reg_client_") || tag.startsWith("reg_unbind_")) ? Ring.PUSH : Ring.GUEST;
+                    (tag.startsWith("reg_client_") || tag.startsWith("reg_unbind_") ||
+                    tag.startsWith("reg_reply_")) ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];
                 if (elapsed >= 0 && elapsed < 1000 && ring == Ring.GUEST) return;
