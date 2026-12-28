@@ -18,6 +18,7 @@ public class ProcessRecord extends Binder {
     public final ApplicationInfo info;
     final public String processName;
     public volatile IBActivityThread bActivityThread;
+    public volatile android.os.IBinder launchLife;
     public IInterface appThread;
     public int uid;
     public volatile int pid;

@@ -57,6 +57,11 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
 
     @Override
     public Intent prepareDualTask(int userId, IBinder observer) throws RemoteException {
+        return prepareSpaceTask(userId, observer, null);
+    }
+
+    @Override
+    public Intent prepareSpaceTask(int userId, IBinder observer, Bundle lifetime) throws RemoteException {
         if (!dualEnabled() || userId < 0 || observer == null || !observer.isBinderAlive()) return null;
         final String pkg = "com.facebook.aura";
         if (!mPms.isInstalled(pkg, userId)) return null;
@@ -72,7 +77,7 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
         ActivityStack stack = getOrCreateSpaceLocked(userId).mStack;
         synchronized (stack) {
             ActivityRecord record = stack.newActivityRecord(launcher, info, null, userId);
-            Intent shadow = stack.startDualActivityProcess(userId, launcher, info, record);
+            Intent shadow = stack.startDualActivityProcess(userId, launcher, info, record, lifetime);
             synchronized (dualObservers) { dualObservers.put(record, observer); }
             return DualLaunch.document(shadow);
         }

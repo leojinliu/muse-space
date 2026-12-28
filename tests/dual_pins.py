@@ -37,6 +37,8 @@ stubs = {
 }""",
 "android.os.SystemClock": "class SystemClock {public static long now;public static long currentThreadTimeMillis(){return 0;} public static long uptimeMillis(){return now;} public static long base,originNanos; public static void beginHost(){base=now;originNanos=System.nanoTime();} public static void endHost(){now=elapsedRealtime();originNanos=0;} public static long elapsedRealtime(){return originNanos==0?now:base+(System.nanoTime()-originNanos)/1000000;}}",
 "android.app.Service": """class Service extends android.content.Context {
+ public android.content.ComponentName startService(android.content.Intent i){return i.getComponent();}
+ public android.content.ComponentName startForegroundService(android.content.Intent i){return startService(i);}
  public static int START_NOT_STICKY=2;
  public void stopSelf(){}
  public static final int START_STICKY=1;
@@ -102,7 +104,9 @@ stubs = {
  };
 }""",
 "android.os.Process":"class Process {public static long getStartElapsedRealtime(){return 0;}public static int myPid(){return 42;}public static int myUid(){return 1;}}",
+"top.niunaijun.blackbox.core.system.ExitDiagnostics":"class ExitDiagnostics {public static void registrationEnded(ProcessRecord p){}}",
 "top.niunaijun.blackbox.core.system.BProcessManagerService":"""class BProcessManagerService {
+ public ProcessRecord findAnyProcessRecord(String pkg,int user){return getPackageProcessAsUser(pkg,user).stream().findFirst().orElse(null);}
  public static boolean free=true; public static int starts;
  public static ProcessRecord target;
  private static final Object mProcessLock=new Object();
@@ -131,7 +135,7 @@ stubs = {
  }
  // PRODUCTION
 }""",
-"top.niunaijun.blackbox.proxy.ProxyService":'class ProxyService {public static String ACTION_KEEP_ALIVE="keep";}',
+"top.niunaijun.blackbox.proxy.ProxyService":'class ProxyService {public static String ACTION_KEEP_ALIVE="keep", ACTION_REG_HOLD_FGS="fgs", ACTION_REG_HOLD="hold", ACTION_REG_HOLD_STOP="stop";}',
 "top.niunaijun.blackbox.proxy.ProxyManifest":'class ProxyManifest {public static int FREE_COUNT=50; public static String getProxyService(int i){return "java.lang.Object";} public static String getProcessName(int i){return "p"+i;}}',
 "top.niunaijun.blackbox.utils.compat.BuildCompat":"class BuildCompat {public static boolean isOreo(){return false;}}",
 "android.os.Parcelable": "interface Parcelable {}",
@@ -950,6 +954,7 @@ stubs = {
  public static int getUserId(){return user;} public static String getAppPackageName(){return "com.facebook.aura";}
 }""",
 "top.niunaijun.blackbox.core.system.am.IBActivityManagerService": """interface IBActivityManagerService extends android.os.IInterface {
+ android.content.Intent prepareSpaceTask(int user,android.os.IBinder observer,android.os.Bundle lifetime);
  android.content.Intent prepareDualTask(int user,android.os.IBinder observer);
  android.os.IBinder claimDualTask(int task,android.os.IBinder observer);
  boolean setDualLink(int i,int u,String id,android.os.Bundle data);
@@ -966,6 +971,8 @@ stubs = {
 }""",
 "top.niunaijun.blackbox.fake.frameworks.BActivityManager": """class BActivityManager extends Manager<top.niunaijun.blackbox.core.system.am.IBActivityManagerService> {}""",
 "top.niunaijun.blackbox.BlackBoxCore": """class BlackBoxCore implements top.niunaijun.blackbox.core.system.am.IBActivityManagerService {
+ public static BlackBoxCore get(){return new BlackBoxCore();}
+ public boolean isServerProcess(){return true;}
  public static boolean installed=true;
  public static top.niunaijun.blackbox.fake.frameworks.BPackageManager getBPackageManager(){
   return new top.niunaijun.blackbox.fake.frameworks.BPackageManager();
@@ -975,6 +982,11 @@ stubs = {
  public static int prepares, waits; public static boolean stale;
  public static android.os.IBinder observer;
  public static Runnable during; public static String forcedKey;
+ public static android.os.Binder launchLife=new android.os.Binder();
+ public android.content.Intent prepareSpaceTask(int user,android.os.IBinder o,android.os.Bundle lifetime) {
+  lifetime.putBinder("launchLife",launchLife);
+  return prepareDualTask(user,o);
+ }
  public android.content.Intent prepareDualTask(int user,android.os.IBinder o) {
   assert user==7 || (user==8 && Boolean.getBoolean("profiles"));
   prepares++;observer=o;
@@ -1805,6 +1817,16 @@ class Rewrite {
                 run_source(folder,"extraSeed","SourceChecks")
                 run_source(folder,case,"SourceChecks")
             raise SystemExit(0)
+        launch_cases=("LaunchSwitch","LaunchQueued","LaunchDeath","LaunchLive","LaunchCreated",
+                      "LaunchAlreadyDead","LaunchRevoked","LaunchUnknown","LaunchRepeat")
+        if os.environ.get("LAUNCH_ONLY"):
+            seed=t/"launchSeed";seed.mkdir()
+            run_source(seed,"singleSeed","SourceChecks")
+            for suffix in launch_cases:
+                folder=t/("launch"+suffix)
+                shutil.copytree(seed,folder)
+                run_source(folder,"singleBoot"+suffix,"SourceChecks")
+            raise SystemExit(0)
         if os.environ.get("BACK_ONLY") or not any(os.environ.get(name) for name in
                 ("COVER_ONLY", "BIND_ONLY", "REDRAW_ONLY", "REPAIR_ONLY")):
             for suffix in ("Normal","Passive","Mismatch","Installed","PassiveAgain","Token","Keyboard","Missing","Other","Stop"):
@@ -1881,7 +1903,7 @@ class Rewrite {
             run_source(folder,mode,"SourceChecks")
             if mode=="singleSeed":
                 for fail in ("CachedVisible","CachedStopped","CachedRace","CachedLive","Layout","Refused","HandoffClean","HandoffLost","HandoffWarm","HandoffLive",
-                             "HandoffTag","HandoffDocument","HandoffEndpoint","HandoffLife","HandoffBoot","HandoffRevoke"):
+                             "HandoffTag","HandoffDocument","HandoffEndpoint","HandoffLife","HandoffBoot","HandoffRevoke")+launch_cases:
                     copy=t/("first"+fail)
                     shutil.copytree(folder,copy)
                     run_source(copy,"singleBoot"+fail,"SourceChecks")

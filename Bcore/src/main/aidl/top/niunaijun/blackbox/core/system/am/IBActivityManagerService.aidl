@@ -73,4 +73,6 @@ interface IBActivityManagerService {
     // bind so the server can lease the registration process; caller
     // identity comes from the Binder pid, the name is only a hint.
     void onRegistrationBind(int userId, String processName);
+    // Keep the death-only handle out of the launch Intent and task history.
+    Intent prepareSpaceTask(int userId, in IBinder observer, out Bundle lifetime);
 }

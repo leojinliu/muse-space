@@ -59,8 +59,8 @@ class Probe {
     static class ProxyManifest {static int FREE_COUNT=50;static String getProcessName(int id){return "proc";}}
     static class Build {static class VERSION {static int SDK_INT=37;}}
     static class BRBundle {static BRBundle get(Bundle b){throw new AssertionError();} IBinder getIBinder(String k){throw new AssertionError();}}
-    static class IBinder {boolean isBinderAlive(){return !("dead".equals(fault) && blocked());} IBinder asBinder(){return this;}}
-    static class Bundle {void putParcelable(Object...args){} void putInt(Object...args){} void putString(Object...args){} IBinder getBinder(String k){return new IBinder();}}
+    static class IBinder {String key; boolean isBinderAlive(){return !("dead".equals(fault) && blocked());} IBinder asBinder(){return this;}}
+    static class Bundle {void putParcelable(Object...args){} void putInt(Object...args){} void putString(Object...args){} IBinder getBinder(String k){IBinder b=new IBinder();b.key=k;return b;}}
     static class BundleCompat {"""+binder+"""}
     static String fault;
     static Probe instance;
@@ -100,7 +100,7 @@ class Probe {
     }
     static class ProcessRecord {
         int uid,bpid,buid,callingBUid,userId,museOwner,diagnosticNumber,pid;
-        String processName; Gate initLock=new Gate(); IBinder bActivityThread;
+        String processName; Gate initLock=new Gate(); IBinder bActivityThread, launchLife;
         String pkg;
         ProcessRecord(ApplicationInfo i,String p){processName=p;pkg=i.name;}
         String getPackageName(){return pkg;}
@@ -109,6 +109,8 @@ class Probe {
         String getProviderAuthority(){return "fake";}
     }
     boolean attachClientL(ProcessRecord r,IBinder b){
+        assert "_Black_|_client_".equals(b.key);
+        assert r.launchLife!=b && "_ms_launch_life".equals(r.launchLife.key);
         r.bActivityThread=b;
         if(blocked() && fault.equals("attach"))stall();
         r.initLock.opened.countDown();return true;}

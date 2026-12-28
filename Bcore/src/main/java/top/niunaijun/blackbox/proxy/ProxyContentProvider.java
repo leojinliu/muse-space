@@ -36,6 +36,11 @@ public class ProxyContentProvider extends ContentProvider {
 
             Bundle bundle = new Bundle();
             BundleCompat.putBinder(bundle, "_Black_|_client_", BlackBoxCore.currentActivityThread());
+            // Expose only a process lifetime, never the guest's activity thread.
+            if ("com.facebook.aura".equals(appConfig.packageName)
+                    && appConfig.packageName.equals(appConfig.processName)) {
+                BundleCompat.putBinder(bundle, "_ms_launch_life", new android.os.Binder());
+            }
             return bundle;
         }
         return super.call(method, arg, extras);

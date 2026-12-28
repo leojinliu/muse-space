@@ -121,7 +121,13 @@ public final class NotificationChecks {
         reg_subreason_isolated_not_needed, reg_subreason_invalid_start,
         reg_subreason_invalid_state, reg_subreason_invalid_pid,
         reg_subreason_invalid_uid, reg_subreason_undelivered_broadcast,
-        reg_subreason_short_fgs_timeout
+        reg_subreason_short_fgs_timeout,
+        // 1.3.70: registration bind remapped into the long-lived GMS
+        // :persistent slot (the fresh main-process slot died by SIGKILL
+        // ~130ms after bind on device, bound + FGS + persistent flag
+        // notwithstanding). Append only; reg_remap_ shares the reg
+        // retention budget and the per-profile dedup.
+        reg_remap_persistent, reg_remap_fallback_main, reg_remap_client_persistent
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -205,7 +211,8 @@ public final class NotificationChecks {
         return name.startsWith("reg_lease_") || name.startsWith("reg_gate_") ||
                 name.startsWith("reg_proc_") || name.startsWith("reg_hold_") ||
                 name.startsWith("reg_exit_") || name.startsWith("reg_signal_") ||
-                name.startsWith("reg_importance_") || name.startsWith("reg_subreason_");
+                name.startsWith("reg_importance_") || name.startsWith("reg_subreason_") ||
+                name.startsWith("reg_remap_");
     }
 
     private static boolean persistentEvent(Entry e) {
@@ -241,7 +248,8 @@ public final class NotificationChecks {
             capEvent(entries, entry.event, 4);
         // Gate probes repeat on every registration bind; keep only the
         // latest marker per profile and gate.
-        if (entry.event.name().startsWith("reg_gate_"))
+        if (entry.event.name().startsWith("reg_gate_") ||
+                entry.event.name().startsWith("reg_remap_"))
             entries.removeIf(old -> old.event == entry.event && old.alias.equals(entry.alias));
         if (entry.event == Event.active_query_failed || entry.event == Event.active_query_matched ||
                 entry.event == Event.active_query_unmapped)

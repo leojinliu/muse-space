@@ -388,7 +388,7 @@ public class ActivityStack {
     // Only the already validated diagnostic document launch calls this.
     // The worker reads a theme, never starts a process or mutates an Intent.
     // The original Binder thread still chooses the process and builds the proxy.
-    Intent startDualActivityProcess(int userId, Intent intent, ActivityInfo info, ActivityRecord record) {
+    Intent startDualActivityProcess(int userId, Intent intent, ActivityInfo info, ActivityRecord record, Bundle lifetime) {
         record.spaceDocument = true;
         long start = System.nanoTime();
         ProxyActivityRecord target = new ProxyActivityRecord(userId, info, intent, record);
@@ -405,6 +405,7 @@ public class ActivityStack {
             startTime("process_ready",start);
             if (app == null) throw new IllegalStateException("Dual process unavailable");
             boolean transparent = theme.get();
+            if (lifetime != null) lifetime.putBinder("launchLife", app.launchLife);
             startTime("proxy_ready",start);
             return finishProxy(new Intent(),intent,app.bpid,target,transparent);
         } catch (InterruptedException e) {

@@ -33,6 +33,7 @@ for name in ['android.os.Bundle', 'android.os.Looper', 'android.os.Message', 'an
              'proxy.ProxyActivity','proxy.ProxyManifest','proxy.record.ProxyActivityRecord']]:
     cls = name.split('.')[-1]
     body = {
+    'Bundle':'public IBinder life; public void putBinder(String key,IBinder value){assert key.equals("launchLife");life=value;}',
     'Looper':'public static Looper getMainLooper(){return null;}',
     'Message':'public Object obj; public int what; public static Message obtain(Object... a){return null;}',
     'Handler':'''public Handler(Looper l){} public void handleMessage(Message m){}
@@ -73,7 +74,7 @@ for name in ['android.os.Bundle', 'android.os.Looper', 'android.os.Message', 'an
     'BlackBoxCore':'public static Context getContext(){return new Context();} public static String getHostPkg(){return "host";} public static String getAppPackageName(){return "guest";}',
     'ActivityManagerCompat':'public static final int START_FLAG_DEBUG=2,START_FLAG_NATIVE_DEBUGGING=8,START_FLAG_TRACK_ALLOCATION=4;',
     'BProcessManagerService':'public static BProcessManagerService get(){return new BProcessManagerService();} public ProcessRecord startProcessLocked(Object... a){ProcessRecord.run(false);return ProcessRecord.fail?null:new ProcessRecord();}',
-    'ProcessRecord':'''public int userId=7,bpid; public String processName="guest"; public String getPackageName(){return processName;} public IInterface appThread; public ProcessRecord bActivityThread=this;
+    'ProcessRecord':'''public static final android.os.IBinder launchLife=new android.os.Binder(); public int userId=7,bpid; public String processName="guest"; public String getPackageName(){return processName;} public IInterface appThread; public ProcessRecord bActivityThread=this;
         public static volatile boolean measure,fail,transparent,broken;
         public static final java.util.concurrent.CountDownLatch start=new java.util.concurrent.CountDownLatch(2);
         public static volatile long processEnd,themeStart;
@@ -268,18 +269,20 @@ stub(base+'.core.system.am.Smoke', '''class Smoke {
             ActivityRecord r=stack.newActivityRecord(main,themeInfo,null,7);
             ProcessRecord.transparent=true;ProcessRecord.measure=true;
             long before=System.nanoTime();
-            Intent shadow=stack.startDualActivityProcess(7,main,themeInfo,r);
+            android.os.Bundle lifetime=new android.os.Bundle();
+            Intent shadow=stack.startDualActivityProcess(7,main,themeInfo,r,lifetime);
+            assert lifetime.life==ProcessRecord.launchLife;
             long elapsed=(System.nanoTime()-before)/1000000;
             ProcessRecord.measure=false;
             assert (ProcessRecord.themeStart < ProcessRecord.processEnd)!=Boolean.getBoolean("previous");
             assert shadow.component.name().equals("transparent") && shadow.target==main && shadow.user==7 && shadow.record==r;
             System.out.println("THEME wall_ms="+elapsed);
             ProcessRecord.broken=true;
-            shadow=stack.startDualActivityProcess(7,main,themeInfo,r);
+            shadow=stack.startDualActivityProcess(7,main,themeInfo,r,null);
             assert shadow.component.name().equals("stub") && shadow.target==main && shadow.record==r;
             ProcessRecord.broken=ProcessRecord.transparent=false;
             ProcessRecord.fail=true;
-            try { stack.startDualActivityProcess(7,main,themeInfo,r);throw new AssertionError(); }
+            try { stack.startDualActivityProcess(7,main,themeInfo,r,null);throw new AssertionError(); }
             catch(RuntimeException expected){} finally{ProcessRecord.fail=false;}
             break;
         }
@@ -289,7 +292,7 @@ stub(base+'.core.system.am.Smoke', '''class Smoke {
             ActivityInfo ai=new ActivityInfo(); ai.name=name; ai.packageName="com.facebook.aura";
             ai.launchMode=ActivityInfo.LAUNCH_SINGLE_TOP;
             ActivityRecord space=stack.newActivityRecord(home,ai,null,7);
-            stack.startDualActivityProcess(7,home,ai,space);
+            stack.startDualActivityProcess(7,home,ai,space,null);
             int profile=test.equals("profileResume")?2:1;
             int doc=3-profile;
             stack.onActivityCreated(new ProcessRecord(),doc,new Binder(),space);

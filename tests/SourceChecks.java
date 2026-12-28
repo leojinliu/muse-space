@@ -1829,16 +1829,104 @@ public final class SourceChecks {
             else TabChecks.tree(source.window.decor,MarkChecks.page(),MarkChecks.item(tags[0],true));
             assert nonce(request(0,true))==null;
         }
-        if(boot)android.provider.Settings.Global.count++;
+        if(boot && !mode.equals("singleBootLaunchRepeat"))android.provider.Settings.Global.count++;
         var p=publish(0);
         if(!boot&&!manual){
             assert nonce(p)!=null && first(p)!=null;
             assert nonce(p).equals(nonce(request(0,true)));
             DualWatch.paused(source);
         }else if(boot)assert records.load(host,7,p.target.action).valid(host);
+        if(mode.equals("singleBootLaunchUnknown")){
+            BlackBoxCore.launchLife=null;
+            assert start(p.target).finished && !extra.idle();
+            assert start(p.target).finished && Activity.launched.size()==1;
+            android.os.Handler.advance(29999);
+            assert !extra.idle() && Activity.launched.size()==1;
+            android.os.Handler.advance(10);
+            assert extra.idle() && records.load(host,7,p.target.action).valid(host);
+            System.out.println("PASS unknown lifetime retains launch deadline and binding");return;
+        }
+        if(mode.equals("singleBootLaunchAlreadyDead")){
+            BlackBoxCore.launchLife.live=false;
+            assert start(p.target).finished && Activity.launched.isEmpty() && extra.idle();
+            BlackBoxCore.launchLife=new android.os.Binder();
+            assert start(p.target).finished && Activity.launched.size()==1 && AlertDialog.prompts==0;
+            System.out.println("PASS dead during preparation never launched; explicit retry succeeds");
+            return;
+        }
         assert start(p.target).finished && Activity.launched.size()==1;
         var doc=Activity.launched.get(0);
         assert AlertDialog.prompts==0 && (doc.watch==1)==!manual;
+        if(mode.startsWith("singleBootLaunch")){
+            var old=BlackBoxCore.launchLife;
+            var signal=old.watch;
+            var previous=BlackBoxCore.observer;
+            assert !extra.idle() && records.load(host,7,p.target.action).valid(host);
+            if(mode.endsWith("Created")){
+                var g=new AuraMainActivity();g.task=68;
+                DualWatch.attach(g.task,previous,doc.key,true);
+                DualWatch.event(g,1);
+                assert signal!=null && old.watch==null;
+                old.live=false;signal.binderDied();android.os.Handler.advance(5);
+                assert !extra.idle() && Activity.launched.size()==1;
+                System.out.println("PASS root took ownership, stale launch callback ignored");return;
+            }
+            if(mode.endsWith("Live")){
+                assert start(p.target).finished && Activity.launched.size()==1;
+                assert !extra.idle() && BlackBoxCore.observer==previous;
+                assert extra.takeOver("other",7);
+                assert start(p.target).finished && Activity.launched.size()==1;
+                assert extra.recentChecks().contains("not_stopped");
+                System.out.println("PASS no duplicate while original launch process alive");return;
+            }
+            if(mode.endsWith("Switch"))assert extra.takeOver("other",7);
+            old.live=false;
+            if(mode.endsWith("Death")||mode.endsWith("Revoked")){
+                assert signal!=null;
+                signal.binderDied();android.os.Handler.advance(5);
+                assert extra.idle() && Activity.launched.size()==1 && old.watch==null;
+            }
+            if(mode.endsWith("Revoked")){
+                records.reset(host,7,p.target.action);
+                assert records.load(host,7,p.target.action)==null;
+                assert start(p.target).finished;
+                assert Activity.launched.size()==1 || Activity.launched.get(1).watch==0;
+                System.out.println("PASS revoked binding cannot authorize automatic selection");return;
+            }
+            BlackBoxCore.launchLife=new android.os.Binder();
+            assert start(p.target).finished && Activity.launched.size()==2:extra.recentChecks();
+            assert signal!=null && old.watch==null && previous!=BlackBoxCore.observer;
+            assert !doc.key.equals(Activity.launched.get(1).key);
+            signal.binderDied();android.os.Handler.advance(10);
+            assert !extra.idle() && records.load(host,7,p.target.action).valid(host);
+            assert Activity.launched.get(1).watch==1 && AlertDialog.prompts==0;
+            assert extra.reportForHelp().contains("launch_process_died");
+            if(mode.endsWith("Repeat")){
+                for(int n=2;n<=4;n++){
+                    var life=BlackBoxCore.launchLife;
+                    life.live=false;
+                    life.watch.binderDied();
+                    android.os.Handler.advance(5);
+                    assert extra.idle() && Activity.launched.size()==n;
+                    assert records.load(host,7,p.target.action).valid(host);
+                    BlackBoxCore.launchLife=new android.os.Binder();
+                    assert start(p.target).finished && Activity.launched.size()==n+1;
+                    assert AlertDialog.prompts==0;
+                }
+            }
+            var reopened=Activity.launched.getLast();
+            var next=new AuraMainActivity();next.task=69;
+            var card=am.new AppTask();card.info.taskId=next.task;card.info.baseIntent=reopened;am.tasks.add(card);
+            DualWatch.attach(next.task,BlackBoxCore.observer,reopened.key,true);
+            var original=MarkChecks.item(tags[0],false);
+            var unrelated=MarkChecks.item(tags[1],false);
+            TabChecks.tree(next.window.decor,unrelated,original);
+            DualWatch.event(next,1);DualWatch.event(next,2);
+            android.os.Handler.advance(1300);
+            assert original.clicks==1 && unrelated.clicks==0 && Activity.launched.size()==(mode.endsWith("Repeat")?5:2);
+            System.out.println("PASS original binding reused on fresh tap, delayed death ignored "+mode);
+            return;
+        }
         var g=new AuraMainActivity();g.task=boot?68:67;
         var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
         DualWatch.attach(g.task,BlackBoxCore.observer,doc.key,!manual);

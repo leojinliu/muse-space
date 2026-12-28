@@ -210,6 +210,20 @@ public class DaemonService extends Service {
             NotificationChecks.record(Event.reg_gate_client_name_invalid, user);
         ProcessRecord process = nameValid
                 ? BProcessManagerService.get().findProcessRecord(gms, processName, user) : null;
+        // 1.3.70: the client still reports the declared main process
+        // name, but ActiveServices remapped the bind into the
+        // :persistent slot, so lease that slot (same user) instead of
+        // falling through to an arbitrary GMS process.
+        if (process == null && gms.equals(processName)) {
+            process = BProcessManagerService.get().findProcessRecord(
+                    gms, gms + ":persistent", user);
+            if (process != null && (process.bActivityThread == null
+                    || !process.bActivityThread.asBinder().isBinderAlive()))
+                process = null;
+            if (process != null)
+                NotificationChecks.process(Event.reg_remap_client_persistent, user,
+                        process.diagnosticNumber);
+        }
         if (process == null) {
             process = BProcessManagerService.get().findAnyProcessRecord(gms, user);
             if (process != null)

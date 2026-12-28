@@ -86,6 +86,7 @@ internal object SpaceSessions {
 
     fun takeOver(source: String, user: Int): Boolean {
         val old = pending ?: return true
+        if (old.retireDeadLaunch()) return idle()
         // Repeated taps while this exact document is still launching
         // cannot safely create a second instance or reset its deadline.
         if (old.source == source && old.user == user && old.state.pending() &&
@@ -149,12 +150,43 @@ internal object SpaceSessions {
         private var attempt = 0L
 
         private var death: GuestWatch? = null
+        private var launchLife: IBinder? = null
+        private var launchWatch: GuestWatch? = null
+
+        // Before CREATED there is no root endpoint. Watch the exact process
+        // returned with this document, even if another icon takes over.
+        fun watchLaunch(token: IBinder?): Boolean {
+            if (token == null) return true // Unknown lifetime: keep the normal deadline.
+            launchLife = token
+            launchWatch = GuestWatch.start(token, { main.postDelayed(it,0L) }) {
+                if (launchLife === token) retireDeadLaunch()
+            }
+            return !retireDeadLaunch() && sessions[source] === this
+        }
+
+        // Also checked on a tap that races a queued death callback. Cancellation
+        // does not grant access or remove the persisted Space binding.
+        fun retireDeadLaunch(): Boolean {
+            val token = launchLife ?: return false
+            if (sessions[source] !== this || state.phase != Phase.OPENING || token.isBinderAlive) return false
+            note("launch_process_died")
+            discard()
+            return true
+        }
+
+        private fun stopLaunchWatch() {
+            launchLife = null
+            launchWatch?.close()
+            launchWatch = null
+        }
+
         // An input event ends page verification, not ownership of the root.
         // Keep the recipient while the document is cached, including while parked.
         fun watchRoot() {
             if (death != null || sessions[source] !== this) return
             val endpoint = state.instance as? IBinder ?: return
             val process = state.process as? IBinder ?: return
+            stopLaunchWatch()
             death = GuestWatch.start(endpoint, { main.postDelayed(it,0L) }) {
                 if (sessions[source] === this && state.instance === endpoint &&
                         state.process === process && !endpoint.isBinderAlive) {
@@ -167,6 +199,7 @@ internal object SpaceSessions {
         }
 
         fun stopWatching() {
+            stopLaunchWatch()
             death?.close()
             death = null
         }
@@ -554,6 +587,7 @@ internal object SpaceSessions {
             return true
         }
         var current = sessions[source]
+        if (current != null && current.user == user && current.retireDeadLaunch()) current = null
         if (current != null && current.user == user && current.state.instance is IBinder &&
                 current.state.process is IBinder && !current.live() && pending !== current) {
             detail("dead_session")
@@ -907,8 +941,9 @@ internal object SpaceSessions {
         val s = Session(source,user)
         s.trace = trace
         s.detail("prepare_task")
+        val lifetime = Bundle()
         val intent = withContext(Dispatchers.IO) {
-            BlackBoxCore.getBActivityManager().service?.prepareDualTask(user,s.observer.binder)
+            BlackBoxCore.getBActivityManager().service?.prepareSpaceTask(user,s.observer.binder,lifetime)
         }
         if (intent == null || intent.component?.packageName != host.packageName ||
             intent.identifier?.startsWith("ms-dual-") != true || intent.flags != 0x18082000 ||
@@ -937,6 +972,11 @@ internal object SpaceSessions {
         val exit = exits.remove(source)
         sessions[source] = s
         try {
+            if (!s.watchLaunch(lifetime.getBinder("launchLife"))) {
+                if (exit != null) exits[source] = exit
+                if (ready()) hint(host,"Muse 已退出，请再点一次原图标。")
+                return
+            }
             if (saved == null && Build.VERSION.SDK_INT < 34)
                 hint(host,"Press Home in the target Space, then tap this shortcut to return.")
             s.detail("start_activity")
@@ -984,7 +1024,7 @@ private object ShortcutHistory {
         "cold_settling", "cold_recheck", "selection_pending", "selection_returned",
         "root_lookup", "root_service_missing", "root_no_match", "root_lookup_timeout",
         "root_found", "relay_recovered", "direct_session",
-        "guest_died", "root_binder_died", "dead_session", "local_session", "relay_session", "stored_record", "first_pin", "pin_setup", "observe_begin",
+        "guest_died", "launch_process_died", "root_binder_died", "dead_session", "local_session", "relay_session", "stored_record", "first_pin", "pin_setup", "observe_begin",
         "prepare_task", "prepare_rejected", "start_activity", "start_failed", "page_check",
         "target_seen_before_input", "bring_front", "restore_failed", "wait_stop", "record_unreadable",
         "owner_replaced", "owner_gone", "config_change", "destroyed_unconfirmed",

@@ -298,6 +298,7 @@ public class BProcessManagerService implements ISystemService {
         Bundle init = ProviderCall.callSafely(record.getProviderAuthority(), "_Black_|_init_process_", null, bundle);
         if (init == null) return false;
         IBinder appThread = BundleCompat.getBinder(init, "_Black_|_client_");
+        record.launchLife = BundleCompat.getBinder(init, "_ms_launch_life");
         if (appThread == null || !appThread.isBinderAlive()) {
             return false;
         }

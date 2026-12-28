@@ -129,11 +129,47 @@ public class ActiveServices {
                             ? NotificationChecks.Event.reg_gate_name_persistent
                             : NotificationChecks.Event.reg_gate_name_other, userId);
         }
-        ProcessRecord processRecord = BProcessManagerService.get().startProcessLocked(
-                serviceInfo.packageName,
-                serviceInfo.processName,
-                userId,
-                -1, Binder.getCallingPid());
+        // 1.3.70: run the GMS registration service inside the long-lived
+        // :persistent slot instead of a fresh main-process slot. On
+        // device (.64-.68 logs) the fresh slot died by SIGKILL ~130ms
+        // after bind every round -- BIND_IMPORTANT lease, started hold,
+        // foreground-service hold, AMS kill interception and the
+        // FLAG_PERSISTENT copy all failed to keep it, and .68 proved the
+        // death is not unbind-triggered (grace never entered, bind still
+        // open). The :persistent process is already leased and stays
+        // alive for MCS, so pointing the stub intent at its slot lets
+        // createService instantiate the registration service there; no
+        // process record is renamed and persistent keeps its own name,
+        // lease and duties. Only the registration bind is remapped;
+        // every other GMS service keeps its declared process. If the
+        // persistent slot cannot start, fall back to the declared main
+        // process so the bind behaves exactly as before.
+        boolean registration = NotificationChecks.registration(
+                intent.getAction(), serviceInfo.packageName);
+        String bindProcessName = serviceInfo.processName;
+        ProcessRecord processRecord = null;
+        if (registration && "com.google.android.gms".equals(bindProcessName)) {
+            String persistent = "com.google.android.gms:persistent";
+            ProcessRecord slot = BProcessManagerService.get().startProcessLocked(
+                    serviceInfo.packageName, persistent, userId, -1, Binder.getCallingPid());
+            if (slot != null && slot.bActivityThread != null
+                    && slot.bActivityThread.asBinder().isBinderAlive()) {
+                processRecord = slot;
+                bindProcessName = persistent;
+                NotificationChecks.process(NotificationChecks.Event.reg_remap_persistent,
+                        userId, slot.diagnosticNumber);
+            } else {
+                NotificationChecks.record(
+                        NotificationChecks.Event.reg_remap_fallback_main, userId);
+            }
+        }
+        if (processRecord == null) {
+            processRecord = BProcessManagerService.get().startProcessLocked(
+                    serviceInfo.packageName,
+                    serviceInfo.processName,
+                    userId,
+                    -1, Binder.getCallingPid());
+        }
 
         if (processRecord == null) {
             if (knownAction)
@@ -142,10 +178,11 @@ public class ActiveServices {
         }
 
         // Hold the resolved GMS registration process from the server
-        // until its async reply lands (see NotificationKeeper).
-        if (NotificationChecks.registration(intent.getAction(), serviceInfo.packageName))
+        // until its async reply lands (see NotificationKeeper). After a
+        // remap this leases the persistent slot under its own name.
+        if (registration)
             top.niunaijun.blackbox.core.system.DaemonService.registrationBind(
-                    userId, serviceInfo.processName, processRecord);
+                    userId, bindProcessName, processRecord);
 
         RunningServiceRecord runningServiceRecord;
         synchronized (mRunningServiceRecords) {
