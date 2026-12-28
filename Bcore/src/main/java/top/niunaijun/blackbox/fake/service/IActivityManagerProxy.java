@@ -211,6 +211,7 @@ public class IActivityManagerProxy extends ClassInvocationStub {
 
                     
                     IBinder providerBinder = null;
+                    boolean sameProcess = false;
                     if (BActivityThread.getAppPid() != -1) {
                         AppConfig appConfig = BlackBoxCore.getBActivityManager()
                                 .initProcess(
@@ -220,13 +221,17 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                         if (appConfig.bpid != BActivityThread.getAppPid()) {
                             providerBinder = BlackBoxCore.getBActivityManager()
                                     .acquireContentProviderClient(providerInfo);
+                        } else {
+                            sameProcess = true;
                         }
                         args[authIndex] = ProxyManifest.getProxyAuthorities(appConfig.bpid);
                         args[getUserIndex()] = BlackBoxCore.getHostUserId();
                     }
                     if (providerBinder == null) {
                         if (isGsf) {
-                            NotificationChecks.probeGsfRoute(1);
+                            // 1.3.91: kind 3 separates same-process
+                            // provider from unresolved guest GSF.
+                            NotificationChecks.probeGsfRoute(sameProcess ? 3 : 1);
                             Object host = method.invoke(who, hostArgs);
                             ContentProviderDelegate.update(host, (String) auth);
                             return host;

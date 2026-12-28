@@ -91,6 +91,10 @@ class BlackBoxLoader {
     fun doOnCreate(context: Context) {
         try {
             BlackBoxCore.get().doCreate()
+            // 1.3.91 one-time guest GMS/GSF identity reset.
+            if (BlackBoxCore.get().isMainProcess) {
+                top.niunaijun.blackbox.core.system.notification.GmsIdentityReset.runOnceAsync()
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error in doOnCreate: ${e.message}")
         }

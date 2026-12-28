@@ -700,7 +700,12 @@ public final class NotificationChecks {
         // Route to the guest provider; host only as fallback.
         // Categories only; values never recorded.
         reg_gsf_route_guest, reg_gsf_route_host_fallback,
-        reg_gsf_route_null
+        reg_gsf_route_null,
+        // 1.3.91: same-process provider fell back to host, and
+        // one-time guest GMS/GSF identity reset outcome per
+        // profile. Categories only; values never recorded.
+        reg_gsf_route_same_process,
+        reg_gms_reset_done, reg_gms_reset_fail, reg_gms_reset_skip
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1367,11 +1372,60 @@ public final class NotificationChecks {
     // 8 mismatch, 9 unknown.
     // 1.3.90: GSF provider route category (0 guest, 1 host
     // fallback, 2 null). Enum only.
+    // 1.3.91: kind 3 = provider in same process, host fallback.
+    // .90 diag showed no reg_gsf_route at all: guest GMS may
+    // query GServices before identify() runs, and the old
+    // guard dropped those. Unidentified callers now write the
+    // REG ring directly as P999 so route-not-triggered and
+    // probe-dropped are distinguishable.
     public static void probeGsfRoute(int kind) {
-        if (clientProcess == 0 && providerProcess == 0 && otherProcess == 0) return;
         try {
-            client(Client.values()[Client.reg_gsf_route_guest.ordinal()
-                    + Math.max(0, Math.min(2, kind))]);
+            Client event = Client.values()[Client.reg_gsf_route_guest.ordinal()
+                    + Math.max(0, Math.min(3, kind))];
+            if (clientProcess == 0 && providerProcess == 0 && otherProcess == 0) {
+                writeReg(event, 999);
+            } else {
+                client(event);
+            }
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    // 1.3.91: one-time guest GMS/GSF identity reset outcome
+    // (0 done, 1 fail, 2 skip) per profile, written from the
+    // main process as P(900+userId). Enum only.
+    public static void probeGmsReset(int kind, int userId) {
+        try {
+            Client event = Client.values()[Client.reg_gms_reset_done.ordinal()
+                    + Math.max(0, Math.min(2, kind))];
+            writeReg(event, 900 + Math.max(0, Math.min(90, userId)));
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    // Direct REG-ring write for callers client() would drop
+    // (unidentified guest process, host main process). Same
+    // file/format as client(); 5s in-process dedup per event.
+    private static void writeReg(Client event, int number) {
+        try {
+            long time = System.currentTimeMillis();
+            int code = event.ordinal();
+            synchronized (lastClient) {
+                long elapsed = time - lastClient[code];
+                if (elapsed >= 0 && elapsed < 5000) return;
+                lastClient[code] = time;
+            }
+            WRITER.execute(() -> {
+                try (RandomAccessFile data = new RandomAccessFile(
+                        clientFile(BlackBoxCore.getContext(), Ring.REG), "rw");
+                     java.nio.channels.FileLock lock = writerLock(data)) {
+                    if (lock == null) return;
+                    int at = data.length() >= 4 ? data.readInt() : 0;
+                    if (at < 0 || at >= Ring.REG.cap) at = 0;
+                    data.seek(4L + 16L * at);
+                    data.writeLong(time);
+                    data.writeInt(number);
+                    data.writeInt(code);
+                    data.seek(0);
+                    data.writeInt((at + 1) % Ring.REG.cap);
+                } catch (Exception | LinkageError ignored) { }
+            });
         } catch (RuntimeException | LinkageError ignored) { }
     }
     public static void probeVendingPresentation(int kind) {
@@ -1512,7 +1566,7 @@ public final class NotificationChecks {
                 || tag.startsWith("reg_fcm_") || tag.startsWith("reg_auth_")
                 || tag.startsWith("reg_result_") || tag.startsWith("reg_identity_")
                 || tag.startsWith("reg_vending_") || tag.startsWith("reg_checksig_")
-                || tag.startsWith("reg_gsf_");
+                || tag.startsWith("reg_gsf_") || tag.startsWith("reg_gms_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -1531,7 +1585,7 @@ public final class NotificationChecks {
                 || tag.startsWith("reg_auth_") || tag.startsWith("reg_result_")
                 || tag.startsWith("reg_identity_")
                 || tag.startsWith("reg_vending_") || tag.startsWith("reg_checksig_")
-                || tag.startsWith("reg_gsf_")
+                || tag.startsWith("reg_gsf_") || tag.startsWith("reg_gms_")
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
@@ -1549,7 +1603,8 @@ public final class NotificationChecks {
                     tag.startsWith("reg_reply_") || tag.startsWith("reg_fcm_") ||
                     tag.startsWith("reg_auth_") || tag.startsWith("reg_result_") ||
                     tag.startsWith("reg_identity_") || tag.startsWith("reg_vending_") ||
-                    tag.startsWith("reg_checksig_") || tag.startsWith("reg_gsf_") ? Ring.REG :
+                    tag.startsWith("reg_checksig_") || tag.startsWith("reg_gsf_") ||
+                    tag.startsWith("reg_gms_") ? Ring.REG :
                     provider ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];

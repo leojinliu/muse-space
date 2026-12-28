@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 520' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.90"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 521' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.91"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.90'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.91'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -490,3 +490,18 @@ assert 'tag.startsWith("reg_gsf_")' in checks
 assert 'probeGsfRoute(0)' in iam and 'probeGsfRoute(1)' in iam
 assert 'contains("com.google.android.gsf")\n                        || auth.equals' not in iam
 print('1.3.90 gsf guest routing source checks passed')
+
+# 1.3.91: one-time guest GMS/GSF identity reset + probe
+# visibility. Marker per profile, clearPackage only for
+# gms/gsf, unidentified gsf-route probes write P999.
+reset = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/notification/GmsIdentityReset.java').read_text()
+assert 'gms-identity-reset-v91-' in reset
+assert '"com.google.android.gms"' in reset and '"com.google.android.gsf"' in reset
+assert 'com.facebook.aura' not in reset
+assert 'clearPackage' in reset and 'probeGmsReset' in reset
+assert 'reg_gms_reset_done' in checks and 'reg_gsf_route_same_process' in checks
+assert 'writeReg(event, 999)' in checks
+loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
+assert 'GmsIdentityReset.runOnceAsync()' in loader and 'isMainProcess' in loader
+assert 'probeGsfRoute(sameProcess ? 3 : 1)' in iam
+print('1.3.91 gms identity reset source checks passed')
