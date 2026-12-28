@@ -500,7 +500,11 @@ public final class NotificationChecks {
         // routes to the PUSH ring under the provider number (this
         // also un-drops the older gms_conn_cb_ok/fail enums, which
         // routing previously discarded). Enum only. Append only.
-        gms_conn_cb_rewrite, gms_conn_cb_arrival
+        gms_conn_cb_rewrite, gms_conn_cb_arrival,
+        // 1.3.77: GMS wakelock pass-through outcome. gms_wake_ routes
+        // to the PUSH ring under the provider number. Enum only.
+        // Append only.
+        gms_wake_pass, gms_wake_swallowed
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -844,6 +848,10 @@ public final class NotificationChecks {
     // 1.3.76 probes. Enum only; arguments are never stored.
     public static void probeConnRewrite() { client(Client.gms_conn_cb_rewrite); }
     public static void probeConnArrival() { client(Client.gms_conn_cb_arrival); }
+    // 1.3.77 probe. Enum only; arguments are never stored.
+    public static void probeWakePass(boolean pass) {
+        client(pass ? Client.gms_wake_pass : Client.gms_wake_swallowed);
+    }
     public static void probeAlarmSet() {
         Registration.probe(providerProcess > 0 ? Registration.C_ALARM_GMS :
                 clientProcess > 0 ? Registration.C_ALARM_MUSE : Registration.C_ALARM_OTHER);
@@ -924,7 +932,7 @@ public final class NotificationChecks {
         }
         String tag = event.name();
         boolean provider = tag.startsWith("gms_bind_") || tag.startsWith("gms_filtered_") || tag.startsWith("gms_grace_")
-                || tag.startsWith("gms_kill_") || tag.startsWith("gms_conn_");
+                || tag.startsWith("gms_kill_") || tag.startsWith("gms_conn_") || tag.startsWith("gms_wake_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
