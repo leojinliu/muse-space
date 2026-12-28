@@ -127,7 +127,7 @@ stubs={
 }''',
 'android.content.ComponentName':'record ComponentName(String getPackageName,String getClassName){}',
 'android.content.Intent':'''class Intent {public final String action;public Intent(String s){action=s;}public ComponentName cmp;
- public String getAction(){return action;} public boolean hasExtra(String k){throw new AssertionError();}
+ public String getAction(){return action;} public boolean hasExtra(String k){throw new AssertionError();} public String getStringExtra(String k){return null;}
  public void setComponent(ComponentName n){cmp=n;} public void setIdentifier(String s){}
  public void putExtra(String k,int i){}}''',
 'android.content.ServiceConnection':'''interface ServiceConnection {void onServiceConnected(ComponentName c,android.os.IBinder b);

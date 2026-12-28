@@ -667,7 +667,25 @@ public final class NotificationChecks {
         reg_reply_transact_in, reg_reply_transact_out,
         reg_reply_transact_error, reg_reply_oneway,
         reg_reply_code_first, reg_reply_code_ping,
-        reg_reply_code_other
+        reg_reply_code_other,
+        // 1.3.88: Codex logcat analysis probes. Guest GMS replies
+        // ERR_AUTHENTICATION_FAILED (-19) and Muse reports FCM
+        // provider unavailable; identity source/checkin had no
+        // attributable evidence. Categories only; never token,
+        // android_id, fragments or hashes. Append only.
+        reg_fcm_avail_ok, reg_fcm_avail_missing,
+        reg_fcm_avail_disabled, reg_fcm_avail_error,
+        reg_auth_failed, reg_result_success,
+        reg_result_other_error, reg_result_unknown,
+        reg_identity_gsf_query, reg_identity_gsf_call,
+        reg_identity_settings_android_id,
+        reg_identity_settings_other,
+        reg_identity_settings_cache_miss,
+        reg_identity_settings_cache_unknown,
+        reg_identity_checkin_start, reg_identity_checkin_bind,
+        reg_identity_checkin_broadcast,
+        reg_identity_pair_same, reg_identity_pair_different,
+        reg_identity_pair_unknown
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1095,6 +1113,8 @@ public final class NotificationChecks {
                 client(start ? Client.gms_svc_gsf_start : Client.gms_svc_gsf_bind);
             } else if (checkin) {
                 client(start ? Client.gms_svc_checkin_start : Client.gms_svc_checkin_bind);
+                client(start ? Client.reg_identity_checkin_start
+                        : Client.reg_identity_checkin_bind);
             } else if (mcs) {
                 client(start ? Client.gms_svc_mcs_start : Client.gms_svc_mcs_bind);
             }
@@ -1151,7 +1171,10 @@ public final class NotificationChecks {
         if (providerProcess == 0 && clientProcess == 0 && otherProcess == 0) return;
         try {
             String a = action == null ? "" : action.toLowerCase(java.util.Locale.US);
-            if (a.contains("checkin")) client(Client.gms_bc_checkin_send);
+            if (a.contains("checkin")) {
+                client(Client.gms_bc_checkin_send);
+                client(Client.reg_identity_checkin_broadcast);
+            }
             else if (a.contains("gtalk")) client(Client.gms_bc_gtalk_send);
             else if (a.contains("mcs") || a.contains("gcm")) client(Client.gms_bc_mcs_send);
         } catch (RuntimeException | LinkageError ignored) { }
@@ -1310,6 +1333,51 @@ public final class NotificationChecks {
                             : Client.reg_msg_descriptor_other);
         } catch (RuntimeException | LinkageError ignored) { }
     }
+    // 1.3.88: FCM availability branch as seen at the container
+    // package-manager layer when guest Muse queries the GMS
+    // package (the GoogleApiAvailability path). outcome:
+    // 0 ok, 1 missing, 2 disabled, 3 error.
+    public static void probeFcmAvailability(String pkg, int outcome) {
+        if (clientProcess == 0 && providerProcess == 0 && otherProcess == 0) return;
+        if (!"com.google.android.gms".equals(pkg)) return;
+        try {
+            client(Client.values()[Client.reg_fcm_avail_ok.ordinal()
+                    + Math.max(0, Math.min(3, outcome))]);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    // 1.3.88: identity read path categories. uri/method/arg are
+    // classified only; values are never read or recorded. A
+    // settings provider call means the in-process name-value
+    // cache missed; a cache hit never reaches the provider, so
+    // hit state stays unknown. Pairing of identity and security
+    // token cannot be compared without values/hashes, so it is
+    // reported unknown once both paths were seen in-process.
+    private static volatile boolean sawGsfPath, sawSettingsIdPath;
+    private static void identityPair() {
+        if (sawGsfPath && sawSettingsIdPath)
+            client(Client.reg_identity_pair_unknown);
+    }
+    public static void probeIdentityProvider(String text, String method) {
+        if (providerProcess == 0 && clientProcess == 0 && otherProcess == 0) return;
+        try {
+            String s = text == null ? "" : text.toLowerCase(java.util.Locale.US);
+            String m = method == null ? "" : method.toLowerCase(java.util.Locale.US);
+            if (s.contains("com.google.android.gsf") || s.contains("gservices")) {
+                sawGsfPath = true;
+                client("call".equals(m) ? Client.reg_identity_gsf_call
+                        : Client.reg_identity_gsf_query);
+                identityPair();
+            } else if (s.contains("android_id")) {
+                sawSettingsIdPath = true;
+                client(Client.reg_identity_settings_android_id);
+                client(Client.reg_identity_settings_cache_miss);
+                identityPair();
+            } else if (s.contains("settings")) {
+                client(Client.reg_identity_settings_other);
+                client(Client.reg_identity_settings_cache_unknown);
+            }
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
     public static void probeAlarmSet() {
         Registration.probe(providerProcess > 0 ? Registration.C_ALARM_GMS :
                 clientProcess > 0 ? Registration.C_ALARM_MUSE : Registration.C_ALARM_OTHER);
@@ -1365,6 +1433,15 @@ public final class NotificationChecks {
                     mask == 2 ? Client.registration_reply_error_field :
                     mask == 4 ? Client.registration_reply_removed_field :
                     mask == 0 ? Client.registration_reply_unknown : Client.registration_reply_ambiguous);
+            // 1.3.88: registration result category. The error
+            // string is classified only, never recorded; -19
+            // AUTHENTICATION_FAILED gets its own enum.
+            String err = mask == 2 ? intent.getStringExtra("error") : null;
+            client(mask == 1 ? Client.reg_result_success
+                    : err != null && err.contains("AUTHENTICATION_FAILED")
+                            ? Client.reg_auth_failed
+                    : mask == 2 ? Client.reg_result_other_error
+                    : Client.reg_result_unknown);
         } catch (RuntimeException | LinkageError ignored) {
             client(Client.registration_reply_unreadable);
         }
@@ -1395,7 +1472,9 @@ public final class NotificationChecks {
                 || tag.startsWith("gms_gsf_") || tag.startsWith("gms_gms_")
                 || tag.startsWith("gms_bc_") || tag.startsWith("gms_net_") || tag.startsWith("reg_req_")
                 || tag.startsWith("reg_msg_") || tag.startsWith("reg_id_")
-                || tag.startsWith("reg_onbind_") || tag.startsWith("reg_reply_");
+                || tag.startsWith("reg_onbind_") || tag.startsWith("reg_reply_")
+                || tag.startsWith("reg_fcm_") || tag.startsWith("reg_auth_")
+                || tag.startsWith("reg_result_") || tag.startsWith("reg_identity_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -1410,7 +1489,9 @@ public final class NotificationChecks {
                 || tag.startsWith("gms_bc_") || tag.startsWith("gms_net_")
                 || tag.startsWith("reg_req_") || tag.startsWith("reg_msg_")
                 || tag.startsWith("reg_id_") || tag.startsWith("reg_onbind_")
-                || tag.startsWith("reg_reply_")
+                || tag.startsWith("reg_reply_") || tag.startsWith("reg_fcm_")
+                || tag.startsWith("reg_auth_") || tag.startsWith("reg_result_")
+                || tag.startsWith("reg_identity_")
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
@@ -1425,7 +1506,9 @@ public final class NotificationChecks {
                     tag.startsWith("reg_unbind_") || tag.startsWith("reg_req_") ||
                     tag.startsWith("reg_msg_") || tag.startsWith("gms_net_") ||
                     tag.startsWith("reg_id_") || tag.startsWith("reg_onbind_") ||
-                    tag.startsWith("reg_reply_") ? Ring.REG :
+                    tag.startsWith("reg_reply_") || tag.startsWith("reg_fcm_") ||
+                    tag.startsWith("reg_auth_") || tag.startsWith("reg_result_") ||
+                    tag.startsWith("reg_identity_") ? Ring.REG :
                     provider ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];

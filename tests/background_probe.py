@@ -39,7 +39,7 @@ class Intent {
  Intent(String action){this.action=action;}
  void setExtrasClassLoader(Object o){} void setPackage(String s){pkg=s;}
  int getFlags(){return 19;} String getAction(){return action;} String getPackage(){return pkg;} Component getComponent(){return component;}
- boolean hasExtra(String s){return fields.containsKey(s);}
+ boolean hasExtra(String s){return fields.containsKey(s);} String getStringExtra(String s){Object v=fields.get(s);return v instanceof String?(String)v:null;}
  void putExtra(String s,Object v){fields.put(s,v);}
  Intent getParcelableExtra(String s){return (Intent)fields.get(s);}
  int getIntExtra(String s,int d){return fields.get(s) instanceof Integer i?i:d;}
@@ -141,14 +141,16 @@ class Run {
     assert !NotificationChecks.registration("unrelated","com.google.android.gms");
     events.clear();NotificationChecks.registrationResult(1);NotificationChecks.registrationResult(0);
     client.receive(new Intent("com.google.android.c2dm.intent.REGISTRATION"));
-    assert events.equals(List.of(Client.registration_bind_ok,Client.registration_bind_refused,Client.registration_response,Client.registration_reply_unknown));
+    assert events.equals(List.of(Client.registration_bind_ok,Client.registration_bind_refused,Client.registration_response,Client.registration_reply_unknown,Client.reg_result_unknown));
     String replyAction="com.google.android.c2dm.intent.REGISTRATION";
     Intent reply=new Intent(replyAction);
     for(String key:List.of("registration_id","error","unregistered")){
         reply.fields.clear();reply.putExtra(key,new Object(){public String toString(){throw new AssertionError();}});
         events.clear();client.receive(reply);
         assert events.equals(List.of(Client.registration_response, key.equals("error")?Client.registration_reply_error_field:
-                key.equals("registration_id")?Client.registration_reply_id_field:Client.registration_reply_removed_field));
+                key.equals("registration_id")?Client.registration_reply_id_field:Client.registration_reply_removed_field,
+                key.equals("error")?Client.reg_result_other_error:
+                key.equals("registration_id")?Client.reg_result_success:Client.reg_result_unknown));
     }
     System.out.println("PASS reply field presence only, distinct error, removal and ID markers");
     reply.putExtra("error",null);events.clear();client.receive(reply);

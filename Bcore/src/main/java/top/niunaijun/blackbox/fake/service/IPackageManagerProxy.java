@@ -169,6 +169,13 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             }
             
             PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, flags, BlackBoxCore.getUserId());
+            // 1.3.88: FCM availability branch (category only).
+            if ("com.google.android.gms".equals(packageName)) {
+                top.niunaijun.blackbox.core.system.notification.NotificationChecks
+                        .probeFcmAvailability(packageName, packageInfo == null ? 1
+                                : packageInfo.applicationInfo != null
+                                        && !packageInfo.applicationInfo.enabled ? 2 : 0);
+            }
             if (packageInfo != null) {
                 
                 if (packageInfo.requestedPermissions != null && packageInfo.requestedPermissionsFlags != null) {

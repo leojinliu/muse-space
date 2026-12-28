@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 517' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.87"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 518' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.88"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.87'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.88'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -389,7 +389,7 @@ assert not unrouted, unrouted
 def ring_of(tag):
     if tag.startswith('back_'): return 'BACK'
     if tag.startswith(('push_', 'notify_', 'registration_reply_')): return 'DELIVERY'
-    if tag.startswith(('registration_', 'reg_client_', 'reg_unbind_', 'reg_req_', 'reg_msg_', 'gms_net_', 'reg_id_', 'reg_onbind_')): return 'REG'
+    if tag.startswith(('registration_', 'reg_client_', 'reg_unbind_', 'reg_req_', 'reg_msg_', 'gms_net_', 'reg_id_', 'reg_onbind_', 'reg_reply_', 'reg_fcm_', 'reg_auth_', 'reg_result_', 'reg_identity_')): return 'REG'
     return 'PUSH'
 rings = {'PUSH': [], 'REG': []}
 for i in range(500):
@@ -438,18 +438,33 @@ daemon = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/DaemonS
 assert 'reg_lease_declared_main' in daemon and 'reg_lease_declared_main' in checks
 print('1.3.84 identity/dns-control probe source checks passed')
 
-# 1.3.87: getPackageUid returns guest appId for installed guest
+# 1.3.88: getPackageUid returns guest appId for installed guest
 # packages (same view as creator UID), host/uninstalled unchanged.
 assert 'reg_id_pkguid_fix_applied' in checks
 assert 'probeIdentityPackageUidFix' in ipm
 assert 'isInstalled(argPkg, BlackBoxCore.getUserId())' in ipm
 assert 'return ai.uid' in ipm
-print('1.3.87 identity fix source checks passed')
+print('1.3.88 identity fix source checks passed')
 
-# 1.3.87: safe registration binder wrapper, thinnest form.
+# 1.3.88: safe registration binder wrapper, thinnest form.
 assert 'reg_reply_transact_in' in checks and 'reg_reply_oneway' in checks
 assert 'tag.startsWith("reg_reply_")' in checks
 assert 'wrapRegistrationBinder' in disp
 assert 'delegate.transact(code, data, reply, flags)' in disp
 assert 'mRegistrationWrappers' in disp
-print('1.3.87 safe wrapper source checks passed')
+print('1.3.88 safe wrapper source checks passed')
+
+# 1.3.88: Codex logcat probes: FCM availability branch,
+# AUTHENTICATION_FAILED result category, identity read paths.
+assert 'reg_fcm_avail_ok' in checks and 'probeFcmAvailability' in checks
+assert 'reg_auth_failed' in checks and 'AUTHENTICATION_FAILED' in checks
+assert 'reg_identity_gsf_query' in checks and 'probeIdentityProvider' in checks
+assert 'reg_identity_settings_android_id' in checks
+assert 'reg_identity_checkin_start' in checks
+assert 'tag.startsWith("reg_identity_")' in checks
+assert 'tag.startsWith("reg_fcm_")' in checks
+assert 'probeFcmAvailability' in ipm
+cps = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/fake/service/context/providers/ContentProviderStub.java').read_text()
+sps = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/fake/service/context/providers/SystemProviderStub.java').read_text()
+assert 'probeIdentityProvider' in cps and 'probeIdentityProvider' in sps
+print('1.3.88 codex logcat probe source checks passed')

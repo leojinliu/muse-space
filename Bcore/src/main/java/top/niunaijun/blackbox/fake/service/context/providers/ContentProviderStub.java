@@ -49,6 +49,15 @@ public class ContentProviderStub extends ClassInvocationStub implements BContent
         
         
         String methodName = method.getName();
+        // 1.3.88: identity read path categories (GSF/settings).
+        // Args are classified only; values never recorded.
+        try {
+            if (args != null) for (Object a : args) {
+                if (a instanceof android.net.Uri || a instanceof String)
+                    top.niunaijun.blackbox.core.system.notification.NotificationChecks
+                            .probeIdentityProvider(String.valueOf(a), methodName);
+            }
+        } catch (RuntimeException | LinkageError ignored) { }
         
         
         

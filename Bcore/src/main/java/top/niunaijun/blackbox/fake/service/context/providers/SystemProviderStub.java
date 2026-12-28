@@ -47,6 +47,16 @@ public class SystemProviderStub extends ClassInvocationStub implements BContentP
         }
         
         String methodName = method.getName();
+        // 1.3.88: Settings identity read path categories. Args
+        // classified only (e.g. android_id key name); the value
+        // returned is never read or recorded.
+        try {
+            if (args != null) for (Object a : args) {
+                if (a instanceof android.net.Uri || a instanceof String)
+                    top.niunaijun.blackbox.core.system.notification.NotificationChecks
+                            .probeIdentityProvider(String.valueOf(a), methodName);
+            }
+        } catch (RuntimeException | LinkageError ignored) { }
         
         
         
