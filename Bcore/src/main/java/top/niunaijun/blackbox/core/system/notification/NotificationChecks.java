@@ -590,7 +590,17 @@ public final class NotificationChecks {
         gms_svc_rule_cast_car, gms_svc_rule_fitness,
         gms_svc_rule_mdm, gms_svc_rule_telemetry,
         gms_svc_rule_context_location, gms_svc_rule_kids,
-        gms_svc_rule_doctor_feedback, gms_svc_rule_other
+        gms_svc_rule_doctor_feedback, gms_svc_rule_other,
+        // 1.3.82: registration-probe self-check. .81 reg_req_*
+        // showed zero on device although registration binds ran:
+        // the 128-entry PUSH ring had been flooded by
+        // gms_alarm_interval_none/gms_wake_pass churn and the
+        // reg_req rows were evicted before export. Registration
+        // events now have their own REG ring, churn events are
+        // deduped, and every registration bind records hit (or
+        // miss if field classification fails) so a dead probe
+        // is itself visible. Append only.
+        reg_req_probe_hit, reg_req_probe_miss
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -913,7 +923,10 @@ public final class NotificationChecks {
     // Independent quotas: routine binds and swipes must not evict a rare delivery.
     private enum Ring {
         GUEST("notification-guest-v1","Guest",48), PUSH("notification-push-v1","Push",128),
-        BACK("notification-back-v1","Back",128), DELIVERY("notification-delivery-v1","Delivery",48);
+        BACK("notification-back-v1","Back",128), DELIVERY("notification-delivery-v1","Delivery",48),
+        // 1.3.82: registration evidence gets its own ring so
+        // alarm/wakelock churn in PUSH cannot evict it (.81).
+        REG("notification-reg-v1","Registration",128);
         final String file, title;
         final int cap;
         Ring(String file,String title,int cap) { this.file=file; this.title=title; this.cap=cap; }
@@ -1082,6 +1095,7 @@ public final class NotificationChecks {
     public static void probeRegistrationRequest(java.util.Set<String> keys,
             String extraPkg, String intentPkg, String callerPkg, String hostPkg) {
         if (providerProcess == 0 && clientProcess == 0 && otherProcess == 0) return;
+        client(Client.reg_req_probe_hit);
         try {
             boolean some = keys != null && !keys.isEmpty();
             client(some ? Client.reg_req_extras_some : Client.reg_req_extras_none);
@@ -1094,7 +1108,9 @@ public final class NotificationChecks {
             client(pkgCategory(extraPkg, hostPkg, 0));
             client(pkgCategory(intentPkg, hostPkg, 1));
             client(pkgCategory(callerPkg, hostPkg, 2));
-        } catch (RuntimeException | LinkageError ignored) { }
+        } catch (RuntimeException | LinkageError ignored) {
+            client(Client.reg_req_probe_miss);
+        }
     }
     private static Client pkgCategory(String pkg, String hostPkg, int which) {
         int kind = pkg == null || pkg.isEmpty() ? 4
@@ -1209,8 +1225,9 @@ public final class NotificationChecks {
             Ring ring = tag.startsWith("back_") ? Ring.BACK :
                     tag.startsWith("push_") || tag.startsWith("notify_") || event == Client.token_event ||
                     event == Client.registration_response || tag.startsWith("registration_reply_") ? Ring.DELIVERY :
-                    provider || tag.startsWith("registration_") ||
-                    (tag.startsWith("reg_client_") || tag.startsWith("reg_unbind_") || tag.startsWith("reg_req_")) ? Ring.PUSH : Ring.GUEST;
+                    tag.startsWith("registration_") || tag.startsWith("reg_client_") ||
+                    tag.startsWith("reg_unbind_") || tag.startsWith("reg_req_") ? Ring.REG :
+                    provider ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];
                 if (elapsed >= 0 && elapsed < 1000 && ring == Ring.GUEST) return;
@@ -1219,7 +1236,13 @@ public final class NotificationChecks {
                 // 60s in this process.
                 if (elapsed >= 0 && elapsed < 60000
                         && (event == Client.notify_cancel_started
-                            || event == Client.notify_cancel_stopped)) return;
+                            || event == Client.notify_cancel_stopped
+                            // 1.3.82: alarm/wakelock churn flooded
+                            // the PUSH ring and evicted .81
+                            // reg_req evidence; merge repeats.
+                            || event == Client.gms_alarm_interval_none
+                            || event == Client.gms_wake_pass
+                            || event == Client.gms_wake_swallowed)) return;
                 lastClient[code] = time;
             }
             WRITER.execute(() -> {
@@ -1256,7 +1279,7 @@ public final class NotificationChecks {
         return new File(ctx.getNoBackupFilesDir(),ring.file);
     }
     private static String guestReport(Context ctx) {
-        return readRing(ctx,Ring.GUEST) + readRing(ctx,Ring.BACK) + readRing(ctx,Ring.DELIVERY) + readRing(ctx,Ring.PUSH);
+        return readRing(ctx,Ring.GUEST) + readRing(ctx,Ring.BACK) + readRing(ctx,Ring.DELIVERY) + readRing(ctx,Ring.PUSH) + readRing(ctx,Ring.REG);
     }
     private static String readRing(Context ctx, Ring ring) {
         long now = System.currentTimeMillis();
