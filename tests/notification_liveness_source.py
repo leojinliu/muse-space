@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 508' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.78"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 509' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.79"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.78'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.79'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -292,5 +292,31 @@ for event in ('gms_alarm_wakeup', 'gms_alarm_interval_none',
     assert event in checks, event
 assert 'tag.startsWith("gms_alarm_")' in checks
 assert 'tag.startsWith("gms_svc_")' in checks
-assert 'event == Client.gms_svc_blocked_bind' in checks
+assert 'tag.startsWith("gms_svc_")' in checks  # .79 routing fallback
 print('1.3.78 checkin/MCS/alarm probe-only source checks passed')
+
+# 1.3.79: blocked-bind identification only, on the .78 baseline.
+# Bloat filter lists wearable/nearby/wallet/etc + vending only;
+# checkin/mcs/gcm/iid are not listed, so no service is unblocked.
+# Probe leak fixed: svc probes run in the caller process, so the
+# old provider gate dropped non-blocked checkin/MCS probes.
+gmscore = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/GmsCore.java').read_text()
+for sub in ('.wearable.', '.nearby.', '.wallet.', '.clearcut.', '.feedback.'):
+    assert sub in gmscore, sub
+for sub in ('checkin', '.mcs.', '.gcm.', '.iid.'):
+    assert sub not in gmscore, sub
+for event in ('gms_svc_blocked_checkin', 'gms_svc_blocked_mcs',
+              'gms_svc_blocked_gsf', 'gms_svc_blocked_other',
+              'gms_svc_blocked_unknown',
+              'gms_svc_caller_muse', 'gms_svc_caller_gms',
+              'gms_svc_caller_other',
+              'gms_svc_pkg_gms', 'gms_svc_pkg_gsf',
+              'gms_svc_pkg_muse', 'gms_svc_pkg_other',
+              'gms_svc_action_register', 'gms_svc_action_checkin',
+              'gms_svc_action_mcs', 'gms_svc_action_other',
+              'gms_svc_action_unknown'):
+    assert event in checks, event
+assert 'providerProcess == 0 && clientProcess == 0 && otherProcess == 0' in checks
+assert 'c.contains(".gcm.")' in checks
+assert 'cloudmessaging' in checks
+print('1.3.79 blocked-bind identification source checks passed')

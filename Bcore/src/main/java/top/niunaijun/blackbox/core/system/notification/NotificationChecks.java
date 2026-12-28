@@ -518,7 +518,28 @@ public final class NotificationChecks {
         gms_svc_checkin_bind, gms_svc_checkin_start,
         gms_svc_mcs_bind, gms_svc_mcs_start,
         gms_svc_gsf_bind, gms_svc_gsf_start,
-        gms_svc_blocked_bind
+        gms_svc_blocked_bind,
+        // 1.3.79: blocked-bind target identification. The bloat
+        // filter (GmsCore.isBlockedGmsBloatService) lists only
+        // wearable/nearby/wallet/cast/car/fitness/mdm/clearcut/
+        // feedback-style substrings plus vending; checkin/mcs/gcm/
+        // iid are not listed, so a blocked bind is bloat by
+        // construction. These enums prove it on device and fix a
+        // probe leak: non-blocked svc probes required the GMS
+        // provider process, but bind/start probes run in the caller
+        // (often Muse) process, so checkin/MCS zero counts proved
+        // nothing. Combo + caller always; pkg/action dimensions
+        // only when the combo is other/unknown. Enum only; no class
+        // name, account or contents. Append only.
+        gms_svc_blocked_checkin, gms_svc_blocked_mcs,
+        gms_svc_blocked_gsf, gms_svc_blocked_other,
+        gms_svc_blocked_unknown,
+        gms_svc_caller_muse, gms_svc_caller_gms, gms_svc_caller_other,
+        gms_svc_pkg_gms, gms_svc_pkg_gsf, gms_svc_pkg_muse,
+        gms_svc_pkg_other,
+        gms_svc_action_register, gms_svc_action_checkin,
+        gms_svc_action_mcs, gms_svc_action_other,
+        gms_svc_action_unknown
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -891,20 +912,58 @@ public final class NotificationChecks {
     // matched against known substrings only; neither is recorded.
     public static void probeGmsService(String pkg, String cls, String action,
                                        boolean start, boolean blocked) {
-        // Blocked binds are seen in the caller's (often Muse) process,
-        // so they are recorded without the provider gate; the client()
-        // routing below falls back to the caller number for them.
-        if (providerProcess == 0 && !blocked) return;
+        // 1.3.79: svc probes run in the caller process (bind/start
+        // hooks), which is often Muse, not the GMS provider. The
+        // old provider gate dropped every non-blocked caller-side
+        // probe, so zero checkin/MCS counts were a routing leak,
+        // not evidence GMS never triggers them. Classification
+        // below only records checkin/MCS/GSF matches (and blocked
+        // binds), so recording from any identified guest process
+        // cannot flood the ring with unrelated binds.
+        if (providerProcess == 0 && clientProcess == 0 && otherProcess == 0) return;
         try {
-            if (blocked) { client(Client.gms_svc_blocked_bind); return; }
             String c = cls == null ? "" : cls.toLowerCase(java.util.Locale.US);
             String a = action == null ? "" : action.toLowerCase(java.util.Locale.US);
-            if ("com.google.android.gsf".equals(pkg)) {
+            boolean gsf = "com.google.android.gsf".equals(pkg);
+            boolean checkin = c.contains("checkin") || a.contains("checkin");
+            boolean mcs = c.contains(".mcs.") || c.contains("mcsservice")
+                    || c.contains(".gcm.") || c.contains("gcmservice")
+                    || c.contains("cloudmessaging")
+                    || c.contains("gtalk") || a.contains("gtalk");
+            if (blocked) {
+                client(Client.gms_svc_blocked_bind);
+                Client combo = gsf ? Client.gms_svc_blocked_gsf
+                        : checkin ? Client.gms_svc_blocked_checkin
+                        : mcs ? Client.gms_svc_blocked_mcs
+                        : (pkg == null && cls == null && action == null)
+                                ? Client.gms_svc_blocked_unknown
+                                : Client.gms_svc_blocked_other;
+                client(combo);
+                client(providerProcess != 0 ? Client.gms_svc_caller_gms
+                        : clientProcess != 0 ? Client.gms_svc_caller_muse
+                        : Client.gms_svc_caller_other);
+                if (combo == Client.gms_svc_blocked_other
+                        || combo == Client.gms_svc_blocked_unknown) {
+                    client("com.google.android.gms".equals(pkg) ? Client.gms_svc_pkg_gms
+                            : gsf ? Client.gms_svc_pkg_gsf
+                            : "com.facebook.aura".equals(pkg) ? Client.gms_svc_pkg_muse
+                            : Client.gms_svc_pkg_other);
+                    client(a.isEmpty() ? Client.gms_svc_action_unknown
+                            : knownRegistrationAction(action)
+                                    ? Client.gms_svc_action_register
+                            : a.contains("checkin") ? Client.gms_svc_action_checkin
+                            : (a.contains("gtalk") || a.contains("mcs")
+                                    || a.contains("gcm"))
+                                    ? Client.gms_svc_action_mcs
+                            : Client.gms_svc_action_other);
+                }
+                return;
+            }
+            if (gsf) {
                 client(start ? Client.gms_svc_gsf_start : Client.gms_svc_gsf_bind);
-            } else if (c.contains("checkin") || a.contains("checkin")) {
+            } else if (checkin) {
                 client(start ? Client.gms_svc_checkin_start : Client.gms_svc_checkin_bind);
-            } else if (c.contains(".mcs.") || c.contains("mcsservice")
-                    || c.contains("gtalk") || a.contains("gtalk")) {
+            } else if (mcs) {
                 client(start ? Client.gms_svc_mcs_start : Client.gms_svc_mcs_bind);
             }
         } catch (RuntimeException | LinkageError ignored) { }
@@ -1000,7 +1059,7 @@ public final class NotificationChecks {
         // was identified as instead of dropping non-GMS callers. The
         // fallback is kill-only: other provider events must still be
         // dropped when this process is not the provider.
-        int number = tag.startsWith("gms_kill_") || event == Client.gms_svc_blocked_bind
+        int number = tag.startsWith("gms_kill_") || tag.startsWith("gms_svc_")
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
