@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 515' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.85"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 516' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.86"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.85'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.86'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -437,3 +437,11 @@ assert 'probeOnBindError' in disp
 daemon = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/DaemonService.java').read_text()
 assert 'reg_lease_declared_main' in daemon and 'reg_lease_declared_main' in checks
 print('1.3.84 identity/dns-control probe source checks passed')
+
+# 1.3.86: getPackageUid returns guest appId for installed guest
+# packages (same view as creator UID), host/uninstalled unchanged.
+assert 'reg_id_pkguid_fix_applied' in checks
+assert 'probeIdentityPackageUidFix' in ipm
+assert 'isInstalled(argPkg, BlackBoxCore.getUserId())' in ipm
+assert 'return ai.uid' in ipm
+print('1.3.86 identity fix source checks passed')

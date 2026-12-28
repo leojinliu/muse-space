@@ -658,7 +658,9 @@ public final class NotificationChecks {
         // The throwable was swallowed with only a failure enum;
         // keep a safe class category. Append only.
         reg_onbind_error_security, reg_onbind_error_runtime,
-        reg_onbind_error_other, back_tap_loading
+        reg_onbind_error_other, back_tap_loading,
+        // 1.3.86: getPackageUid guest identity fix applied/fallback.
+        reg_id_pkguid_fix_applied, reg_id_pkguid_fix_fallback
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1248,6 +1250,13 @@ public final class NotificationChecks {
             client(Client.values()[Client.reg_id_pkguid_guest.ordinal()
                     + uidKind(uid, hostUid)]);
             identityMatch();
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    public static void probeIdentityPackageUidFix(boolean applied) {
+        if (providerProcess == 0) return;
+        try {
+            client(applied ? Client.reg_id_pkguid_fix_applied
+                    : Client.reg_id_pkguid_fix_fallback);
         } catch (RuntimeException | LinkageError ignored) { }
     }
     public static void probeIdentityPackagesForUid(String[] pkgs, String hostPkg) {

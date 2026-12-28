@@ -223,6 +223,25 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             // behaviour unchanged.
             String argPkg = args != null && args.length > 0
                     && args[0] instanceof String ? (String) args[0] : null;
+            // 1.3.86: identity-view fix. An installed guest package
+            // must report its guest appId (the same UID view as
+            // ApplicationInfo.uid, getPackagesForUid and the
+            // PendingIntent creator UID), not the host UID obtained
+            // by rewriting to the host package. Scoped to the
+            // current guest user; uninstalled and host packages
+            // keep the host PMS path below.
+            if (argPkg != null && !argPkg.equals(BlackBoxCore.getHostPkg())
+                    && BlackBoxCore.get().isInstalled(argPkg, BlackBoxCore.getUserId())) {
+                ApplicationInfo ai = BlackBoxCore.getBPackageManager()
+                        .getApplicationInfo(argPkg, 0, BlackBoxCore.getUserId());
+                if (ai != null && ai.uid > 0) {
+                    NotificationChecks.probeIdentityPackageUid(argPkg, ai.uid,
+                            false, BlackBoxCore.getHostUid());
+                    NotificationChecks.probeIdentityPackageUidFix(true);
+                    return ai.uid;
+                }
+                NotificationChecks.probeIdentityPackageUidFix(false);
+            }
             MethodParameterUtils.replaceFirstAppPkg(args);
             try {
                 Object result = method.invoke(who, args);
