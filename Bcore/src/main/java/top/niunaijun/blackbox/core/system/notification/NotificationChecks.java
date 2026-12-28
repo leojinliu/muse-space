@@ -127,7 +127,13 @@ public final class NotificationChecks {
         // ~130ms after bind on device, bound + FGS + persistent flag
         // notwithstanding). Append only; reg_remap_ shares the reg
         // retention budget and the per-profile dedup.
-        reg_remap_persistent, reg_remap_fallback_main, reg_remap_client_persistent
+        reg_remap_persistent, reg_remap_fallback_main, reg_remap_client_persistent,
+        // 1.3.71: 120s process-name window after a remapped registration
+        // bind. .70 kept the registration service alive in :persistent
+        // for the full lease but no reply/NEW_TOKEN arrived, so GMS may
+        // refuse to register from a non-main process name. Append only;
+        // reg_name_ shares the reg budget and per-profile dedup.
+        reg_name_window_open, reg_name_spoof_running
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -212,7 +218,7 @@ public final class NotificationChecks {
                 name.startsWith("reg_proc_") || name.startsWith("reg_hold_") ||
                 name.startsWith("reg_exit_") || name.startsWith("reg_signal_") ||
                 name.startsWith("reg_importance_") || name.startsWith("reg_subreason_") ||
-                name.startsWith("reg_remap_");
+                name.startsWith("reg_remap_") || name.startsWith("reg_name_");
     }
 
     private static boolean persistentEvent(Entry e) {
@@ -249,7 +255,8 @@ public final class NotificationChecks {
         // Gate probes repeat on every registration bind; keep only the
         // latest marker per profile and gate.
         if (entry.event.name().startsWith("reg_gate_") ||
-                entry.event.name().startsWith("reg_remap_"))
+                entry.event.name().startsWith("reg_remap_") ||
+                entry.event.name().startsWith("reg_name_"))
             entries.removeIf(old -> old.event == entry.event && old.alias.equals(entry.alias));
         if (entry.event == Event.active_query_failed || entry.event == Event.active_query_matched ||
                 entry.event == Event.active_query_unmapped)
@@ -493,7 +500,13 @@ public final class NotificationChecks {
         // triggers GMS process cleanup. reg_unbind_ routes to the PUSH
         // ring under the Muse client number. Append only.
         reg_unbind_delayed, reg_unbind_extended, reg_unbind_released,
-        reg_unbind_failed, reg_unbind_rebind_cancelled
+        reg_unbind_failed, reg_unbind_rebind_cancelled,
+        // 1.3.71: guest-side name flip in the :persistent slot and
+        // registration-binder transact direction. reg_name_/reg_reply_
+        // route to the PUSH ring under the provider number. Enum only;
+        // never token values or message contents. Append only.
+        reg_name_spoof_self, reg_name_spoof_restored,
+        reg_reply_transact_in, reg_reply_transact_out, reg_reply_transact_error
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -914,7 +927,8 @@ public final class NotificationChecks {
         }
         String tag = event.name();
         boolean provider = tag.startsWith("gms_bind_") || tag.startsWith("gms_filtered_") || tag.startsWith("gms_grace_")
-                || tag.startsWith("gms_kill_");
+                || tag.startsWith("gms_kill_") || tag.startsWith("reg_name_")
+                || tag.startsWith("reg_reply_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -936,7 +950,8 @@ public final class NotificationChecks {
                     tag.startsWith("push_") || tag.startsWith("notify_") || event == Client.token_event ||
                     event == Client.registration_response || tag.startsWith("registration_reply_") ? Ring.DELIVERY :
                     provider || tag.startsWith("registration_") ||
-                    (tag.startsWith("reg_client_") || tag.startsWith("reg_unbind_")) ? Ring.PUSH : Ring.GUEST;
+                    (tag.startsWith("reg_client_") || tag.startsWith("reg_unbind_") ||
+                    tag.startsWith("reg_name_") || tag.startsWith("reg_reply_")) ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];
                 if (elapsed >= 0 && elapsed < 1000 && ring == Ring.GUEST) return;

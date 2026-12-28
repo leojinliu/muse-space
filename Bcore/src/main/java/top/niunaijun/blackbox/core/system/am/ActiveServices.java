@@ -158,6 +158,10 @@ public class ActiveServices {
                 bindProcessName = persistent;
                 NotificationChecks.process(NotificationChecks.Event.reg_remap_persistent,
                         userId, slot.diagnosticNumber);
+                // 1.3.71: open the 120s name window for this user.
+                top.niunaijun.blackbox.core.system.notification.RegNameWindow.open(userId);
+                NotificationChecks.record(
+                        NotificationChecks.Event.reg_name_window_open, userId);
             } else {
                 NotificationChecks.record(
                         NotificationChecks.Event.reg_remap_fallback_main, userId);

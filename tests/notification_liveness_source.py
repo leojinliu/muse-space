@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 500' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.70"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 501' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.71"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.70'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.71'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -238,3 +238,24 @@ for event in ('reg_remap_persistent', 'reg_remap_fallback_main',
     assert event in checks, event
 assert 'name.startsWith("reg_remap_")' in checks
 print('1.3.70 persistent-slot registration remap source checks passed')
+
+# 1.3.71 process-name window + registration binder transact probe.
+# .70 kept the service alive in :persistent but no reply arrived.
+dispatcher = (base / 'app/dispatcher/AppServiceDispatcher.java').read_text()
+assert 'RegNameWindow.open(userId)' in active_services
+assert 'Event.reg_name_window_open' in active_services
+assert 'Event.reg_name_spoof_running' in (base / 'core/system/am/BActivityManagerService.java').read_text()
+assert 'flipSelfNameForRegistration()' in dispatcher
+assert 'Client.reg_name_spoof_self' in dispatcher
+assert 'Client.reg_name_spoof_restored' in dispatcher
+assert 'wrapRegistrationBinder' in dispatcher
+assert 'Client.reg_reply_transact_in' in dispatcher
+assert 'Client.reg_reply_transact_out' in dispatcher
+assert (base / 'core/system/notification/RegNameWindow.java').exists()
+for event in ('reg_name_window_open', 'reg_name_spoof_running',
+              'reg_name_spoof_self', 'reg_name_spoof_restored',
+              'reg_reply_transact_in', 'reg_reply_transact_out',
+              'reg_reply_transact_error'):
+    assert event in checks, event
+assert 'name.startsWith("reg_name_")' in checks
+print('1.3.71 name-window and reply-probe source checks passed')

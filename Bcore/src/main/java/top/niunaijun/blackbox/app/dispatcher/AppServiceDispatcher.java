@@ -7,7 +7,10 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.os.Handler;
+import android.os.Binder;
 import android.os.IBinder;
+import android.os.Parcel;
+import android.os.RemoteException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -49,6 +52,12 @@ public class AppServiceDispatcher {
 
         boolean provider = NotificationChecks.registration(intent.getAction(), serviceInfo.packageName);
         if (provider) NotificationChecks.client(NotificationChecks.Client.gms_bind_enter);
+        // 1.3.71: .70 runs this service in :persistent and it stays
+        // alive, but no registration reply arrives; GMS may refuse to
+        // register from a non-main process name. Flip the guest-visible
+        // self name to the main process for 120s (the lease window),
+        // then restore. Internal records/MCS duties are untouched.
+        if (provider) flipSelfNameForRegistration();
         boolean push = NotificationChecks.isPush(intent.getAction());
         if (push) NotificationChecks.client(NotificationChecks.Client.push_bind);
         boolean accepted = false, returnedNull = false;
@@ -75,7 +84,7 @@ public class AppServiceDispatcher {
                 if (provider) NotificationChecks.client(NotificationChecks.Client.gms_bind_cached);
                 IBinder cached = record.getBinder(intent);
                 accepted = cached != null;
-                return cached;
+                return provider ? wrapRegistrationBinder(cached) : cached;
             }
 
             try {
@@ -91,7 +100,7 @@ public class AppServiceDispatcher {
                 returnedNull = iBinder == null;
                 if (!returnedNull) record.addBinder(intent, iBinder);
                 accepted = iBinder != null;
-                return iBinder;
+                return provider ? wrapRegistrationBinder(iBinder) : iBinder;
             } catch (Throwable e) {
                 if (!push && !provider) e.printStackTrace();
             }
@@ -253,7 +262,11 @@ public class AppServiceDispatcher {
         if (record == null) {
             return null;
         }
-        return record.getBinder(intent);
+        IBinder binder = record.getBinder(intent);
+        synchronized (mRegistrationWrappers) {
+            IBinder wrapped = mRegistrationWrappers.get(binder);
+            return wrapped != null ? wrapped : binder;
+        }
     }
 
     public void stopService(Intent intent) {
@@ -343,5 +356,103 @@ public class AppServiceDispatcher {
         record.setService(service);
         mService.put(new Intent.FilterComparison(intent), record);
         return service;
+    }
+
+    private boolean mNameFlipped;
+    private final Runnable mRestoreName = () -> {
+        if (!mNameFlipped) return;
+        mNameFlipped = false;
+        if (setSelfProcessName("com.google.android.gms:persistent"))
+            NotificationChecks.client(NotificationChecks.Client.reg_name_spoof_restored);
+    };
+
+    private void flipSelfNameForRegistration() {
+        if (!"com.google.android.gms:persistent".equals(BActivityThread.getAppProcessName()))
+            return;
+        mHandler.removeCallbacks(mRestoreName);
+        if (!mNameFlipped && setSelfProcessName("com.google.android.gms")) {
+            mNameFlipped = true;
+            NotificationChecks.client(NotificationChecks.Client.reg_name_spoof_self);
+        }
+        if (mNameFlipped) mHandler.postDelayed(mRestoreName, 120_000L);
+    }
+
+    // Flip only the guest-visible views: ActivityThread bound-app
+    // processName (getProcessName/Application.getProcessName paths)
+    // and the static current-process name when present.
+    private boolean setSelfProcessName(String name) {
+        boolean ok = false;
+        try {
+            Object thread = Class.forName("android.app.ActivityThread")
+                    .getMethod("currentActivityThread").invoke(null);
+            java.lang.reflect.Field bound = thread.getClass().getDeclaredField("mBoundApplication");
+            bound.setAccessible(true);
+            Object data = bound.get(thread);
+            if (data != null) {
+                java.lang.reflect.Field pn = data.getClass().getDeclaredField("processName");
+                pn.setAccessible(true);
+                pn.set(data, name);
+                ok = true;
+            }
+            try {
+                java.lang.reflect.Field cur = thread.getClass().getDeclaredField("sCurrentProcessName");
+                cur.setAccessible(true);
+                cur.set(null, name);
+                ok = true;
+            } catch (NoSuchFieldException ignored) {
+            }
+        } catch (Throwable ignored) {
+        }
+        return ok;
+    }
+
+    // 1.3.71 reply probe: wrap the registration binder handed to the
+    // Muse guest. transact_in = request reached this GMS slot;
+    // combined with the existing Muse-side reply observation this
+    // separates "GMS never replied" from "reply lost before Muse".
+    // Enum only; parcels are never read.
+    private final Map<IBinder, IBinder> mRegistrationWrappers =
+            new java.util.WeakHashMap<>();
+
+    private IBinder wrapRegistrationBinder(final IBinder delegate) {
+        if (delegate == null) return null;
+        synchronized (mRegistrationWrappers) {
+            IBinder existing = mRegistrationWrappers.get(delegate);
+            if (existing != null) return existing;
+        }
+        IBinder wrapper = new Binder() {
+            @Override
+            protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
+                    throws RemoteException {
+                NotificationChecks.client(NotificationChecks.Client.reg_reply_transact_in);
+                try {
+                    boolean ok = delegate.transact(code, data, reply, flags);
+                    NotificationChecks.client(NotificationChecks.Client.reg_reply_transact_out);
+                    return ok;
+                } catch (RemoteException | RuntimeException e) {
+                    NotificationChecks.client(NotificationChecks.Client.reg_reply_transact_error);
+                    throw e;
+                }
+            }
+
+            @Override
+            public String getInterfaceDescriptor() throws RemoteException {
+                return delegate.getInterfaceDescriptor();
+            }
+
+            @Override
+            public boolean pingBinder() {
+                return delegate.pingBinder();
+            }
+
+            @Override
+            public boolean isBinderAlive() {
+                return delegate.isBinderAlive();
+            }
+        };
+        synchronized (mRegistrationWrappers) {
+            mRegistrationWrappers.put(delegate, wrapper);
+        }
+        return wrapper;
     }
 }

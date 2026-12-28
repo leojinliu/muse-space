@@ -311,6 +311,17 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
             ActivityManager.RunningAppProcessInfo runningAppProcessInfo = runningProcessMap.get(processRecord.pid);
             if (runningAppProcessInfo != null) {
                 runningAppProcessInfo.processName = processRecord.processName;
+                // 1.3.71: during the registration name window, GMS
+                // querying its own processes sees the remapped
+                // :persistent slot as the main process. Internal
+                // records keep the real name.
+                if ("com.google.android.gms".equals(callerPackage)
+                        && "com.google.android.gms:persistent".equals(processRecord.processName)
+                        && top.niunaijun.blackbox.core.system.notification.RegNameWindow.active(userId)) {
+                    runningAppProcessInfo.processName = "com.google.android.gms";
+                    NotificationChecks.record(
+                            NotificationChecks.Event.reg_name_spoof_running, userId);
+                }
                 appProcessInfo.mAppProcessInfoList.add(runningAppProcessInfo);
             }
         }
