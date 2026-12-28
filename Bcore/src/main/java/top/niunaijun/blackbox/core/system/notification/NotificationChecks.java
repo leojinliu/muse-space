@@ -600,7 +600,18 @@ public final class NotificationChecks {
         // deduped, and every registration bind records hit (or
         // miss if field classification fails) so a dead probe
         // is itself visible. Append only.
-        reg_req_probe_hit, reg_req_probe_miss
+        reg_req_probe_hit, reg_req_probe_miss,
+        // 1.3.83: GMS network (DNS) categories and registration
+        // service binder descriptor category. Messenger message
+        // contents have no guest-side hook point without a binder
+        // wrapper (no ART method-hook framework in tree), so only
+        // the descriptor of the binder handed to Muse is recorded.
+        // Hostname is classified only, never recorded. Append only.
+        gms_net_dns_iid, gms_net_dns_fcm, gms_net_dns_mcs,
+        gms_net_dns_google, gms_net_dns_other,
+        gms_net_dns_ok, gms_net_dns_fail,
+        reg_msg_descriptor_messenger, reg_msg_descriptor_other,
+        reg_msg_descriptor_absent
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1119,6 +1130,34 @@ public final class NotificationChecks {
                 : pkg.equals(hostPkg) ? 2 : 3;
         return Client.values()[Client.reg_req_extrapkg_muse.ordinal() + which * 5 + kind];
     }
+    // 1.3.83: DNS lookup category from the guest GMS process.
+    // Hostname classified only; distinguishes GMS trying to reach
+    // IID/FCM/MCS endpoints from local rejection before network.
+    public static void probeDns(String hostname, boolean ok) {
+        if (providerProcess == 0) return;
+        try {
+            String h = hostname == null ? "" : hostname.toLowerCase(java.util.Locale.US);
+            client(h.contains("iid") || h.contains("instanceid") ? Client.gms_net_dns_iid
+                    : h.contains("fcm") || h.contains("firebase") ? Client.gms_net_dns_fcm
+                    : h.contains("mtalk") || h.contains("mcs") || h.contains("gtalk")
+                            ? Client.gms_net_dns_mcs
+                    : h.contains("google") ? Client.gms_net_dns_google
+                    : Client.gms_net_dns_other);
+            client(ok ? Client.gms_net_dns_ok : Client.gms_net_dns_fail);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    // 1.3.83: descriptor category of the registration service
+    // binder handed to Muse (Messenger vs other). No wrapper.
+    public static void probeMessengerDescriptor(String descriptor) {
+        if (providerProcess == 0 && clientProcess == 0 && otherProcess == 0) return;
+        try {
+            client(descriptor == null || descriptor.isEmpty()
+                    ? Client.reg_msg_descriptor_absent
+                    : descriptor.contains("IMessenger")
+                            ? Client.reg_msg_descriptor_messenger
+                            : Client.reg_msg_descriptor_other);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
     public static void probeAlarmSet() {
         Registration.probe(providerProcess > 0 ? Registration.C_ALARM_GMS :
                 clientProcess > 0 ? Registration.C_ALARM_MUSE : Registration.C_ALARM_OTHER);
@@ -1202,7 +1241,8 @@ public final class NotificationChecks {
                 || tag.startsWith("gms_kill_") || tag.startsWith("gms_conn_") || tag.startsWith("gms_wake_")
                 || tag.startsWith("gms_alarm_") || tag.startsWith("gms_svc_")
                 || tag.startsWith("gms_gsf_") || tag.startsWith("gms_gms_")
-                || tag.startsWith("gms_bc_") || tag.startsWith("reg_req_");
+                || tag.startsWith("gms_bc_") || tag.startsWith("gms_net_") || tag.startsWith("reg_req_")
+                || tag.startsWith("reg_msg_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -1214,7 +1254,8 @@ public final class NotificationChecks {
         // dropped when this process is not the provider.
         int number = tag.startsWith("gms_kill_") || tag.startsWith("gms_svc_")
                 || tag.startsWith("gms_gsf_") || tag.startsWith("gms_gms_")
-                || tag.startsWith("gms_bc_") || tag.startsWith("reg_req_")
+                || tag.startsWith("gms_bc_") || tag.startsWith("gms_net_")
+                || tag.startsWith("reg_req_") || tag.startsWith("reg_msg_")
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
@@ -1226,7 +1267,8 @@ public final class NotificationChecks {
                     tag.startsWith("push_") || tag.startsWith("notify_") || event == Client.token_event ||
                     event == Client.registration_response || tag.startsWith("registration_reply_") ? Ring.DELIVERY :
                     tag.startsWith("registration_") || tag.startsWith("reg_client_") ||
-                    tag.startsWith("reg_unbind_") || tag.startsWith("reg_req_") ? Ring.REG :
+                    tag.startsWith("reg_unbind_") || tag.startsWith("reg_req_") ||
+                    tag.startsWith("reg_msg_") || tag.startsWith("gms_net_") ? Ring.REG :
                     provider ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];

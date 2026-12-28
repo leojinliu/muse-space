@@ -183,6 +183,13 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
         if (trace != null) trace.note(dead ? NotificationChecks.Registration.Step.dead_service :
                 service == null ? NotificationChecks.Registration.Step.null_service : NotificationChecks.Registration.Step.connected);
         callbackSeen = true;
+        // 1.3.83: descriptor category only, no binder wrapper.
+        try {
+            NotificationChecks.probeMessengerDescriptor(
+                    service == null ? null : service.getInterfaceDescriptor());
+        } catch (Throwable ignored) {
+            NotificationChecks.probeMessengerDescriptor(null);
+        }
         NotificationChecks.client(Client.registration_callback_enter);
         try {
             if (BuildCompat.isOreo()) {

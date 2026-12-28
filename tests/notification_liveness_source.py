@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 512' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.82"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 513' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.83"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.82'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.83'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -360,7 +360,7 @@ assert 'gms_svc_rule_vending' in checks and 'blockedRule' in checks
 assert 'event == Client.notify_cancel_started' in checks
 print('1.3.81 registration request category source checks passed')
 
-# 1.3.82: reg_req zero on device was PUSH-ring eviction by
+# 1.3.83: reg_req zero on device was PUSH-ring eviction by
 # alarm/wakelock churn, not a routing drop. Registration
 # events get their own REG ring, churn is deduped, and the
 # probe records hit/miss. Routing completeness: every
@@ -389,7 +389,7 @@ assert not unrouted, unrouted
 def ring_of(tag):
     if tag.startswith('back_'): return 'BACK'
     if tag.startswith(('push_', 'notify_', 'registration_reply_')): return 'DELIVERY'
-    if tag.startswith(('registration_', 'reg_client_', 'reg_unbind_', 'reg_req_')): return 'REG'
+    if tag.startswith(('registration_', 'reg_client_', 'reg_unbind_', 'reg_req_', 'reg_msg_', 'gms_net_')): return 'REG'
     return 'PUSH'
 rings = {'PUSH': [], 'REG': []}
 for i in range(500):
@@ -399,3 +399,19 @@ rings[ring_of('reg_req_probe_hit')].append('hit')
 rings[ring_of('reg_req_sender_present')].append('sender')
 assert rings['REG'] == ['hit', 'sender']
 print('1.3.82 reg probe ring/routing source checks passed')
+
+# 1.3.83: DNS category probe + messenger descriptor category.
+# IDnsResolverProxy previously never injected (getWho null);
+# now pass-through only, no fallback rewriting. Messenger
+# message contents have no hook point without a wrapper.
+dns = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IDnsResolverProxy.java').read_text()
+assert 'probeDns' in dns and 'getAddrInfo' in dns
+assert 'createFallbackDnsResult' not in dns
+assert 'gms_net_dns_iid' in checks and 'probeDns' in checks
+assert 'reg_msg_descriptor_messenger' in checks
+assert 'probeMessengerDescriptor' in checks
+delegate = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/fake/delegate/ServiceConnectionDelegate.java').read_text()
+assert 'probeMessengerDescriptor' in delegate
+assert 'tag.startsWith("gms_net_")' in checks
+assert 'tag.startsWith("reg_msg_")' in checks
+print('1.3.83 dns/descriptor probe source checks passed')

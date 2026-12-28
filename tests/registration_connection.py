@@ -31,7 +31,7 @@ stubs={
  public interface DeathRecipient {void binderDied();}
  public DeathRecipient recipient;
  public void linkToDeath(DeathRecipient r,int f)throws RemoteException{assert recipient==null;recipient=r;}
- public boolean unlinkToDeath(DeathRecipient r,int f){assert recipient==r;recipient=null;return true;}
+ public boolean unlinkToDeath(DeathRecipient r,int f){assert recipient==r;recipient=null;return true;} public String getInterfaceDescriptor()throws RemoteException{return "android.os.IMessenger";}
 }''',
 'android.app.IBinderSession':'class IBinderSession {}',
 'android.app.IServiceConnection':'''interface IServiceConnection {
@@ -62,7 +62,7 @@ stubs={
  public static void client(Client c){previous=last;last=c;if(c.name().startsWith("reg_client_trigger_"))triggerEvents.add(c);}
  public static boolean knownRegistrationAction(String a){return false;}
  public static boolean registration(String a,String p){return p.equals("com.google.android.gms");}
- public static void registrationResult(Object r){} public static void probeGmsService(String p,String c,String a,boolean s,boolean b){} public static boolean replySince(long e){return false;} public static void probeRegistrationRequest(java.util.Set<String> k,String e,String i,String c,String h){}
+ public static void registrationResult(Object r){} public static void probeGmsService(String p,String c,String a,boolean s,boolean b){} public static boolean replySince(long e){return false;} public static void probeRegistrationRequest(java.util.Set<String> k,String e,String i,String c,String h){} public static void probeMessengerDescriptor(String d){}
 }'''
 }
 test="""
