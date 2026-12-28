@@ -435,20 +435,8 @@ public class AppServiceDispatcher {
                 }
             }
 
-            @Override
-            public String getInterfaceDescriptor() throws RemoteException {
-                return delegate.getInterfaceDescriptor();
-            }
 
-            @Override
-            public boolean pingBinder() {
-                return delegate.pingBinder();
-            }
 
-            @Override
-            public boolean isBinderAlive() {
-                return delegate.isBinderAlive();
-            }
         };
         synchronized (mRegistrationWrappers) {
             mRegistrationWrappers.put(delegate, wrapper);
