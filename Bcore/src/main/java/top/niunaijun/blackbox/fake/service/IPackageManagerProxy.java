@@ -215,8 +215,29 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     public static class GetPackageUid extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            // 1.3.84: identity-view probe. An installed guest
+            // package is rewritten to the host package below and
+            // answered by the host PMS, so GMS can be told the
+            // host UID for the Muse package while the creator
+            // UID is the guest BUid. Record categories only;
+            // behaviour unchanged.
+            String argPkg = args != null && args.length > 0
+                    && args[0] instanceof String ? (String) args[0] : null;
             MethodParameterUtils.replaceFirstAppPkg(args);
-            return method.invoke(who, args);
+            try {
+                Object result = method.invoke(who, args);
+                top.niunaijun.blackbox.core.system.notification.NotificationChecks
+                        .probeIdentityPackageUid(argPkg,
+                                result instanceof Number
+                                        ? ((Number) result).intValue() : null,
+                                false, BlackBoxCore.getHostUid());
+                return result;
+            } catch (Throwable e) {
+                top.niunaijun.blackbox.core.system.notification.NotificationChecks
+                        .probeIdentityPackageUid(argPkg, null, true,
+                                BlackBoxCore.getHostUid());
+                throw e;
+            }
         }
     }
 
@@ -403,6 +424,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                 uid = (int) args[0];
             }
             String[] packagesForUid = BlackBoxCore.getBPackageManager().getPackagesForUid(uid);
+            // 1.3.84: identity-view category of the reverse lookup.
+            top.niunaijun.blackbox.core.system.notification.NotificationChecks
+                    .probeIdentityPackagesForUid(packagesForUid,
+                            BlackBoxCore.getHostPkg());
             return packagesForUid;
         }
     }

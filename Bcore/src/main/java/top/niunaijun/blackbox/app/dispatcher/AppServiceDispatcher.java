@@ -93,6 +93,10 @@ public class AppServiceDispatcher {
                 accepted = iBinder != null;
                 return iBinder;
             } catch (Throwable e) {
+                // 1.3.84: keep a safe exception category for the
+                // provider (registration) service instead of
+                // swallowing it into a bare failure enum.
+                if (provider) NotificationChecks.probeOnBindError(e);
                 if (!push && !provider) e.printStackTrace();
             }
             return null;

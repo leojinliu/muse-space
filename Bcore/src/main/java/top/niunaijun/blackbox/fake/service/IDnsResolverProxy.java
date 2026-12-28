@@ -47,6 +47,16 @@ public class IDnsResolverProxy extends BinderInvocationStub {
         return false;
     }
 
+    // 1.3.84: final-result category. A non-null hook return is
+    // not DNS success: an empty address/byte array is an empty
+    // answer. 0 = non-empty, 1 = empty/null, 2 = exception.
+    private static int outcome(Object result) {
+        if (result == null) return 1;
+        if (result instanceof Object[]) return ((Object[]) result).length > 0 ? 0 : 1;
+        if (result instanceof byte[]) return ((byte[]) result).length > 0 ? 0 : 1;
+        return 0;
+    }
+
     private static String hostnameArg(Object[] args) {
         if (args != null) {
             for (Object arg : args) {
@@ -63,10 +73,10 @@ public class IDnsResolverProxy extends BinderInvocationStub {
             String host = hostnameArg(args);
             try {
                 Object result = method.invoke(who, args);
-                NotificationChecks.probeDns(host, result != null);
+                NotificationChecks.probeDns(host, outcome(result));
                 return result;
             } catch (Throwable e) {
-                NotificationChecks.probeDns(host, false);
+                NotificationChecks.probeDns(host, 2);
                 throw e;
             }
         }
@@ -79,10 +89,10 @@ public class IDnsResolverProxy extends BinderInvocationStub {
             String host = hostnameArg(args);
             try {
                 Object result = method.invoke(who, args);
-                NotificationChecks.probeDns(host, result != null);
+                NotificationChecks.probeDns(host, outcome(result));
                 return result;
             } catch (Throwable e) {
-                NotificationChecks.probeDns(host, false);
+                NotificationChecks.probeDns(host, 2);
                 throw e;
             }
         }

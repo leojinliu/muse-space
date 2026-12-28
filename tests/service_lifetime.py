@@ -91,6 +91,7 @@ pkg+'core.system.notification.NotificationChecks':'''class NotificationChecks {
  public static boolean isPush(String a){return false;}
  public static void reply(android.content.Intent i){}
  public static void delivery(String a,boolean s){}
+ public static void probeOnBindError(Throwable e){}
 }''',
 }
 test = '''

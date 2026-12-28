@@ -41,6 +41,7 @@ stubs={
  abstract class Stub extends android.os.IBinder implements IServiceConnection {public android.os.IBinder asBinder(){return this;}}
 }''',
 'android.os.SystemClock':'class SystemClock {public static long now;public static long elapsedRealtime(){return now;}}',
+'android.os.Process':'class Process {public static int myUid(){return 10002;}}',
 'black.android.app.BRIServiceConnectionO':'''class BRIServiceConnectionO {
  public static BRIServiceConnectionO get(Object c){throw new AssertionError("callback replay");}
  public void connected(Object n,Object b,boolean dead){}
@@ -62,7 +63,7 @@ stubs={
  public static void client(Client c){previous=last;last=c;if(c.name().startsWith("reg_client_trigger_"))triggerEvents.add(c);}
  public static boolean knownRegistrationAction(String a){return false;}
  public static boolean registration(String a,String p){return p.equals("com.google.android.gms");}
- public static void registrationResult(Object r){} public static void probeGmsService(String p,String c,String a,boolean s,boolean b){} public static boolean replySince(long e){return false;} public static void probeRegistrationRequest(java.util.Set<String> k,String e,String i,String c,String h){} public static void probeMessengerDescriptor(String d){}
+ public static void registrationResult(Object r){} public static void probeGmsService(String p,String c,String a,boolean s,boolean b){} public static boolean replySince(long e){return false;} public static void probeRegistrationRequest(java.util.Set<String> k,String e,String i,String c,String h){} public static void probeMessengerDescriptor(String d){} public static void probeIdentityBinder(int m,int c,int h){}
 }'''
 }
 test="""
@@ -81,7 +82,7 @@ public class ServiceTest {
  static class MethodParameterUtils {static int toInt(Object o){return ((Number)o).intValue();}}
  static class AppSystemEnv {static boolean isOpenPackage(Object p){return false;}}
  static abstract class MethodHook {protected abstract Object hook(Object who,Method m,Object[] a)throws Throwable;}
- static class BActivityThread {static int getUserId(){return 8;} static String getAppPackageName(){return "com.facebook.aura";}}
+ static class BActivityThread {static int getUserId(){return 8;} static String getAppPackageName(){return "com.facebook.aura";} static int getCallingBUid(){return 10001;}}
  static class BRLoadedApkServiceDispatcherInnerConnection {
    static BRLoadedApkServiceDispatcherInnerConnection get(Object arg){throw new AssertionError("replaced original");}
    WeakReference<?> mDispatcher(){return null;}
@@ -93,7 +94,7 @@ public class ServiceTest {
   static boolean missing;
   static BlackBoxCore getBActivityManager(){return new BlackBoxCore();}
   static BlackBoxCore getBPackageManager(){return new BlackBoxCore();}
-  static String getHostPkg(){return "host";}
+  static String getHostPkg(){return "host";} static int getHostUid(){return 10002;}
   ResolveInfo resolveService(Object...a){return new ResolveInfo();}
   Intent bindService(Intent i,IBinder b,String type,int u){
     assert u==8 && key==null;key=b;

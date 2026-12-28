@@ -127,7 +127,15 @@ public final class NotificationChecks {
         // ~130ms after bind on device, bound + FGS + persistent flag
         // notwithstanding). Append only; reg_remap_ shares the reg
         // retention budget and the per-profile dedup.
-        reg_remap_persistent, reg_remap_fallback_main, reg_remap_client_persistent
+        reg_remap_persistent, reg_remap_fallback_main, reg_remap_client_persistent,
+        // 1.3.84: declared process name category reported by the
+        // client lease trigger. .75 already leases only the
+        // persistent slot for a main-name report and never creates
+        // a main record here (find-only lookups); this records the
+        // declared category so an extra main slot, if one ever
+        // appears, can be correlated. Append only.
+        reg_lease_declared_main, reg_lease_declared_persistent,
+        reg_lease_declared_other
     }
     private static final int MAX = 160;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -611,7 +619,46 @@ public final class NotificationChecks {
         gms_net_dns_google, gms_net_dns_other,
         gms_net_dns_ok, gms_net_dns_fail,
         reg_msg_descriptor_messenger, reg_msg_descriptor_other,
-        reg_msg_descriptor_absent
+        reg_msg_descriptor_absent,
+        // 1.3.84: identity-view consistency (Codex review
+        // 2026-12-28). Creator package/UID as GMS sees them via
+        // getPackageForIntentSender/getUidForIntentSender, the
+        // package UID GMS gets from getPackageUid (the hook
+        // rewrites an installed guest package to the host package
+        // and asks the host PMS, so it can return the host UID
+        // while the creator UID is the guest BUid), packages for
+        // a UID, and whether creator UID and package UID match.
+        // UID category guest means app-range (>=10000) and not
+        // the host UID; the concrete UID is never recorded.
+        // Append only.
+        reg_id_creator_pkg_muse, reg_id_creator_pkg_gms,
+        reg_id_creator_pkg_host, reg_id_creator_pkg_other,
+        reg_id_creator_pkg_absent,
+        reg_id_creator_uid_guest, reg_id_creator_uid_host,
+        reg_id_creator_uid_other, reg_id_creator_uid_absent,
+        reg_id_pkguid_guest, reg_id_pkguid_host,
+        reg_id_pkguid_other, reg_id_pkguid_absent,
+        reg_id_pkguid_error,
+        reg_id_pkgsforuid_muse, reg_id_pkgsforuid_gms,
+        reg_id_pkgsforuid_host, reg_id_pkgsforuid_other,
+        reg_id_pkgsforuid_none,
+        reg_id_match_yes, reg_id_match_no, reg_id_match_unknown,
+        reg_id_binder_host, reg_id_binder_guest, reg_id_binder_other,
+        reg_id_calling_buid_guest, reg_id_calling_buid_host,
+        reg_id_calling_buid_other,
+        // 1.3.84: DNS positive control and final-result category.
+        // .83 recorded ok from result != null, which is only the
+        // hook return, not DNS success. Control = a known
+        // connectivity-check hostname category, proving the probe
+        // fires at all; final_* separates a non-empty answer from
+        // an empty/null answer and from an exception.
+        gms_net_dns_control, gms_net_dns_final_ok,
+        gms_net_dns_final_empty, gms_net_dns_final_error,
+        // 1.3.84: registration service onBind exception category.
+        // The throwable was swallowed with only a failure enum;
+        // keep a safe class category. Append only.
+        reg_onbind_error_security, reg_onbind_error_runtime,
+        reg_onbind_error_other
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1133,17 +1180,106 @@ public final class NotificationChecks {
     // 1.3.83: DNS lookup category from the guest GMS process.
     // Hostname classified only; distinguishes GMS trying to reach
     // IID/FCM/MCS endpoints from local rejection before network.
-    public static void probeDns(String hostname, boolean ok) {
+    // outcome: 0 = non-empty answer, 1 = empty/null answer,
+    // 2 = exception. ok/fail kept for .83 comparability, but ok
+    // now means a non-empty final answer, not merely a non-null
+    // hook return.
+    public static void probeDns(String hostname, int outcome) {
         if (providerProcess == 0) return;
         try {
             String h = hostname == null ? "" : hostname.toLowerCase(java.util.Locale.US);
+            if (h.contains("gstatic") || h.contains("connectivitycheck")
+                    || h.contains("clients3.google") || h.contains("android.com"))
+                client(Client.gms_net_dns_control);
             client(h.contains("iid") || h.contains("instanceid") ? Client.gms_net_dns_iid
                     : h.contains("fcm") || h.contains("firebase") ? Client.gms_net_dns_fcm
                     : h.contains("mtalk") || h.contains("mcs") || h.contains("gtalk")
                             ? Client.gms_net_dns_mcs
                     : h.contains("google") ? Client.gms_net_dns_google
                     : Client.gms_net_dns_other);
-            client(ok ? Client.gms_net_dns_ok : Client.gms_net_dns_fail);
+            client(outcome == 0 ? Client.gms_net_dns_final_ok
+                    : outcome == 2 ? Client.gms_net_dns_final_error
+                    : Client.gms_net_dns_final_empty);
+            client(outcome == 0 ? Client.gms_net_dns_ok : Client.gms_net_dns_fail);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    // 1.3.84: identity-view consistency probes. Categories only;
+    // concrete UIDs and package names are never recorded.
+    private static volatile int lastCreatorUid = -2, lastPackageUid = -2;
+    private static int uidKind(int uid, int hostUid) {
+        return uid < 0 ? 3 : uid == hostUid ? 1 : uid >= 10000 ? 0 : 2;
+    }
+    private static void identityMatch() {
+        int creator = lastCreatorUid, pkg = lastPackageUid;
+        client(creator < 0 || pkg < 0 ? Client.reg_id_match_unknown
+                : creator == pkg ? Client.reg_id_match_yes
+                : Client.reg_id_match_no);
+    }
+    public static void probeIdentityCreatorPkg(String pkg, String hostPkg) {
+        if (providerProcess == 0) return;
+        try {
+            int kind = pkg == null || pkg.isEmpty() ? 4
+                    : "com.facebook.aura".equals(pkg) ? 0
+                    : "com.google.android.gms".equals(pkg) ? 1
+                    : pkg.equals(hostPkg) ? 2 : 3;
+            client(Client.values()[Client.reg_id_creator_pkg_muse.ordinal() + kind]);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    public static void probeIdentityCreatorUid(int uid, int hostUid) {
+        if (providerProcess == 0) return;
+        try {
+            lastCreatorUid = uid;
+            client(Client.values()[Client.reg_id_creator_uid_guest.ordinal()
+                    + uidKind(uid, hostUid)]);
+            identityMatch();
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    public static void probeIdentityPackageUid(String argPkg, Integer uid,
+            boolean error, int hostUid) {
+        if (providerProcess == 0) return;
+        if (!"com.facebook.aura".equals(argPkg)
+                && !"com.google.android.gms".equals(argPkg)) return;
+        try {
+            if (error || uid == null) {
+                client(Client.reg_id_pkguid_error);
+                return;
+            }
+            lastPackageUid = uid;
+            client(Client.values()[Client.reg_id_pkguid_guest.ordinal()
+                    + uidKind(uid, hostUid)]);
+            identityMatch();
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    public static void probeIdentityPackagesForUid(String[] pkgs, String hostPkg) {
+        if (providerProcess == 0) return;
+        try {
+            int kind = 4;
+            if (pkgs != null) {
+                for (String pkg : pkgs) {
+                    if ("com.facebook.aura".equals(pkg)) { kind = 0; break; }
+                    if ("com.google.android.gms".equals(pkg)) kind = 1;
+                    else if (pkg != null && pkg.equals(hostPkg) && kind > 2) kind = 2;
+                    else if (pkg != null && kind > 3) kind = 3;
+                }
+            }
+            client(Client.values()[Client.reg_id_pkgsforuid_muse.ordinal() + kind]);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    public static void probeIdentityBinder(int myUid, int callingBUid, int hostUid) {
+        if (providerProcess == 0 && clientProcess == 0 && otherProcess == 0) return;
+        try {
+            int binder = myUid == hostUid ? 0 : myUid >= 10000 ? 1 : 2;
+            client(Client.values()[Client.reg_id_binder_host.ordinal() + binder]);
+            int calling = callingBUid == hostUid ? 1 : callingBUid >= 10000 ? 0 : 2;
+            client(Client.values()[Client.reg_id_calling_buid_guest.ordinal() + calling]);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    public static void probeOnBindError(Throwable e) {
+        if (providerProcess == 0) return;
+        try {
+            client(e instanceof SecurityException ? Client.reg_onbind_error_security
+                    : e instanceof RuntimeException ? Client.reg_onbind_error_runtime
+                    : Client.reg_onbind_error_other);
         } catch (RuntimeException | LinkageError ignored) { }
     }
     // 1.3.83: descriptor category of the registration service
@@ -1242,7 +1378,8 @@ public final class NotificationChecks {
                 || tag.startsWith("gms_alarm_") || tag.startsWith("gms_svc_")
                 || tag.startsWith("gms_gsf_") || tag.startsWith("gms_gms_")
                 || tag.startsWith("gms_bc_") || tag.startsWith("gms_net_") || tag.startsWith("reg_req_")
-                || tag.startsWith("reg_msg_");
+                || tag.startsWith("reg_msg_") || tag.startsWith("reg_id_")
+                || tag.startsWith("reg_onbind_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -1256,6 +1393,7 @@ public final class NotificationChecks {
                 || tag.startsWith("gms_gsf_") || tag.startsWith("gms_gms_")
                 || tag.startsWith("gms_bc_") || tag.startsWith("gms_net_")
                 || tag.startsWith("reg_req_") || tag.startsWith("reg_msg_")
+                || tag.startsWith("reg_id_") || tag.startsWith("reg_onbind_")
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
@@ -1268,7 +1406,8 @@ public final class NotificationChecks {
                     event == Client.registration_response || tag.startsWith("registration_reply_") ? Ring.DELIVERY :
                     tag.startsWith("registration_") || tag.startsWith("reg_client_") ||
                     tag.startsWith("reg_unbind_") || tag.startsWith("reg_req_") ||
-                    tag.startsWith("reg_msg_") || tag.startsWith("gms_net_") ? Ring.REG :
+                    tag.startsWith("reg_msg_") || tag.startsWith("gms_net_") ||
+                    tag.startsWith("reg_id_") || tag.startsWith("reg_onbind_") ? Ring.REG :
                     provider ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];

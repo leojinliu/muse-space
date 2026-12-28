@@ -204,6 +204,13 @@ public class DaemonService extends Service {
             return;
         }
         String gms = "com.google.android.gms";
+        // 1.3.84: declared-name category (see .75 note below;
+        // lookups here are find-only, no main slot is created).
+        NotificationChecks.record(gms.equals(processName)
+                ? Event.reg_lease_declared_main
+                : (gms + ":persistent").equals(processName)
+                        ? Event.reg_lease_declared_persistent
+                        : Event.reg_lease_declared_other, user);
         boolean nameValid = processName != null && (gms.equals(processName)
                 || processName.startsWith(gms + ":") || processName.startsWith(gms + "."));
         if (!nameValid)

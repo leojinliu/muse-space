@@ -423,6 +423,13 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                         intent.getPackage(),
                         caller instanceof String ? (String) caller : null,
                         BlackBoxCore.getHostPkg());
+                // 1.3.84: identity-view categories for this
+                // registration attempt (real Binder UID of this
+                // process vs guest calling BUid vs host UID).
+                NotificationChecks.probeIdentityBinder(
+                        android.os.Process.myUid(),
+                        BActivityThread.getCallingBUid(),
+                        BlackBoxCore.getHostUid());
             }
             int userId = intent.getIntExtra("_B_|_UserId", -1);
             userId = userId == -1 ? BActivityThread.getUserId() : userId;
@@ -775,7 +782,12 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             IInterface invoke = (IInterface) args[0];
-            return BlackBoxCore.getBActivityManager().getPackageForIntentSender(invoke.asBinder());
+            String creatorPkg = BlackBoxCore.getBActivityManager()
+                    .getPackageForIntentSender(invoke.asBinder());
+            // 1.3.84: creator package category as GMS sees it.
+            NotificationChecks.probeIdentityCreatorPkg(creatorPkg,
+                    BlackBoxCore.getHostPkg());
+            return creatorPkg;
         }
     }
 
@@ -784,7 +796,12 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             IInterface invoke = (IInterface) args[0];
-            return BlackBoxCore.getBActivityManager().getUidForIntentSender(invoke.asBinder());
+            int creatorUid = BlackBoxCore.getBActivityManager()
+                    .getUidForIntentSender(invoke.asBinder());
+            // 1.3.84: creator UID category as GMS sees it.
+            NotificationChecks.probeIdentityCreatorUid(creatorUid,
+                    BlackBoxCore.getHostUid());
+            return creatorUid;
         }
     }
 
