@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 503' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.73"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 504' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.74"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.73'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.74'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -239,7 +239,7 @@ for event in ('reg_remap_persistent', 'reg_remap_fallback_main',
 assert 'name.startsWith("reg_remap_")' in checks
 print('1.3.70 persistent-slot registration remap source checks passed')
 
-# 1.3.73: name flip removed after .71/.72 ANR'd on device; only the
+# 1.3.74: name flip removed after .71/.72 ANR'd on device; only the
 # thinnest reply probe remains on the .70 behaviour.
 dispatcher = (base / 'app/dispatcher/AppServiceDispatcher.java').read_text()
 assert 'RegNameWindow' not in dispatcher
@@ -248,9 +248,27 @@ assert 'flipSelfName' not in dispatcher
 assert not (base / 'core/system/notification/RegNameWindow.java').exists()
 for event in ('reg_reply_transact_in', 'reg_reply_transact_out',
               'reg_reply_transact_error'):
-    assert event in checks, event
-    assert 'Client.' + event in dispatcher, event
-assert 'delegate.transact(code, data, reply, flags)' in dispatcher
+    assert event in checks, event  # ordinals kept, wrapper removed in .74
+assert 'wrapRegistrationBinder' not in dispatcher
+assert 'mRegistrationWrappers' not in dispatcher
 assert 'FLAG_ONEWAY' not in dispatcher
 assert 'appendFrom' not in dispatcher
-print('1.3.73 reply-probe-only source checks passed')
+print('1.3.74 reply-probe-only source checks passed')
+
+# 1.3.74: double-lease fix + GMS network/checkin/MCS probes.
+assert 'never lease the GMS main-process slot' in daemon
+assert 'gms.equals(process.processName)) process = null' in daemon
+conn = (base / 'fake/service/IConnectivityManagerProxy.java').read_text()
+assert 'rewriteCallingPackage(args)' in conn and 'wrapCallback(args)' in conn
+assert 'probeConnArrival' in conn and 'probeConnRewrite' in conn
+alarm = (base / 'fake/service/IAlarmManagerProxy.java').read_text()
+assert 'probeAlarmCategory(args)' in alarm
+power_proxy = (base / 'fake/service/IPowerManagerProxy.java').read_text()
+assert 'passWakeLock' in power_proxy and 'probeWakePass' in power_proxy
+ams_proxy = (base / 'fake/service/IActivityManagerProxy.java').read_text()
+assert ams_proxy.count('probeGmsService') >= 3
+for event in ('gms_conn_cb_rewrite','gms_conn_cb_arrival','gms_alarm_wakeup',
+              'gms_wake_pass','gms_wake_swallowed','gms_svc_checkin_bind',
+              'gms_svc_mcs_bind','gms_svc_gsf_bind','gms_svc_blocked_bind'):
+    assert event in checks, event
+print('1.3.74 double-lease/network/checkin source checks passed')

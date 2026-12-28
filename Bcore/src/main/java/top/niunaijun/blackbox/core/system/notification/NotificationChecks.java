@@ -501,7 +501,25 @@ public final class NotificationChecks {
         // returned, error = delegate threw. reg_reply_ routes to the
         // PUSH ring under the provider number. Enum only; parcels are
         // never read. Append only.
-        reg_reply_transact_in, reg_reply_transact_out, reg_reply_transact_error
+        reg_reply_transact_in, reg_reply_transact_out, reg_reply_transact_error,
+        // 1.3.74: guest GMS network/checkin/MCS probes. The registration
+        // request reaches GMS (.73 transact in/out) but no reply ever
+        // comes back, so observe the layers under registration:
+        // connectivity callback rewrite/arrival, alarm categories
+        // (still swallowed: guest PendingIntents are not proxied, so a
+        // host alarm would fire misrouted), wakelock pass-through for
+        // the GMS caller only, and checkin/MCS/GSF service bind/start
+        // categories. gms_conn_/gms_alarm_/gms_wake_/gms_svc_ route to
+        // the PUSH ring under the provider number. Enum only; no
+        // network details, account, device id or contents. Append only.
+        gms_conn_cb_rewrite, gms_conn_cb_arrival,
+        gms_alarm_wakeup, gms_alarm_interval_none,
+        gms_alarm_interval_short, gms_alarm_interval_long,
+        gms_wake_pass, gms_wake_swallowed,
+        gms_svc_checkin_bind, gms_svc_checkin_start,
+        gms_svc_mcs_bind, gms_svc_mcs_start,
+        gms_svc_gsf_bind, gms_svc_gsf_start,
+        gms_svc_blocked_bind
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -850,6 +868,49 @@ public final class NotificationChecks {
         Registration.probe(providerProcess > 0 ? Registration.C_WAKE_GMS :
                 clientProcess > 0 ? Registration.C_WAKE_MUSE : Registration.C_WAKE_OTHER);
     }
+    // 1.3.74 probes. All enum-only; arguments are classified, never stored.
+    public static void probeConnRewrite() { client(Client.gms_conn_cb_rewrite); }
+    public static void probeConnArrival() { client(Client.gms_conn_cb_arrival); }
+    public static void probeWakePass(boolean pass) {
+        client(pass ? Client.gms_wake_pass : Client.gms_wake_swallowed);
+    }
+    // Alarm type/interval categories only. RTC_WAKEUP=0,
+    // ELAPSED_REALTIME_WAKEUP=2. Interval 0 = one-shot.
+    public static void probeAlarmCategory(Object[] args) {
+        if (providerProcess == 0 || args == null) return;
+        try {
+            if (args.length > 0 && args[0] instanceof Number) {
+                int type = ((Number) args[0]).intValue();
+                if (type == 0 || type == 2) client(Client.gms_alarm_wakeup);
+            }
+            long interval = -1;
+            if (args.length > 3 && args[3] instanceof Number)
+                interval = ((Number) args[3]).longValue();
+            client(interval == 0 ? Client.gms_alarm_interval_none
+                    : interval > 0 && interval < 60000L ? Client.gms_alarm_interval_short
+                    : interval >= 60000L ? Client.gms_alarm_interval_long
+                    : Client.gms_alarm_interval_none);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    // Checkin/MCS/GSF service bind/start categories. Class/action are
+    // matched against known substrings only; neither is recorded.
+    public static void probeGmsService(String pkg, String cls, String action,
+                                       boolean start, boolean blocked) {
+        if (providerProcess == 0) return;
+        try {
+            if (blocked) { client(Client.gms_svc_blocked_bind); return; }
+            String c = cls == null ? "" : cls.toLowerCase(java.util.Locale.US);
+            String a = action == null ? "" : action.toLowerCase(java.util.Locale.US);
+            if ("com.google.android.gsf".equals(pkg)) {
+                client(start ? Client.gms_svc_gsf_start : Client.gms_svc_gsf_bind);
+            } else if (c.contains("checkin") || a.contains("checkin")) {
+                client(start ? Client.gms_svc_checkin_start : Client.gms_svc_checkin_bind);
+            } else if (c.contains(".mcs.") || c.contains("mcsservice")
+                    || c.contains("gtalk") || a.contains("gtalk")) {
+                client(start ? Client.gms_svc_mcs_start : Client.gms_svc_mcs_bind);
+            }
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
     // Classify only known API actions. A service bind is not proof of registration.
     public static boolean knownRegistrationAction(String action) {
         return "com.google.android.c2dm.intent.REGISTER".equals(action) ||
@@ -922,7 +983,9 @@ public final class NotificationChecks {
         }
         String tag = event.name();
         boolean provider = tag.startsWith("gms_bind_") || tag.startsWith("gms_filtered_") || tag.startsWith("gms_grace_")
-                || tag.startsWith("gms_kill_") || tag.startsWith("reg_reply_");
+                || tag.startsWith("gms_kill_") || tag.startsWith("reg_reply_")
+                || tag.startsWith("gms_conn_") || tag.startsWith("gms_alarm_")
+                || tag.startsWith("gms_wake_") || tag.startsWith("gms_svc_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;

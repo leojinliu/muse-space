@@ -6,11 +6,8 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
-import android.os.Binder;
 import android.os.Handler;
 import android.os.IBinder;
-import android.os.Parcel;
-import android.os.RemoteException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -78,7 +75,7 @@ public class AppServiceDispatcher {
                 if (provider) NotificationChecks.client(NotificationChecks.Client.gms_bind_cached);
                 IBinder cached = record.getBinder(intent);
                 accepted = cached != null;
-                return provider ? wrapRegistrationBinder(cached) : cached;
+                return cached;
             }
 
             try {
@@ -94,7 +91,7 @@ public class AppServiceDispatcher {
                 returnedNull = iBinder == null;
                 if (!returnedNull) record.addBinder(intent, iBinder);
                 accepted = iBinder != null;
-                return provider ? wrapRegistrationBinder(iBinder) : iBinder;
+                return iBinder;
             } catch (Throwable e) {
                 if (!push && !provider) e.printStackTrace();
             }
@@ -256,11 +253,7 @@ public class AppServiceDispatcher {
         if (record == null) {
             return null;
         }
-        IBinder binder = record.getBinder(intent);
-        synchronized (mRegistrationWrappers) {
-            IBinder wrapped = mRegistrationWrappers.get(binder);
-            return wrapped != null ? wrapped : binder;
-        }
+        return record.getBinder(intent);
     }
 
     public void stopService(Intent intent) {
@@ -352,44 +345,13 @@ public class AppServiceDispatcher {
         return service;
     }
 
-    // 1.3.73 reply probe, thinnest form: wrap the registration binder
-    // handed to the Muse guest and pass every transact straight
-    // through to the delegate on the same thread, same parcels, same
-    // flags -- no parcel copy, no async forward, no timing change
-    // versus .70. The .71/.72 name flip is gone entirely; this only
-    // records direction enums so the next diagnostic separates "GMS
-    // never answered" from "answer lost before Muse".
-    // NotificationChecks.client already writes on its own WRITER
-    // thread, so recording here never blocks the binder thread on IO.
-    private final Map<IBinder, IBinder> mRegistrationWrappers =
-            new java.util.WeakHashMap<>();
-
-    private IBinder wrapRegistrationBinder(final IBinder delegate) {
-        if (delegate == null) return null;
-        synchronized (mRegistrationWrappers) {
-            IBinder existing = mRegistrationWrappers.get(delegate);
-            if (existing != null) return existing;
-        }
-        IBinder wrapper = new Binder() {
-            @Override
-            protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
-                    throws RemoteException {
-                NotificationChecks.client(NotificationChecks.Client.reg_reply_transact_in);
-                try {
-                    boolean ok = delegate.transact(code, data, reply, flags);
-                    NotificationChecks.client(NotificationChecks.Client.reg_reply_transact_out);
-                    return ok;
-                } catch (RemoteException | RuntimeException e) {
-                    NotificationChecks.client(NotificationChecks.Client.reg_reply_transact_error);
-                    throw e;
-                }
-            }
-        };
-        synchronized (mRegistrationWrappers) {
-            IBinder existing = mRegistrationWrappers.get(delegate);
-            if (existing != null) return existing;
-            mRegistrationWrappers.put(delegate, wrapper);
-        }
-        return wrapper;
-    }
+    // 1.3.74: the 1.3.73 registration-binder wrapper is removed. It was
+    // the only .73 delta over the stable .70 behaviour and .73 crashed
+    // on device after ~15 minutes; the diagnostic then showed the
+    // double-lease main slot ANR as the concrete cause (fixed in
+    // DaemonService.registrationBindClient), but the wrapper's binder
+    // identity is an unnecessary variable, so the registration binder
+    // is handed out unwrapped exactly as in .70. Reply observation
+    // stays on the existing non-wrapping paths (server bind records,
+    // Muse-side registration_response / reply intents / NEW_TOKEN).
 }

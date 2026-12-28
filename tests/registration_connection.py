@@ -60,7 +60,7 @@ stubs={
  public static void client(Client c){previous=last;last=c;if(c.name().startsWith("reg_client_trigger_"))triggerEvents.add(c);}
  public static boolean knownRegistrationAction(String a){return false;}
  public static boolean registration(String a,String p){return p.equals("com.google.android.gms");}
- public static void registrationResult(Object r){} public static boolean replySince(long e){return false;}
+ public static void registrationResult(Object r){} public static void probeGmsService(String p,String c,String a,boolean s,boolean b){} public static boolean replySince(long e){return false;}
 }'''
 }
 test="""
