@@ -52,12 +52,15 @@ public class AppServiceDispatcher {
 
         boolean provider = NotificationChecks.registration(intent.getAction(), serviceInfo.packageName);
         if (provider) NotificationChecks.client(NotificationChecks.Client.gms_bind_enter);
-        // 1.3.71: .70 runs this service in :persistent and it stays
-        // alive, but no registration reply arrives; GMS may refuse to
-        // register from a non-main process name. Flip the guest-visible
-        // self name to the main process for 120s (the lease window),
-        // then restore. Internal records/MCS duties are untouched.
-        if (provider) flipSelfNameForRegistration();
+        // 1.3.72: .71 flipped the self name here, before service
+        // creation, and the app ANR'd on device immediately. Creating
+        // the GMS service while this slot already reports the main
+        // process name can send chimera down its main-process init
+        // path on the slot main thread. The flip now happens only
+        // after the service binder exists (see return points below),
+        // so creation/onBind run under the :persistent identity that
+        // .70 proved stable, and only the registration request that
+        // arrives afterwards sees the main name.
         boolean push = NotificationChecks.isPush(intent.getAction());
         if (push) NotificationChecks.client(NotificationChecks.Client.push_bind);
         boolean accepted = false, returnedNull = false;
@@ -84,6 +87,7 @@ public class AppServiceDispatcher {
                 if (provider) NotificationChecks.client(NotificationChecks.Client.gms_bind_cached);
                 IBinder cached = record.getBinder(intent);
                 accepted = cached != null;
+                if (provider) flipSelfNameForRegistration();
                 return provider ? wrapRegistrationBinder(cached) : cached;
             }
 
@@ -100,6 +104,7 @@ public class AppServiceDispatcher {
                 returnedNull = iBinder == null;
                 if (!returnedNull) record.addBinder(intent, iBinder);
                 accepted = iBinder != null;
+                if (provider && accepted) flipSelfNameForRegistration();
                 return provider ? wrapRegistrationBinder(iBinder) : iBinder;
             } catch (Throwable e) {
                 if (!push && !provider) e.printStackTrace();
@@ -359,10 +364,16 @@ public class AppServiceDispatcher {
     }
 
     private boolean mNameFlipped;
+    private String mOriginalBoundName;
+    private String mOriginalCurrentName;
     private final Runnable mRestoreName = () -> {
         if (!mNameFlipped) return;
         mNameFlipped = false;
-        if (setSelfProcessName("com.google.android.gms:persistent"))
+        // 1.3.72: restore the exact values found before the flip.
+        // .71 hardcoded :persistent, which permanently rewrote the
+        // framework current-process name (originally the host slot
+        // name) even after the window closed.
+        if (restoreSelfProcessName())
             NotificationChecks.client(NotificationChecks.Client.reg_name_spoof_restored);
     };
 
@@ -379,7 +390,8 @@ public class AppServiceDispatcher {
 
     // Flip only the guest-visible views: ActivityThread bound-app
     // processName (getProcessName/Application.getProcessName paths)
-    // and the static current-process name when present.
+    // and the static current-process name when present. Originals are
+    // saved on the first flip so restore is exact.
     private boolean setSelfProcessName(String name) {
         boolean ok = false;
         try {
@@ -391,18 +403,52 @@ public class AppServiceDispatcher {
             if (data != null) {
                 java.lang.reflect.Field pn = data.getClass().getDeclaredField("processName");
                 pn.setAccessible(true);
+                if (mOriginalBoundName == null)
+                    mOriginalBoundName = (String) pn.get(data);
                 pn.set(data, name);
                 ok = true;
             }
             try {
                 java.lang.reflect.Field cur = thread.getClass().getDeclaredField("sCurrentProcessName");
                 cur.setAccessible(true);
+                if (mOriginalCurrentName == null)
+                    mOriginalCurrentName = (String) cur.get(null);
                 cur.set(null, name);
                 ok = true;
             } catch (NoSuchFieldException ignored) {
             }
         } catch (Throwable ignored) {
         }
+        return ok;
+    }
+
+    private boolean restoreSelfProcessName() {
+        boolean ok = false;
+        try {
+            Object thread = Class.forName("android.app.ActivityThread")
+                    .getMethod("currentActivityThread").invoke(null);
+            java.lang.reflect.Field bound = thread.getClass().getDeclaredField("mBoundApplication");
+            bound.setAccessible(true);
+            Object data = bound.get(thread);
+            if (data != null && mOriginalBoundName != null) {
+                java.lang.reflect.Field pn = data.getClass().getDeclaredField("processName");
+                pn.setAccessible(true);
+                pn.set(data, mOriginalBoundName);
+                ok = true;
+            }
+            try {
+                java.lang.reflect.Field cur = thread.getClass().getDeclaredField("sCurrentProcessName");
+                cur.setAccessible(true);
+                if (mOriginalCurrentName != null) {
+                    cur.set(null, mOriginalCurrentName);
+                    ok = true;
+                }
+            } catch (NoSuchFieldException ignored) {
+            }
+        } catch (Throwable ignored) {
+        }
+        mOriginalBoundName = null;
+        mOriginalCurrentName = null;
         return ok;
     }
 
@@ -413,6 +459,19 @@ public class AppServiceDispatcher {
     // Enum only; parcels are never read.
     private final Map<IBinder, IBinder> mRegistrationWrappers =
             new java.util.WeakHashMap<>();
+    // 1.3.72: oneway forwards run on this single thread instead of
+    // synchronously inside onTransact. .71 called delegate.transact
+    // on the incoming binder thread; a delegate that waits on work
+    // needing that thread (or the slot main thread behind it) can
+    // stall the bind/registration path into an ANR. Messenger sends
+    // are oneway, so copying the parcel and forwarding in order
+    // preserves semantics without the synchronous re-entry.
+    private final java.util.concurrent.ExecutorService mReplyForwarder =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "reg-reply-forward");
+                t.setDaemon(true);
+                return t;
+            });
 
     private IBinder wrapRegistrationBinder(final IBinder delegate) {
         if (delegate == null) return null;
@@ -425,6 +484,24 @@ public class AppServiceDispatcher {
             protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
                     throws RemoteException {
                 NotificationChecks.client(NotificationChecks.Client.reg_reply_transact_in);
+                if ((flags & IBinder.FLAG_ONEWAY) != 0 && data != null) {
+                    Parcel copy = Parcel.obtain();
+                    copy.appendFrom(data, 0, data.dataSize());
+                    copy.setDataPosition(0);
+                    mReplyForwarder.execute(() -> {
+                        try {
+                            delegate.transact(code, copy, null, flags);
+                            NotificationChecks.client(
+                                    NotificationChecks.Client.reg_reply_transact_out);
+                        } catch (RemoteException | RuntimeException e) {
+                            NotificationChecks.client(
+                                    NotificationChecks.Client.reg_reply_transact_error);
+                        } finally {
+                            copy.recycle();
+                        }
+                    });
+                    return true;
+                }
                 try {
                     boolean ok = delegate.transact(code, data, reply, flags);
                     NotificationChecks.client(NotificationChecks.Client.reg_reply_transact_out);

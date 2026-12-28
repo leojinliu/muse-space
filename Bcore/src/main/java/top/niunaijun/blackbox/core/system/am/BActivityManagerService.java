@@ -319,8 +319,10 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
                         && "com.google.android.gms:persistent".equals(processRecord.processName)
                         && top.niunaijun.blackbox.core.system.notification.RegNameWindow.active(userId)) {
                     runningAppProcessInfo.processName = "com.google.android.gms";
-                    NotificationChecks.record(
-                            NotificationChecks.Event.reg_name_spoof_running, userId);
+                    if (top.niunaijun.blackbox.core.system.notification.RegNameWindow
+                            .markSpoofReported(userId))
+                        NotificationChecks.record(
+                                NotificationChecks.Event.reg_name_spoof_running, userId);
                 }
                 appProcessInfo.mAppProcessInfoList.add(runningAppProcessInfo);
             }

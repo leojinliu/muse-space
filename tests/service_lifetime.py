@@ -12,6 +12,7 @@ pkg = 'top.niunaijun.blackbox.'
 stubs = {
 'android.os.SystemClock':'class SystemClock {public static long now,setup,call;public static long elapsedRealtime(){return now;}}',
 'android.os.IBinder':'''class IBinder {
+ public static final int FLAG_ONEWAY=1;
  public interface DeathRecipient {void binderDied();}
  public void linkToDeath(DeathRecipient d,int flags)throws RemoteException {}
  public void unlinkToDeath(DeathRecipient d,int flags){}
@@ -20,7 +21,7 @@ stubs = {
  public boolean pingBinder(){return true;}
  public boolean isBinderAlive(){return true;}
 }''',
-'android.os.Parcel':'class Parcel {}',
+'android.os.Parcel':'''class Parcel {public static Parcel obtain(){return new Parcel();} public void appendFrom(Parcel o,int a,int b){} public int dataSize(){return 0;} public void setDataPosition(int p){} public void recycle(){}}''',
 'android.os.Binder':'''class Binder extends IBinder {
  protected boolean onTransact(int c,Parcel d,Parcel r,int f)throws RemoteException {return false;}
 }''',

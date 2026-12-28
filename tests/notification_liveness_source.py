@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 501' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.71"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 502' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.72"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.71'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.72'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -259,3 +259,12 @@ for event in ('reg_name_window_open', 'reg_name_spoof_running',
     assert event in checks, event
 assert 'name.startsWith("reg_name_")' in checks
 print('1.3.71 name-window and reply-probe source checks passed')
+
+# 1.3.72 ANR fix: flip only after the service binder exists, restore
+# exact originals, forward oneway transacts asynchronously.
+assert dispatcher.index('getOrCreateService(serviceRecord)') < dispatcher.index('flipSelfNameForRegistration();')
+assert 'restoreSelfProcessName()' in dispatcher
+assert 'mOriginalBoundName' in dispatcher and 'mOriginalCurrentName' in dispatcher
+assert 'FLAG_ONEWAY' in dispatcher and 'mReplyForwarder' in dispatcher
+assert 'markSpoofReported' in (base / 'core/system/notification/RegNameWindow.java').read_text()
+print('1.3.72 ANR-fix source checks passed')
