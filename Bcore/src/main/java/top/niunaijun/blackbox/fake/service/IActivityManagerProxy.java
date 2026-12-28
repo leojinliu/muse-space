@@ -408,6 +408,22 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             else if (NotificationChecks.knownRegistrationAction(intent.getAction()))
                 NotificationChecks.Registration.request(intent.getAction(), "bind");
             if (registration) NotificationChecks.client(Client.registration_bind);
+            // 1.3.81: registration request field categories
+            // (enum only). The original calling-package
+            // argument is classified here, before it is
+            // rewritten to the host package below; the sender
+            // value is never read.
+            if (registration) {
+                android.os.Bundle extras = intent.getExtras();
+                Object caller = callingPackageIndex >= 0 && callingPackageIndex < args.length
+                        ? args[callingPackageIndex] : null;
+                NotificationChecks.probeRegistrationRequest(
+                        extras == null ? null : extras.keySet(),
+                        extras == null ? null : extras.getString("package"),
+                        intent.getPackage(),
+                        caller instanceof String ? (String) caller : null,
+                        BlackBoxCore.getHostPkg());
+            }
             int userId = intent.getIntExtra("_B_|_UserId", -1);
             userId = userId == -1 ? BActivityThread.getUserId() : userId;
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, 0, resolvedType, userId);

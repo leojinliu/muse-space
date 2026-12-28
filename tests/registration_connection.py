@@ -23,8 +23,10 @@ stubs={
  public String getAction(){return "registration";}
  public String getPackage(){return "com.google.android.gms";}
  public int getIntExtra(String k,int d){return d;}
+ public android.os.Bundle getExtras(){return null;}
 }''',
 'android.os.RemoteException':'class RemoteException extends Exception {}',
+'android.os.Bundle':'class Bundle {public java.util.Set<String> keySet(){return java.util.Collections.emptySet();} public String getString(String k){return null;}}',
 'android.os.IBinder':'''class IBinder {
  public interface DeathRecipient {void binderDied();}
  public DeathRecipient recipient;
@@ -60,7 +62,7 @@ stubs={
  public static void client(Client c){previous=last;last=c;if(c.name().startsWith("reg_client_trigger_"))triggerEvents.add(c);}
  public static boolean knownRegistrationAction(String a){return false;}
  public static boolean registration(String a,String p){return p.equals("com.google.android.gms");}
- public static void registrationResult(Object r){} public static void probeGmsService(String p,String c,String a,boolean s,boolean b){} public static boolean replySince(long e){return false;}
+ public static void registrationResult(Object r){} public static void probeGmsService(String p,String c,String a,boolean s,boolean b){} public static boolean replySince(long e){return false;} public static void probeRegistrationRequest(java.util.Set<String> k,String e,String i,String c,String h){}
 }'''
 }
 test="""

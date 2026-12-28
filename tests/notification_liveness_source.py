@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 510' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.80"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 511' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.81"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.80'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.81'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -338,3 +338,24 @@ assert 'probeCheckinBroadcast' in checks and 'probeCheckinBroadcast' in iam
 assert 'tag.startsWith("gms_gsf_")' in checks
 assert 'tag.startsWith("gms_bc_")' in checks
 print('1.3.80 GSF/checkin probe-only source checks passed')
+
+# 1.3.81: registration request field-category probes only,
+# on .80. Presence/category enums from the bind intent
+# extras and the original calling-package argument; the
+# sender value is never read and no binder is wrapped.
+for event in ('reg_req_extras_none', 'reg_req_extras_some',
+              'reg_req_sender_present', 'reg_req_sender_absent',
+              'reg_req_app_present', 'reg_req_app_absent',
+              'reg_req_subtype_present', 'reg_req_subtype_absent',
+              'reg_req_extrapkg_muse', 'reg_req_extrapkg_host',
+              'reg_req_extrapkg_absent',
+              'reg_req_intentpkg_gms', 'reg_req_intentpkg_absent',
+              'reg_req_caller_muse', 'reg_req_caller_host',
+              'reg_req_caller_absent'):
+    assert event in checks, event
+assert 'probeRegistrationRequest' in checks and 'probeRegistrationRequest' in iam
+assert 'extras.keySet()' in iam
+assert 'tag.startsWith("reg_req_")' in checks
+assert 'gms_svc_rule_vending' in checks and 'blockedRule' in checks
+assert 'event == Client.notify_cancel_started' in checks
+print('1.3.81 registration request category source checks passed')

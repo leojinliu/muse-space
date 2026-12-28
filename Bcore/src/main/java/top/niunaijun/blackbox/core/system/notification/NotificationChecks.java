@@ -552,7 +552,45 @@ public final class NotificationChecks {
         gms_gsf_provider_denied, gms_gsf_provider_guest,
         gms_gms_provider_ok, gms_gms_provider_null,
         gms_gms_provider_denied,
-        gms_bc_checkin_send, gms_bc_mcs_send, gms_bc_gtalk_send
+        gms_bc_checkin_send, gms_bc_mcs_send, gms_bc_gtalk_send,
+        // 1.3.81: registration request field categories. The
+        // REGISTER transact reaches the GMS persistent slot and
+        // the bind is held 90s, yet no reply returns; GSF is
+        // never queried (.80), so silent validation rejection
+        // inside GMS is the suspect. Record only presence and
+        // package category of the bind intent extras and of
+        // the original calling-package argument (rewritten to
+        // the host package before the host AMS call). Never
+        // the sender id value, token or contents. The
+        // Messenger message itself is not observed: that would
+        // need a binder wrapper, dropped after .73. Append
+        // only.
+        reg_req_extras_none, reg_req_extras_some,
+        reg_req_sender_present, reg_req_sender_absent,
+        reg_req_app_present, reg_req_app_absent,
+        reg_req_subtype_present, reg_req_subtype_absent,
+        reg_req_extrapkg_muse, reg_req_extrapkg_gms,
+        reg_req_extrapkg_host, reg_req_extrapkg_other,
+        reg_req_extrapkg_absent,
+        reg_req_intentpkg_muse, reg_req_intentpkg_gms,
+        reg_req_intentpkg_host, reg_req_intentpkg_other,
+        reg_req_intentpkg_absent,
+        reg_req_caller_muse, reg_req_caller_gms,
+        reg_req_caller_host, reg_req_caller_other,
+        reg_req_caller_absent,
+        // 1.3.81: which bloat-filter rule blocked a bind.
+        // .79/.80 only ever showed blocked_other/pkg_other/
+        // action_other, which is exactly the vending whole-
+        // package rule (its package is neither gms, gsf nor
+        // muse). Classify the matched rule; class name is
+        // matched against the filter substrings only and
+        // never recorded. Append only.
+        gms_svc_rule_vending, gms_svc_rule_wearable,
+        gms_svc_rule_nearby, gms_svc_rule_pay,
+        gms_svc_rule_cast_car, gms_svc_rule_fitness,
+        gms_svc_rule_mdm, gms_svc_rule_telemetry,
+        gms_svc_rule_context_location, gms_svc_rule_kids,
+        gms_svc_rule_doctor_feedback, gms_svc_rule_other
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -945,6 +983,7 @@ public final class NotificationChecks {
                     || c.contains("gtalk") || a.contains("gtalk");
             if (blocked) {
                 client(Client.gms_svc_blocked_bind);
+                client(blockedRule(pkg, c));
                 Client combo = gsf ? Client.gms_svc_blocked_gsf
                         : checkin ? Client.gms_svc_blocked_checkin
                         : mcs ? Client.gms_svc_blocked_mcs
@@ -981,6 +1020,29 @@ public final class NotificationChecks {
             }
         } catch (RuntimeException | LinkageError ignored) { }
     }
+    // 1.3.81: mirror of GmsCore.isBlockedGmsBloatService
+    // substrings, classified for diagnostics only.
+    private static Client blockedRule(String pkg, String c) {
+        if ("com.android.vending".equals(pkg)) return Client.gms_svc_rule_vending;
+        if (c.contains(".wearable.")) return Client.gms_svc_rule_wearable;
+        if (c.contains(".nearby.")) return Client.gms_svc_rule_nearby;
+        if (c.contains(".tapandpay.") || c.contains(".wallet."))
+            return Client.gms_svc_rule_pay;
+        if (c.contains(".cast.") || c.contains(".car."))
+            return Client.gms_svc_rule_cast_car;
+        if (c.contains(".fitness.")) return Client.gms_svc_rule_fitness;
+        if (c.contains(".mdm.")) return Client.gms_svc_rule_mdm;
+        if (c.contains(".thunderbird.") || c.contains(".usagereporting.")
+                || c.contains(".clearcut.") || c.contains(".tron.")
+                || c.contains(".herrevad."))
+            return Client.gms_svc_rule_telemetry;
+        if (c.contains(".contextmanager.") || c.contains(".location.reporting."))
+            return Client.gms_svc_rule_context_location;
+        if (c.contains(".kids.")) return Client.gms_svc_rule_kids;
+        if (c.contains(".devicedoctor.") || c.contains(".feedback."))
+            return Client.gms_svc_rule_doctor_feedback;
+        return Client.gms_svc_rule_other;
+    }
     // 1.3.80: GSF/GMS content-provider access outcome. Authority
     // is classified only; the returned data is never read here.
     // outcome: 0 ok, 1 null, 2 denied, 3 guest-routed.
@@ -1013,6 +1075,33 @@ public final class NotificationChecks {
             else if (a.contains("gtalk")) client(Client.gms_bc_gtalk_send);
             else if (a.contains("mcs") || a.contains("gcm")) client(Client.gms_bc_mcs_send);
         } catch (RuntimeException | LinkageError ignored) { }
+    }
+    // 1.3.81: registration bind intent field categories.
+    // keys is the extras key set only; extraPkg/callerPkg are
+    // classified, never recorded. No sender value is read.
+    public static void probeRegistrationRequest(java.util.Set<String> keys,
+            String extraPkg, String intentPkg, String callerPkg, String hostPkg) {
+        if (providerProcess == 0 && clientProcess == 0 && otherProcess == 0) return;
+        try {
+            boolean some = keys != null && !keys.isEmpty();
+            client(some ? Client.reg_req_extras_some : Client.reg_req_extras_none);
+            client(some && keys.contains("sender")
+                    ? Client.reg_req_sender_present : Client.reg_req_sender_absent);
+            client(some && keys.contains("app")
+                    ? Client.reg_req_app_present : Client.reg_req_app_absent);
+            client(some && (keys.contains("subtype") || keys.contains("X-subtype"))
+                    ? Client.reg_req_subtype_present : Client.reg_req_subtype_absent);
+            client(pkgCategory(extraPkg, hostPkg, 0));
+            client(pkgCategory(intentPkg, hostPkg, 1));
+            client(pkgCategory(callerPkg, hostPkg, 2));
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    private static Client pkgCategory(String pkg, String hostPkg, int which) {
+        int kind = pkg == null || pkg.isEmpty() ? 4
+                : "com.facebook.aura".equals(pkg) ? 0
+                : "com.google.android.gms".equals(pkg) ? 1
+                : pkg.equals(hostPkg) ? 2 : 3;
+        return Client.values()[Client.reg_req_extrapkg_muse.ordinal() + which * 5 + kind];
     }
     public static void probeAlarmSet() {
         Registration.probe(providerProcess > 0 ? Registration.C_ALARM_GMS :
@@ -1097,7 +1186,7 @@ public final class NotificationChecks {
                 || tag.startsWith("gms_kill_") || tag.startsWith("gms_conn_") || tag.startsWith("gms_wake_")
                 || tag.startsWith("gms_alarm_") || tag.startsWith("gms_svc_")
                 || tag.startsWith("gms_gsf_") || tag.startsWith("gms_gms_")
-                || tag.startsWith("gms_bc_");
+                || tag.startsWith("gms_bc_") || tag.startsWith("reg_req_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -1109,7 +1198,7 @@ public final class NotificationChecks {
         // dropped when this process is not the provider.
         int number = tag.startsWith("gms_kill_") || tag.startsWith("gms_svc_")
                 || tag.startsWith("gms_gsf_") || tag.startsWith("gms_gms_")
-                || tag.startsWith("gms_bc_")
+                || tag.startsWith("gms_bc_") || tag.startsWith("reg_req_")
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
@@ -1121,10 +1210,16 @@ public final class NotificationChecks {
                     tag.startsWith("push_") || tag.startsWith("notify_") || event == Client.token_event ||
                     event == Client.registration_response || tag.startsWith("registration_reply_") ? Ring.DELIVERY :
                     provider || tag.startsWith("registration_") ||
-                    (tag.startsWith("reg_client_") || tag.startsWith("reg_unbind_")) ? Ring.PUSH : Ring.GUEST;
+                    (tag.startsWith("reg_client_") || tag.startsWith("reg_unbind_") || tag.startsWith("reg_req_")) ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];
                 if (elapsed >= 0 && elapsed < 1000 && ring == Ring.GUEST) return;
+                // 1.3.81: repeated cancel records evicted every
+                // other Delivery entry; merge repeats within
+                // 60s in this process.
+                if (elapsed >= 0 && elapsed < 60000
+                        && (event == Client.notify_cancel_started
+                            || event == Client.notify_cancel_stopped)) return;
                 lastClient[code] = time;
             }
             WRITER.execute(() -> {
