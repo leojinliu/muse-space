@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 509' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.79"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 510' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.80"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.79'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.80'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -320,3 +320,21 @@ assert 'providerProcess == 0 && clientProcess == 0 && otherProcess == 0' in chec
 assert 'c.contains(".gcm.")' in checks
 assert 'cloudmessaging' in checks
 print('1.3.79 blocked-bind identification source checks passed')
+
+# 1.3.80: GSF/checkin provider + broadcast probes only, on .79.
+# GetContentProvider routes gsf/gms authorities to the host
+# provider; observe outcome categories and checkin/MCS
+# broadcast sends. No active checkin trigger, no behaviour change.
+iam = (base / 'fake/service/IActivityManagerProxy.java').read_text()
+for event in ('gms_gsf_provider_ok', 'gms_gsf_provider_null',
+              'gms_gsf_provider_denied', 'gms_gsf_provider_guest',
+              'gms_gms_provider_ok', 'gms_gms_provider_null',
+              'gms_gms_provider_denied',
+              'gms_bc_checkin_send', 'gms_bc_mcs_send',
+              'gms_bc_gtalk_send'):
+    assert event in checks, event
+assert 'probeGsfProvider' in checks and 'probeGsfProvider' in iam
+assert 'probeCheckinBroadcast' in checks and 'probeCheckinBroadcast' in iam
+assert 'tag.startsWith("gms_gsf_")' in checks
+assert 'tag.startsWith("gms_bc_")' in checks
+print('1.3.80 GSF/checkin probe-only source checks passed')

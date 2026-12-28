@@ -167,11 +167,15 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                     try {
                         content = method.invoke(who, args);
                         ContentProviderDelegate.update(content, (String) auth);
+                        // 1.3.80: GSF/GMS provider outcome (enum only).
+                        NotificationChecks.probeGsfProvider((String) auth,
+                                content == null ? 1 : 0);
                         return content;
                     } catch (Throwable t) {
                         Throwable cause = (t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null)
                                 ? t.getCause() : t;
                         if (cause instanceof SecurityException) {
+                            NotificationChecks.probeGsfProvider((String) auth, 2);
                             Slog.w(TAG, "GetContentProvider: permission denied for host provider " + auth + ", returning null");
                             return null;
                         }
@@ -184,7 +188,7 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                             .resolveContentProvider(
                                     (String) auth, GET_META_DATA, BActivityThread.getUserId());
                     if (providerInfo == null) {
-                        
+                        NotificationChecks.probeGsfProvider((String) auth, 1);
                         return null;
                     }
 
@@ -203,8 +207,11 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                         args[authIndex] = ProxyManifest.getProxyAuthorities(appConfig.bpid);
                         args[getUserIndex()] = BlackBoxCore.getHostUserId();
                     }
-                    if (providerBinder == null)
+                    if (providerBinder == null) {
+                        NotificationChecks.probeGsfProvider((String) auth, 1);
                         return null;
+                    }
+                    NotificationChecks.probeGsfProvider((String) auth, 3);
 
                     content = method.invoke(who, args);
                     Reflector.with(content).field("info").set(providerInfo);
@@ -790,6 +797,8 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 NotificationChecks.Registration.request(intent.getAction(), "broadcast");
             if (intent != null) NotificationChecks.Registration.outgoing(intent.getAction(),
                     intent.getComponent() == null ? intent.getPackage() : intent.getComponent().getPackageName(),false);
+            // 1.3.80: checkin/MCS broadcast send category (enum only).
+            if (intent != null) NotificationChecks.probeCheckinBroadcast(intent.getAction());
             Intent proxyIntent = BlackBoxCore.getBActivityManager().sendBroadcast(intent, resolvedType, BActivityThread.getUserId());
             if (proxyIntent != null) {
                 proxyIntent.setExtrasClassLoader(BActivityThread.getApplication().getClassLoader());

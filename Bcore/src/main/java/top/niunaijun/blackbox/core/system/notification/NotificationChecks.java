@@ -539,7 +539,20 @@ public final class NotificationChecks {
         gms_svc_pkg_other,
         gms_svc_action_register, gms_svc_action_checkin,
         gms_svc_action_mcs, gms_svc_action_other,
-        gms_svc_action_unknown
+        gms_svc_action_unknown,
+        // 1.3.80: GSF/checkin provider and broadcast probes. MCS
+        // binds (.79) but checkin bind/start stay zero and no
+        // registration reply returns. GetContentProvider routes
+        // gsf/gms authorities to the HOST provider, so guest GMS
+        // reads host GServices state; observe whether it asks at
+        // all and what it gets back (ok/null/denied), plus any
+        // checkin/MCS broadcast it sends. Enum only; never the
+        // android_id, account or contents. Append only.
+        gms_gsf_provider_ok, gms_gsf_provider_null,
+        gms_gsf_provider_denied, gms_gsf_provider_guest,
+        gms_gms_provider_ok, gms_gms_provider_null,
+        gms_gms_provider_denied,
+        gms_bc_checkin_send, gms_bc_mcs_send, gms_bc_gtalk_send
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -968,6 +981,39 @@ public final class NotificationChecks {
             }
         } catch (RuntimeException | LinkageError ignored) { }
     }
+    // 1.3.80: GSF/GMS content-provider access outcome. Authority
+    // is classified only; the returned data is never read here.
+    // outcome: 0 ok, 1 null, 2 denied, 3 guest-routed.
+    public static void probeGsfProvider(String authority, int outcome) {
+        if (providerProcess == 0 && clientProcess == 0 && otherProcess == 0) return;
+        try {
+            String a = authority == null ? "" : authority.toLowerCase(java.util.Locale.US);
+            boolean gsf = a.contains("com.google.android.gsf") || a.contains("gservices");
+            boolean gms = a.contains("com.google.android.gms");
+            if (!gsf && !gms) return;
+            if (gsf) {
+                client(outcome == 0 ? Client.gms_gsf_provider_ok
+                        : outcome == 2 ? Client.gms_gsf_provider_denied
+                        : outcome == 3 ? Client.gms_gsf_provider_guest
+                        : Client.gms_gsf_provider_null);
+            } else {
+                client(outcome == 0 ? Client.gms_gms_provider_ok
+                        : outcome == 2 ? Client.gms_gms_provider_denied
+                        : Client.gms_gms_provider_null);
+            }
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    // 1.3.80: checkin/MCS broadcast send categories. Action is
+    // classified only, never recorded.
+    public static void probeCheckinBroadcast(String action) {
+        if (providerProcess == 0 && clientProcess == 0 && otherProcess == 0) return;
+        try {
+            String a = action == null ? "" : action.toLowerCase(java.util.Locale.US);
+            if (a.contains("checkin")) client(Client.gms_bc_checkin_send);
+            else if (a.contains("gtalk")) client(Client.gms_bc_gtalk_send);
+            else if (a.contains("mcs") || a.contains("gcm")) client(Client.gms_bc_mcs_send);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
     public static void probeAlarmSet() {
         Registration.probe(providerProcess > 0 ? Registration.C_ALARM_GMS :
                 clientProcess > 0 ? Registration.C_ALARM_MUSE : Registration.C_ALARM_OTHER);
@@ -1049,7 +1095,9 @@ public final class NotificationChecks {
         String tag = event.name();
         boolean provider = tag.startsWith("gms_bind_") || tag.startsWith("gms_filtered_") || tag.startsWith("gms_grace_")
                 || tag.startsWith("gms_kill_") || tag.startsWith("gms_conn_") || tag.startsWith("gms_wake_")
-                || tag.startsWith("gms_alarm_") || tag.startsWith("gms_svc_");
+                || tag.startsWith("gms_alarm_") || tag.startsWith("gms_svc_")
+                || tag.startsWith("gms_gsf_") || tag.startsWith("gms_gms_")
+                || tag.startsWith("gms_bc_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -1060,6 +1108,8 @@ public final class NotificationChecks {
         // fallback is kill-only: other provider events must still be
         // dropped when this process is not the provider.
         int number = tag.startsWith("gms_kill_") || tag.startsWith("gms_svc_")
+                || tag.startsWith("gms_gsf_") || tag.startsWith("gms_gms_")
+                || tag.startsWith("gms_bc_")
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
