@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 519' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.89"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 520' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.90"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.89'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.90'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -480,3 +480,13 @@ assert 'probeVendingPresentation' in ipm
 assert 'GET_SIGNING_CERTIFICATES' in ipm
 assert 'SIGNATURE_MATCH' in ipm and 'checkSignatures' in ipm
 print('1.3.89 vending signature source checks passed')
+
+# 1.3.90: GSF provider guest routing. Guest GSF installed per
+# profile; host-forced GServices identity mismatched guest
+# checkin state (c2dm -19). Guest route, host fallback only.
+iam = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IActivityManagerProxy.java').read_text()
+assert 'reg_gsf_route_guest' in checks and 'probeGsfRoute' in checks
+assert 'tag.startsWith("reg_gsf_")' in checks
+assert 'probeGsfRoute(0)' in iam and 'probeGsfRoute(1)' in iam
+assert 'contains("com.google.android.gsf")\n                        || auth.equals' not in iam
+print('1.3.90 gsf guest routing source checks passed')

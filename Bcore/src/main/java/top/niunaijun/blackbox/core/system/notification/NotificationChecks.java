@@ -692,7 +692,15 @@ public final class NotificationChecks {
         reg_vending_pkg_absent, reg_vending_sig_present,
         reg_vending_sig_absent, reg_vending_app_host,
         reg_vending_app_absent, reg_checksig_match,
-        reg_checksig_mismatch, reg_checksig_unknown
+        reg_checksig_mismatch, reg_checksig_unknown,
+        // 1.3.90: GSF provider routing. Guest GSF is installed
+        // per profile but its authority was forced to the host
+        // provider, so guest GMS read host GServices identity
+        // against its own guest checkin state (-19 auth fail).
+        // Route to the guest provider; host only as fallback.
+        // Categories only; values never recorded.
+        reg_gsf_route_guest, reg_gsf_route_host_fallback,
+        reg_gsf_route_null
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1357,6 +1365,15 @@ public final class NotificationChecks {
     // present, 4 signature absent, 5 app info from host,
     // 6 app info absent, 7 checkSignatures match,
     // 8 mismatch, 9 unknown.
+    // 1.3.90: GSF provider route category (0 guest, 1 host
+    // fallback, 2 null). Enum only.
+    public static void probeGsfRoute(int kind) {
+        if (clientProcess == 0 && providerProcess == 0 && otherProcess == 0) return;
+        try {
+            client(Client.values()[Client.reg_gsf_route_guest.ordinal()
+                    + Math.max(0, Math.min(2, kind))]);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
     public static void probeVendingPresentation(int kind) {
         if (clientProcess == 0 && providerProcess == 0 && otherProcess == 0) return;
         try {
@@ -1494,7 +1511,8 @@ public final class NotificationChecks {
                 || tag.startsWith("reg_onbind_") || tag.startsWith("reg_reply_")
                 || tag.startsWith("reg_fcm_") || tag.startsWith("reg_auth_")
                 || tag.startsWith("reg_result_") || tag.startsWith("reg_identity_")
-                || tag.startsWith("reg_vending_") || tag.startsWith("reg_checksig_");
+                || tag.startsWith("reg_vending_") || tag.startsWith("reg_checksig_")
+                || tag.startsWith("reg_gsf_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -1513,6 +1531,7 @@ public final class NotificationChecks {
                 || tag.startsWith("reg_auth_") || tag.startsWith("reg_result_")
                 || tag.startsWith("reg_identity_")
                 || tag.startsWith("reg_vending_") || tag.startsWith("reg_checksig_")
+                || tag.startsWith("reg_gsf_")
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
@@ -1530,7 +1549,7 @@ public final class NotificationChecks {
                     tag.startsWith("reg_reply_") || tag.startsWith("reg_fcm_") ||
                     tag.startsWith("reg_auth_") || tag.startsWith("reg_result_") ||
                     tag.startsWith("reg_identity_") || tag.startsWith("reg_vending_") ||
-                    tag.startsWith("reg_checksig_") ? Ring.REG :
+                    tag.startsWith("reg_checksig_") || tag.startsWith("reg_gsf_") ? Ring.REG :
                     provider ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];

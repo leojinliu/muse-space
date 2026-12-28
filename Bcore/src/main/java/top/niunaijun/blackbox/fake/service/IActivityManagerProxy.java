@@ -160,7 +160,12 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                         || auth.equals("telephony")
                         || ((String) auth).contains("com.google.android.gms")
                         || ((String) auth).contains("com.android.vending")
-                        || ((String) auth).contains("com.google.android.gsf")
+                        // 1.3.90: com.google.android.gsf authority
+                        // intentionally NOT host-routed. Guest GSF
+                        // is installed per profile; forcing host
+                        // GServices made guest GMS read host
+                        // checkin identity against guest state
+                        // (c2dm -19 AUTHENTICATION_FAILED).
                         || auth.equals("com.google.android.gms.chimera")
                         || auth.equals("com.huawei.android.launcher.settings")
                         || auth.equals("com.hihonor.android.launcher.settings")) {
@@ -184,10 +189,22 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 } else {
                     
 
+                    boolean isGsf = ((String) auth).contains("com.google.android.gsf")
+                            || ((String) auth).contains("gservices");
+                    Object[] hostArgs = args.clone();
                     ProviderInfo providerInfo = BlackBoxCore.getBPackageManager()
                             .resolveContentProvider(
                                     (String) auth, GET_META_DATA, BActivityThread.getUserId());
                     if (providerInfo == null) {
+                        if (isGsf) {
+                            // Guest GSF unresolved: host fallback
+                            // keeps the old behaviour instead of
+                            // breaking the caller outright.
+                            NotificationChecks.probeGsfRoute(1);
+                            Object host = method.invoke(who, hostArgs);
+                            ContentProviderDelegate.update(host, (String) auth);
+                            return host;
+                        }
                         NotificationChecks.probeGsfProvider((String) auth, 1);
                         return null;
                     }
@@ -208,10 +225,17 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                         args[getUserIndex()] = BlackBoxCore.getHostUserId();
                     }
                     if (providerBinder == null) {
+                        if (isGsf) {
+                            NotificationChecks.probeGsfRoute(1);
+                            Object host = method.invoke(who, hostArgs);
+                            ContentProviderDelegate.update(host, (String) auth);
+                            return host;
+                        }
                         NotificationChecks.probeGsfProvider((String) auth, 1);
                         return null;
                     }
                     NotificationChecks.probeGsfProvider((String) auth, 3);
+                    if (isGsf) NotificationChecks.probeGsfRoute(0);
 
                     content = method.invoke(who, args);
                     Reflector.with(content).field("info").set(providerInfo);
