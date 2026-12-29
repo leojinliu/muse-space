@@ -69,6 +69,8 @@ public final class GmsCheckinTrigger {
     }
 
     private static void runOnce() {
+        NotificationChecks.probeCheckinTriggerThread(true);
+        startHeartbeat();
         try {
             Thread.sleep(INITIAL_DELAY_MS);
             BlackBoxCore core = BlackBoxCore.get();
@@ -81,11 +83,38 @@ public final class GmsCheckinTrigger {
                 try {
                     triggerForUser(core, context, user.id);
                 } catch (RuntimeException | LinkageError e) {
-                    NotificationChecks.probeCheckinTriggerResult(1);
+                    NotificationChecks.probeCheckinTriggerFail(3);
                 }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        } catch (RuntimeException | LinkageError ignored) {
+        } finally {
+            NotificationChecks.probeCheckinTriggerThread(false);
+        }
+    }
+
+    // 1.3.98 freeze probe: sample host main-thread
+    // responsiveness for the first minutes after launch.
+    // A sample that runs >5s late marks the main thread as
+    // blocked during that window; it does not by itself
+    // identify the blocker. 10 samples, 60s apart.
+    private static void startHeartbeat() {
+        try {
+            android.os.Handler handler = new android.os.Handler(
+                    android.os.Looper.getMainLooper());
+            final long[] due = {System.currentTimeMillis() + 20000};
+            final int[] samples = {0};
+            Runnable tick = new Runnable() {
+                @Override public void run() {
+                    long late = System.currentTimeMillis() - due[0];
+                    NotificationChecks.probeMainHeartbeat(late > 5000);
+                    if (++samples[0] >= 10) return;
+                    due[0] = System.currentTimeMillis() + 60000;
+                    handler.postDelayed(this, 60000);
+                }
+            };
+            handler.postDelayed(tick, 20000);
         } catch (RuntimeException | LinkageError ignored) { }
     }
 
@@ -103,14 +132,42 @@ public final class GmsCheckinTrigger {
             NotificationChecks.probeCheckinTriggerResult(2);
             return;
         }
+        int failReason = tryImplicit(context, userId);
+        if (failReason < 0) {
+            writeMarker(marker, System.currentTimeMillis());
+            NotificationChecks.probeCheckinTriggerResult(0);
+            return;
+        }
+        // 1.3.98: implicit delivery failed on device 4/4.
+        // android.server.checkin.CHECKIN is not on the
+        // Android 8+ implicit-broadcast exemption list, and
+        // the receiver may be exported=false or permission
+        // gated, so queryBroadcastReceivers can legitimately
+        // find nothing. Fall back to explicit components:
+        // modern GMS manifest analysis confirms
+        // checkin.CheckinService and a SecretCodeReceiver;
+        // microG/GSF clones register TriggerReceiver for
+        // this action and read force=true. Class spelling
+        // ($TriggerReceiver vs TriggerReceiver) and package
+        // (gms vs gsf) vary by build, so try the matrix and
+        // let getReceiverInfo decide existence. Delivery
+        // still goes through the guest broadcast path, i.e.
+        // with guest identity, not as a host app.
+        if (tryExplicit(context, userId)) {
+            writeMarker(marker, System.currentTimeMillis());
+            NotificationChecks.probeCheckinTriggerExplicit(true);
+            NotificationChecks.probeCheckinTriggerResult(0);
+            return;
+        }
+        NotificationChecks.probeCheckinTriggerExplicit(false);
+        NotificationChecks.probeCheckinTriggerFail(failReason);
+    }
+
+    // Returns -1 when sent, else the failure reason code
+    // understood by probeCheckinTriggerFail.
+    private static int tryImplicit(Context context, int userId) {
         Intent target = new Intent(ACTION);
-        // No package restriction: the checkin receiver may
-        // live in GMS or GSF depending on the GApps build;
-        // delivery below filters resolves to those two.
         target.putExtra("force", true);
-        // scheduleBroadcastReceiver drops delivery when the
-        // receiver process is not running, so resolve first
-        // and wait (bounded) for that process to exist.
         boolean receiverSeen = false;
         boolean processUp = false;
         for (int attempt = 0; attempt < MAX_WAIT_TRIES && !processUp;
@@ -118,10 +175,14 @@ public final class GmsCheckinTrigger {
             List<ResolveInfo> resolves;
             try {
                 resolves = BPackageManagerService.get()
-                        .queryBroadcastReceivers(target, 0, null, userId);
+                        .queryBroadcastReceivers(target,
+                                android.content.pm.PackageManager
+                                        .MATCH_DISABLED_COMPONENTS
+                                        | android.content.pm.PackageManager
+                                        .MATCH_ALL,
+                                null, userId);
             } catch (android.os.RemoteException e) {
-                NotificationChecks.probeCheckinTriggerResult(1);
-                return;
+                return 4;
             }
             if (resolves != null) {
                 for (ResolveInfo resolve : resolves) {
@@ -146,24 +207,111 @@ public final class GmsCheckinTrigger {
                     Thread.sleep(WAIT_STEP_MS);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    return;
+                    return 3;
                 }
             }
         }
-        if (!receiverSeen || !processUp) {
-            NotificationChecks.probeCheckinTriggerResult(1);
-            return;
+        if (!receiverSeen) return 0;
+        if (!processUp) return 1;
+        return sendGuestBroadcast(context, target, userId) ? -1 : 2;
+    }
+
+    private static boolean sendGuestBroadcast(Context context,
+            Intent target, int userId) {
+        try {
+            Intent shadow = BlackBoxCore.getBActivityManager()
+                    .sendBroadcast(target, null, userId);
+            if (shadow == null) return false;
+            ProxyBroadcastRecord.saveStub(shadow, target, userId);
+            context.sendBroadcast(shadow);
+            return true;
+        } catch (RuntimeException | LinkageError e) {
+            return false;
         }
-        Intent shadow = BlackBoxCore.getBActivityManager()
-                .sendBroadcast(target, null, userId);
-        if (shadow == null) {
-            NotificationChecks.probeCheckinTriggerResult(1);
-            return;
+    }
+
+    private static boolean tryExplicit(Context context, int userId) {
+        String[] pkgs = {"com.google.android.gms",
+                "com.google.android.gsf"};
+        String[] receivers = {
+                ".checkin.CheckinService$TriggerReceiver",
+                ".checkin.CheckinServiceTriggerReceiver",
+                ".checkin.CheckinService$SecretCodeReceiver",
+                ".checkin.CheckinServiceSecretCodeReceiver"};
+        for (String pkg : pkgs) {
+            for (String cls : receivers) {
+                android.content.ComponentName comp =
+                        new android.content.ComponentName(pkg, pkg + cls);
+                android.content.pm.ActivityInfo info;
+                try {
+                    info = BPackageManagerService.get().getReceiverInfo(
+                            comp, android.content.pm.PackageManager
+                                    .MATCH_DISABLED_COMPONENTS, userId);
+                } catch (RuntimeException | LinkageError e) {
+                    continue;
+                }
+                if (info == null) continue;
+                if (!waitProcess(pkg, info.processName, userId))
+                    continue;
+                boolean secret = cls.contains("SecretCode");
+                Intent target = new Intent(secret
+                        ? "android.provider.Telephony.SECRET_CODE"
+                        : ACTION);
+                target.setComponent(comp);
+                if (secret) {
+                    target.setData(android.net.Uri.parse(
+                            "android_secret_code://2432546"));
+                }
+                target.putExtra("force", true);
+                if (sendGuestBroadcast(context, target, userId))
+                    return true;
+            }
         }
-        ProxyBroadcastRecord.saveStub(shadow, target, userId);
-        context.sendBroadcast(shadow);
-        writeMarker(marker, System.currentTimeMillis());
-        NotificationChecks.probeCheckinTriggerResult(0);
+        // Last resort: explicit CheckinService start. Modern
+        // GMS may route this through a Chimera proxy and drop
+        // it, but existence is verified via getServiceInfo
+        // first, so this never fires into the void blindly.
+        for (String pkg : pkgs) {
+            android.content.ComponentName comp =
+                    new android.content.ComponentName(pkg,
+                            pkg + ".checkin.CheckinService");
+            android.content.pm.ServiceInfo info;
+            try {
+                info = BPackageManagerService.get().getServiceInfo(
+                        comp, android.content.pm.PackageManager
+                                .MATCH_DISABLED_COMPONENTS, userId);
+            } catch (RuntimeException | LinkageError e) {
+                continue;
+            }
+            if (info == null) continue;
+            Intent target = new Intent(ACTION);
+            target.setComponent(comp);
+            target.putExtra("force", true);
+            try {
+                BlackBoxCore.getBActivityManager()
+                        .startService(target, null, false, userId);
+                return true;
+            } catch (RuntimeException | LinkageError e) {
+                // try next package
+            }
+        }
+        return false;
+    }
+
+    private static boolean waitProcess(String pkg, String processName,
+            int userId) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (BProcessManagerService.get().findProcessRecord(
+                    pkg, processName, userId) != null) return true;
+            try {
+                Thread.sleep(10000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return BProcessManagerService.get().findProcessRecord(
+                pkg, processName, userId) != null;
     }
 
     private static long readMarker(File marker) {

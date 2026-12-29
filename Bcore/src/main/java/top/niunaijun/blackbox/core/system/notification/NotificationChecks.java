@@ -753,7 +753,23 @@ public final class NotificationChecks {
         // 1.3.96: active guest checkin trigger outcome.
         // Append only; categories only.
         reg_checkin_trigger_sent, reg_checkin_trigger_fail,
-        reg_checkin_trigger_skip
+        reg_checkin_trigger_skip,
+        // 1.3.98: trigger failure reasons. .97 failed 4/4 with
+        // no way to tell no-receiver from process-not-up from
+        // shadow-null. Append only; categories only.
+        reg_checkin_trigger_fail_no_receiver,
+        reg_checkin_trigger_fail_process_not_up,
+        reg_checkin_trigger_fail_shadow_null,
+        reg_checkin_trigger_fail_exception,
+        reg_checkin_trigger_fail_remote_exception,
+        // 1.3.98: freeze/ANR probes. Trigger thread lifecycle
+        // and a host main-thread heartbeat sample, so a future
+        // freeze can be correlated without guessing.
+        reg_checkin_trigger_thread_start,
+        reg_checkin_trigger_thread_done,
+        reg_checkin_heartbeat_ok, reg_checkin_heartbeat_slow,
+        reg_checkin_trigger_explicit_sent,
+        reg_checkin_trigger_explicit_no_component
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1196,13 +1212,22 @@ public final class NotificationChecks {
     // Layout: fwd cat 0-3, svc fired 4-7, bc fired 8-11,
     // job run 12-15, svc checkin bind/start 16/17,
     // PI create bc 18-21, svc 22-25, act 26-29,
-    // 1.3.96 active trigger sent/fail/skip 30/31/32.
+    // 1.3.96 active trigger sent/fail/skip 30/31/32,
+    // 1.3.98 failure reasons 33-37.
     // Append only; older counter files read zero-filled.
     static final int CC_FWD=0, CC_SVC_FIRED=4, CC_BC_FIRED=8,
             CC_JOB_RUN=12, CC_SVC_CHECKIN_BIND=16,
             CC_SVC_CHECKIN_START=17, CC_PI_BC=18, CC_PI_SVC=22,
             CC_PI_ACT=26, CC_TRIGGER_SENT=30, CC_TRIGGER_FAIL=31,
-            CC_TRIGGER_SKIP=32, CC_COUNT=33;
+            CC_TRIGGER_SKIP=32,
+            // 1.3.98 trigger failure reasons 33-37.
+            CC_TRIGGER_FAIL_NO_RECEIVER=33,
+            CC_TRIGGER_FAIL_PROCESS_NOT_UP=34,
+            CC_TRIGGER_FAIL_SHADOW_NULL=35,
+            CC_TRIGGER_FAIL_EXCEPTION=36,
+            CC_TRIGGER_FAIL_REMOTE=37,
+            CC_TRIGGER_EXPLICIT_SENT=38,
+            CC_TRIGGER_EXPLICIT_NO_COMPONENT=39, CC_COUNT=40;
     private static File checkinCountersFile(Context ctx) {
         return new File(ctx.getNoBackupFilesDir(),"checkin-counters-v1");
     }
@@ -1421,6 +1446,32 @@ public final class NotificationChecks {
         probeCategory(kind == 0 ? Client.reg_checkin_trigger_sent
                 : kind == 1 ? Client.reg_checkin_trigger_fail
                 : Client.reg_checkin_trigger_skip);
+    }
+    // 1.3.98: failure reason 0 no_receiver, 1 process_not_up,
+    // 2 shadow_null, 3 exception, 4 remote_exception. Also
+    // bumps the aggregate fail counter so .96/.97 totals stay
+    // comparable.
+    public static void probeCheckinTriggerFail(int reason) {
+        int r = Math.max(0, Math.min(4, reason));
+        bumpCumulative(CC_TRIGGER_FAIL);
+        bumpCumulative(CC_TRIGGER_FAIL_NO_RECEIVER + r);
+        probeCategory(Client.reg_checkin_trigger_fail);
+        probeCategory(Client.values()[
+                Client.reg_checkin_trigger_fail_no_receiver.ordinal() + r]);
+    }
+    public static void probeCheckinTriggerExplicit(boolean sent) {
+        bumpCumulative(sent ? CC_TRIGGER_EXPLICIT_SENT
+                : CC_TRIGGER_EXPLICIT_NO_COMPONENT);
+        probeCategory(sent ? Client.reg_checkin_trigger_explicit_sent
+                : Client.reg_checkin_trigger_explicit_no_component);
+    }
+    public static void probeCheckinTriggerThread(boolean start) {
+        probeCategory(start ? Client.reg_checkin_trigger_thread_start
+                : Client.reg_checkin_trigger_thread_done);
+    }
+    public static void probeMainHeartbeat(boolean slow) {
+        probeCategory(slow ? Client.reg_checkin_heartbeat_slow
+                : Client.reg_checkin_heartbeat_ok);
     }
 
     // Checkin/MCS/GSF service bind/start categories. Class/action are
@@ -2133,7 +2184,17 @@ public final class NotificationChecks {
             + "\ncum checkin trigger sent/fail/skip = "
             + cc[CC_TRIGGER_SENT] + "/" + cc[CC_TRIGGER_FAIL]
             + "/" + cc[CC_TRIGGER_SKIP]
-            + " (1.3.96+ active android.server.checkin.CHECKIN)";
+            + " (1.3.96+ active android.server.checkin.CHECKIN)"
+            + "\ncum trigger fail reason no_receiver/process_not_up/"
+            + "shadow_null/exception/remote = "
+            + cc[CC_TRIGGER_FAIL_NO_RECEIVER] + "/"
+            + cc[CC_TRIGGER_FAIL_PROCESS_NOT_UP] + "/"
+            + cc[CC_TRIGGER_FAIL_SHADOW_NULL] + "/"
+            + cc[CC_TRIGGER_FAIL_EXCEPTION] + "/"
+            + cc[CC_TRIGGER_FAIL_REMOTE]
+            + "\ncum trigger explicit sent/not_sent = "
+            + cc[CC_TRIGGER_EXPLICIT_SENT] + "/"
+            + cc[CC_TRIGGER_EXPLICIT_NO_COMPONENT];
         java.util.function.IntFunction<Integer> n =
                 code -> c[code];
         return "Checkin summary 24h ring counts (deduped probes undercount)"
