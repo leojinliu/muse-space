@@ -534,9 +534,9 @@ stubs = {
  }
 }""",
 "android.provider.Settings": """class Settings {
- public static class Global {public static int count=11;
+ public static class Global {public static int count=11,failReads;
  public static final String BOOT_COUNT="boot_count";
- public static int getInt(android.content.ContentResolver c,String n,int fallback){return count;}}
+ public static int getInt(android.content.ContentResolver c,String n,int fallback){if(failReads>0){failReads--;return -1;}return count;}}
 }""",
 "android.content.ComponentName": """record ComponentName(Class<?> type) implements android.os.Parcelable {
  public String getPackageName(){return "com.local.musespace";}
@@ -1036,6 +1036,7 @@ stubs = {
   if(link!=null && relayFault!=0){
    relayReads++;
    if(relayFault==7)link.putByteArray("handoffTag",new byte[32]);
+   if(relayFault==11)link.remove("boundSpace");
    if(relayFault==8)link.putString("key","ms-space-"+java.util.UUID.randomUUID());
    if(relayFault==9)link.putBinder("instance",new android.os.Binder());
    if(relayFault==10)link.putString("handoffLife",java.util.UUID.randomUUID().toString());
@@ -1806,6 +1807,14 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False,popup=False):
             subprocess.run(["java","-ea","-Dtest.popup="+str(popup).lower(),"-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        guard_cases=tuple("rejoinFlipGuard"+f for f in ("Boot","BootLocal","Transient","Missing",
+                           "MissingLocal","Corrupt","CorruptLocal","Stale","StaleOffline","Race"))
+        if os.environ.get("GUARD_ONLY"):
+            for case in guard_cases+("rejoinDecline","rejoinStale","rejoinSaved","rejoinFlipLocal",
+                                     "rejoinFlipRelay","rejoinChanged","rejoinChangedAgain","rejoinMismatch"):
+                folder=t/case;folder.mkdir()
+                run_source(folder,case,"SourceChecks")
+            raise SystemExit(0)
         if os.environ.get("ROOT_ONLY"):
             for case in ("Direct","DirectSecond","DirectThird","Late","Life","Task","User",
                          "Digest","Proxy","Observer","Owner","Denied","Absent","Recycled","Stack","Gone","Revoke",
@@ -1925,7 +1934,7 @@ class Rewrite {
                     run_source(copy,"singleBoot"+fail,"SourceChecks")
                 run_source(folder,"singleBootDeath","SourceChecks")
                 run_source(folder,"singleBoot","SourceChecks")
-        for case in ('rejoinRowRelay','rejoinRowLocal','rejoinRowFirst','rejoinRowIdle','rejoinRowPage','rejoinRowSame','rejoinRowInput','rejoinRowRevoke','rejoinRowOther','rejoinRowTimeout','rejoinRowDuplicate','rejoinRowUnsafe','rejoinRowReorder','rejoinRowRepeat','rejoinRowSecond','rejoinRowThird','rejoinRowBlur','rejoinRowToken',
+        for case in guard_cases+('rejoinRowRelay','rejoinRowLocal','rejoinRowFirst','rejoinRowIdle','rejoinRowPage','rejoinRowSame','rejoinRowInput','rejoinRowRevoke','rejoinRowOther','rejoinRowTimeout','rejoinRowDuplicate','rejoinRowUnsafe','rejoinRowReorder','rejoinRowRepeat','rejoinRowSecond','rejoinRowThird','rejoinRowBlur','rejoinRowToken',
                      "rejoinFirst","rejoinSelected","rejoinSaved","rejoinInput",
                      "rejoinRevoke","rejoinLate","rejoinMismatch","rejoinOther",
                      "rejoinDecline","rejoinStale","rejoinChanged","rejoinChangedAgain","rejoinReorder",

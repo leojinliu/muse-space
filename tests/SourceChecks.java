@@ -1582,6 +1582,66 @@ public final class SourceChecks {
         if(!saved)assert first(pin)!=null;
         if(mode.startsWith("rejoinFlipTracked")) DualWatch.event(g,DualWatch.LOST);
         if(!mode.endsWith("Local"))dropManager(pin,observer);
+        if(mode.startsWith("rejoinFlipGuard")){
+            String fault=mode.substring("rejoinFlipGuard".length()).replace("Local","");
+            String action=pin.target.action;
+            var path=host.getNoBackupFilesDir().toPath().resolve("space-restore-v1-7-"+action.substring(action.lastIndexOf('.')+1));
+            byte[] before=java.nio.file.Files.readAllBytes(path);
+            assert records.load(host,7,action).held(host);
+            var chat=tabs(g,-1,count);
+            android.os.Handler.advance(485000);
+            boolean stale=fault.startsWith("Stale");
+            if(stale)BlackBoxCore.relayFault=8;
+            if(fault.equals("StaleOffline"))BlackBoxCore.lookupFault="Offline";
+            if(fault.equals("Boot"))android.provider.Settings.Global.count++;
+            if(fault.equals("Transient"))android.provider.Settings.Global.failReads=1;
+            if(fault.equals("Corrupt"))PermitChecks.corrupt(path);
+            if(fault.equals("Missing") || fault.equals("Race"))java.nio.file.Files.delete(path);
+            if(fault.equals("Race")){
+                // Older relays have no binding flag. The record appears during CHECK.
+                BlackBoxCore.relayFault=11;
+                pin.target.putExtra(NONCE,java.util.UUID.randomUUID().toString());
+                android.os.Messenger.atCheck=()->{
+                    try{java.nio.file.Files.write(path,before);}
+                    catch(java.io.IOException ex){throw new AssertionError(ex);}
+                };
+            }
+            assert start(pin.target).finished;
+            String history=extra.reportForHelp();
+            assert !history.contains("resume_only"):history;
+            if(stale)assert BlackBoxCore.lookupsRoot==1 && history.contains("resume_relay_stale"):history;
+            if(fault.equals("Transient"))assert history.contains("resume_grant_recheck"):history;
+            else if(fault.equals("Stale"))assert history.contains("direct_session"):history;
+            else{
+                assert am.moved.isEmpty() && extra.idle() && Activity.launched.size()==1:history;
+                assert android.view.accessibility.AccessibilityNodeInfo.total==0 && card.removals==0;
+                String reason=switch(fault){
+                    case "Boot" -> "resume_grant_refused";
+                    case "Missing" -> "resume_record_missing";
+                    case "Corrupt" -> "record_unreadable";
+                    case "Race" -> "resume_binding_changed";
+                    case "StaleOffline" -> "resume_record_mismatch";
+                    default -> throw new AssertionError(fault);
+                };
+                assert history.contains(reason):history;
+                if(fault.equals("Race")){
+                    assert java.util.Arrays.equals(before,java.nio.file.Files.readAllBytes(path));
+                    System.out.println("PASS refuse binding change during CHECK");return;
+                }
+                if(fault.equals("Boot"))android.provider.Settings.Global.count--;
+                if(fault.equals("Missing") || fault.equals("Corrupt"))java.nio.file.Files.write(path,before);
+                BlackBoxCore.relayFault=0;BlackBoxCore.lookupFault="";
+                assert start(pin.target).finished;
+            }
+            assert am.moved.equals(List.of(g.task)) && !extra.idle():extra.reportForHelp();
+            DualWatch.event(g,2);android.os.Handler.advance(1350);
+            assert chat[targetIndex].clicks==1 && android.view.accessibility.AccessibilityNodeInfo.total==1:extra.reportForHelp();
+            tabs(g,targetIndex,count);android.os.Handler.advance(12000);
+            assert extra.idle() && !extra.reportForHelp().contains("resume_only");
+            assert java.util.Arrays.equals(before,java.nio.file.Files.readAllBytes(path));
+            assert card.removals==0 && Activity.launched.size()==1 && AlertDialog.prompts==0;
+            System.out.println("PASS bound Space recovery "+mode);return;
+        }
         if(mode.startsWith("rejoinFlipLookup")){
             String test=mode.substring("rejoinFlipLookup".length());
             if(test.equals("Late"))BlackBoxCore.stale=true;

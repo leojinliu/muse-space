@@ -111,7 +111,11 @@ internal object SpaceSessions {
         check(idle())
         exits.remove(source)
         SessionRecovery.reset(host,user,source)
-        sessions[source]?.apply { setupResume = null; userTookOver = false; retry = null; failedFirst = false; predecessor = null }
+        sessions[source]?.apply {
+            setupResume = null; userTookOver = false; retry = null; failedFirst = false; predecessor = null
+            bound = false
+            remember()
+        }
         // Keep the live page so the next visit can enroll it again.
     }
 
@@ -136,6 +140,9 @@ internal object SpaceSessions {
         fun detail(code: String) { runCatching { ShortcutHistory.record(code,source,user,trace) } }
         var predecessor: SessionRecovery.InProcess? = null
         var failedFirst = false
+        // A missing record must not turn a previously bound live session
+        // into an open-only task. Only reset may opt this session out.
+        var bound = false
         // Suppresses only a redundant setup prompt for the exact live page.
         // This is not an enrollment, a target grant or a navigation permission.
         var userTookOver = false
@@ -284,6 +291,7 @@ internal object SpaceSessions {
             SessionRecovery.offer(app,source,binding,observer.binder,resume,::live) { ok ->
                 if (setupResume === resume) {
                     setupResume = null
+                    if (ok) bound = true
                     note(if (ok) "verified" else "observe_failed")
                     hint(app,if (ok) "已绑定当前 Space" else "未能确认，请切到目标 Space 后再点绑定")
                     if (!ok) main.postDelayed({
@@ -326,6 +334,7 @@ internal object SpaceSessions {
                 if (runner === run) finish(runCatching {
                     check(next != null && live() && prior.valid(app))
                     SessionRecovery.save(app,source,b,next,prior.ids)
+                    bound = true
                 }.isSuccess)
             }
         }
@@ -432,6 +441,8 @@ internal object SpaceSessions {
         private fun publishEndpoint(ended: Boolean): Boolean =
             DualRelay.publish(CHANNEL,user,source,Bundle().apply {
                 if (ended) putInt("endedOnly",1)
+                // A veto only. Never use this bit to authorize a move or selection.
+                if (bound) putInt("boundSpace",1)
                 if (Build.VERSION.SDK_INT >= 34) runCatching {
                     (retry as? SessionRecovery.ObservedRetry)?.publish(BlackBoxCore.getContext(),this)
                 }
@@ -595,6 +606,7 @@ internal object SpaceSessions {
             current = null
         }
         val rejoin = current == null
+        var relayRecord: SessionRecovery? = null
         val s = current ?: run {
             val link = withContext(Dispatchers.IO) { DualRelay.read(CHANNEL,user,source) }
             val record = if (link == null && Build.VERSION.SDK_INT >= 34) {
@@ -605,7 +617,7 @@ internal object SpaceSessions {
                 }
             } else null
             fun waiting() = ready() && idle() && sessions[source] == null
-            val old = if (link == null && Build.VERSION.SDK_INT >= 34 && record != null &&
+            val incoming = if (link == null && Build.VERSION.SDK_INT >= 34 && record != null &&
                     exits[source] == null && waiting() && record.held(host)) {
                 detail("root_lookup")
                 val direct = locateRoot(host,record,::detail)
@@ -619,7 +631,7 @@ internal object SpaceSessions {
                     it.putInt("directRoot",1)
                 }
             } else link
-            if (old == null) {
+            if (incoming == null) {
                 if (Build.VERSION.SDK_INT < 34) return false
                 val saved = record ?: FirstPage.find(host,user,source) ?: return false
                 detail(if (saved is SessionRecovery) "stored_record" else "first_pin")
@@ -660,17 +672,43 @@ internal object SpaceSessions {
                 createTraced(host,source,user,ready,next,trace)
                 return true
             }
-            check(ready() && old.getString("icon") == source && old.getInt("user",-1) == user)
+            check(ready() && incoming.getString("icon") == source && incoming.getInt("user",-1) == user)
+            // A stale relay can point to a live Chat task. Only the signed
+            // original root may replace it. A sealed handoff has its own checks.
+            val old = if (Build.VERSION.SDK_INT >= 34 && incoming.getInt("endedOnly",0) == 0 &&
+                    incoming.getString("handoffLife") == null && incoming.getByteArray("handoffTag") == null) {
+                val saved = try { record ?: SessionRecovery.load(host,user,source) } catch (_: Exception) {
+                    note("record_unreadable")
+                    hint(host,"暂时无法核验原 Space 绑定，请稍后再点原图标。")
+                    return true
+                }
+                relayRecord = saved
+                @Suppress("DEPRECATION")
+                val component = requireNotNull(incoming.getParcelable<ComponentName>("proxy"))
+                if (saved != null && !saved.identifies(incoming.getInt("task",-1),
+                        requireNotNull(incoming.getString("key")),component)) {
+                    detail("resume_relay_stale")
+                    val exact = if (waiting() && saved.held(host)) locateRoot(host,saved,::detail) else null
+                    if (!waiting()) return true
+                    if (exact == null || !saved.held(host)) {
+                        note("resume_record_mismatch")
+                        hint(host,"旧任务与原 Space 不匹配，已保留绑定。请稍后再点原图标。")
+                        return true
+                    }
+                    exact.apply { putInt("directRoot",1) }
+                } else incoming
+            } else incoming
             val key = requireNotNull(old.getString("key"))
             @Suppress("DEPRECATION")
             val proxy = requireNotNull(old.getParcelable<ComponentName>("proxy"))
             Session(source,user).also {
                 it.key = key
                 it.proxy = proxy
+                it.bound = old.getInt("boundSpace",0) == 1
                 it.endedLink = old.getInt("endedOnly",0) == 1
                 check(it.state.recover(old.getInt("task",-1),old.getBinder("process"),old.getBinder("instance"),null))
                 if (Build.VERSION.SDK_INT >= 34 && old.getInt("directRoot",0) == 1) {
-                    val root = record ?: return true
+                    val root = relayRecord ?: record ?: return true
                     val binding = DualBinding(CHANNEL,it.state,key,proxy,null)
                     if (!root.matches(binding) || !root.held(host)) return true
                     it.interrupted = true // Never degrade to resume-only on a discovered contact.
@@ -689,6 +727,7 @@ internal object SpaceSessions {
                         return true
                     }
                     it.retry = retry
+                    it.bound = true
                     detail("handoff_checked")
                 }
             }
@@ -828,26 +867,53 @@ internal object SpaceSessions {
         // successful warm restore. Keep the exact prior proof, never learn
         // the visible page. A new launcher tap is required for every retry.
         val retry = if (Build.VERSION.SDK_INT >= 34) {
-            // Back can return to chat without finishing the root. Bring the
-            // same task forward immediately and verify its tab on resume.
-            if (s.retry == null) {
-                val saved = SessionRecovery.load(host,user,source)
-                if (saved != null && saved.matches(proof)) {
-                    s.retry = SessionRecovery.InProcess(saved,proof.process as IBinder,
-                        proof.instance as IBinder,proof.task,proof.key,false)
-                }
-            }
+            // An existing signed binding must never fall through to resume_only.
+            // A pending cold/reopen grant can describe a different predecessor.
+            // Validate that grant as-is, never replace its target with a visible tab.
             val previous = s.retry
-            when {
-                previous != null && previous.source == source && previous.user == user &&
-                    previous.valid(host) -> previous
-                // Re-adding an unverified icon can keep the same source while
-                // its old chat task is still stopped. Only the current system
-                // pin and a new signed capture can authorize this resume.
-                previous == null || previous is FirstPage ->
-                    FirstPage.find(host,user,source)?.also { s.retry = it }
-                else -> null
+            val candidate = try {
+                if (previous != null && previous !is FirstPage) previous
+                else {
+                    val saved = relayRecord ?: SessionRecovery.load(host,user,source)
+                    if (saved != null) {
+                        s.bound = true
+                        if (!saved.matches(proof)) {
+                            note("resume_record_mismatch")
+                            hint(host,"旧任务与原 Space 不匹配，已保留绑定。请从最近任务检查。")
+                            return true
+                        }
+                        SessionRecovery.InProcess(saved,proof.process as IBinder,
+                            proof.instance as IBinder,proof.task,proof.key,false)
+                    } else if (s.bound) {
+                        note("resume_record_missing")
+                        hint(host,"暂时无法读取原 Space 绑定，请稍后再点原图标。")
+                        return true
+                    } else FirstPage.find(host,user,source)
+                }
+            } catch (_: Exception) {
+                note("record_unreadable")
+                hint(host,"暂时无法核验原 Space 绑定，请稍后再点原图标。")
+                return true
             }
+            if (candidate != null && candidate !is FirstPage) {
+                fun verified() = candidate.source == source && candidate.user == user &&
+                    runCatching { candidate.valid(host) }.getOrDefault(false)
+                if (!verified()) {
+                    // One retry on the same evidence. No foreground move, UI
+                    // selection or ticket while the record/lock is uncertain.
+                    detail("resume_grant_recheck")
+                    delay(120)
+                    if (!valid() || !idle() || s.state.phase != Phase.BACKGROUND || s.retry !== previous ||
+                        !proof.confirms(s.state.task,user,s.state.process,s.state.instance) ||
+                        s.task(host) == null || !verified()) {
+                        note("resume_grant_refused")
+                        if (ready()) hint(host,"未能核验原 Space，请稍后再点原图标。无需重新绑定。")
+                        return true
+                    }
+                }
+                s.bound = true
+            }
+            candidate?.also { s.retry = it }
         } else null
         // A lost tracking event can retain the original endpoint, never a grant.
         // Only an authenticated record for this exact live document may resume.
@@ -898,6 +964,14 @@ internal object SpaceSessions {
             !proof.confirms(s.state.task,user,s.state.process,s.state.instance)) {
             if (s.interrupted) note("tracking_rejected")
             hint(host,"Could not verify the original task. No Space was opened.")
+            return true
+        }
+        // A manual/open-only pin may have gained a binding during CHECK.
+        // Do not move an unchecked task, even if the guest accepted the observer.
+        if (Build.VERSION.SDK_INT >= 34 && retry == null &&
+            (s.bound || runCatching { SessionRecovery.load(host,user,source) != null }.getOrDefault(true))) {
+            note("resume_binding_changed")
+            if (ready()) hint(host,"Space 绑定已变化，请再点一次原图标。")
             return true
         }
         val task = s.task(host) ?: return true
@@ -965,6 +1039,7 @@ internal object SpaceSessions {
             check(Build.VERSION.SDK_INT >= 34 && idle() && saved.source == source && saved.user == user &&
                 saved.valid(host) && ready())
             s.grant = saved
+            s.bound = saved !is FirstPage
             intent.putExtra("mt22.guard",1)
             s.waitForProof(60000)
         }
@@ -1017,6 +1092,8 @@ private object ShortcutHistory {
     private val current = java.util.ArrayDeque<Pair<Long,String>>()
     // Never pass arbitrary values from a guest to disk, Help or logcat.
     private val vocabulary = setOf(
+        "resume_relay_stale", "resume_record_mismatch", "resume_record_missing", "resume_binding_changed",
+        "resume_grant_recheck", "resume_grant_refused",
         "desktop_entry", "resume_without_request", "cold_root", "cold_query", "cold_walk", "cold_compare", "cold_refresh_tag", "cold_refresh", "cold_validate",
         "post_waiting", "post_query", "post_walk", "post_sample", "post_returned",
         "selection_lt100", "selection_lt500", "selection_lt1800", "selection_later",
