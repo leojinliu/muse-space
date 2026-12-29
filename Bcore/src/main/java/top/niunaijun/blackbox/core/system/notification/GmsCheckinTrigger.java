@@ -338,9 +338,12 @@ public final class GmsCheckinTrigger {
             target.setComponent(comp);
             target.putExtra("force", true);
             try {
-                BlackBoxCore.getBActivityManager()
-                        .startService(target, null, false, userId);
-                return true;
+                // Null means the daemon did not start it;
+                // counting that as sent would write the 6h
+                // throttle marker on a false success.
+                if (BlackBoxCore.getBActivityManager()
+                        .startService(target, null, false, userId)
+                        != null) return true;
             } catch (RuntimeException | LinkageError e) {
                 // try next package
             }

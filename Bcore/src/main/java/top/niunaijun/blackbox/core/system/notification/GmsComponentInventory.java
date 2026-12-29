@@ -52,7 +52,7 @@ public final class GmsComponentInventory {
 
     public static String report(Context context) {
         StringBuilder out = new StringBuilder();
-        out.append("\nGuest GMS/GSF component inventory (1.3.99; "
+        out.append("\nGuest GMS/GSF component inventory (1.4.0; "
                 + "hits = name contains checkin/gcm/c2dm/fcm/iid)");
         try {
             for (String pkg : PACKAGES) {
