@@ -92,11 +92,24 @@ public final class GmsCheckinTrigger {
     }
 
     static final String ACTION = "android.server.checkin.CHECKIN";
-    private static final String MARKER_PREFIX = "checkin-trigger-v96-";
-    private static final long THROTTLE_MS = 6L * 60 * 60 * 1000;
+    // 1.4.2 throttle: sent alone no longer earns 6h. The old
+    // v96 marker (written on sent, which only proves the
+    // broadcast entered the host send path) is ignored, so
+    // profiles that never actually checked in re-trigger.
+    // New marker kinds: 'a' activity observed after sent
+    // (svc checkin bind/start delta, phenotype excluded;
+    // global counter, so attribution is weak) = 6h,
+    // 'c' sent cooldown = 30m, 'f' fail backoff = 10m.
+    private static final String MARKER_PREFIX = "checkin-trigger-v142-";
+    private static final long ACTIVITY_MS = 6L * 60 * 60 * 1000;
+    private static final long COOLDOWN_MS = 30L * 60 * 1000;
+    private static final long FAIL_BACKOFF_MS = 10L * 60 * 1000;
     private static final long INITIAL_DELAY_MS = 15000;
-    private static final int MAX_WAIT_TRIES = 20;
-    private static final long WAIT_STEP_MS = 30000;
+    // 1.4.2: was 20x30s per profile, sequential -- one
+    // profile waiting on its GMS process blocked the rest
+    // for 10 minutes. 6x10s is enough for a starting guest.
+    private static final int MAX_WAIT_TRIES = 6;
+    private static final long WAIT_STEP_MS = 10000;
     private static volatile boolean started;
 
     private GmsCheckinTrigger() { }
@@ -165,19 +178,22 @@ public final class GmsCheckinTrigger {
             Context context, int userId) {
         if (!core.isInstalled("com.google.android.gms", userId)
                 && !core.isInstalled("com.google.android.gsf", userId)) {
+            NotificationChecks.probeTriggerSkipReason(true);
             NotificationChecks.probeCheckinTriggerResult(2);
             return;
         }
         File marker = new File(context.getNoBackupFilesDir(),
                 MARKER_PREFIX + userId);
-        long last = readMarker(marker);
-        if (last > 0 && System.currentTimeMillis() - last < THROTTLE_MS) {
+        if (markerActive(marker)) {
+            NotificationChecks.probeTriggerSkipReason(false);
             NotificationChecks.probeCheckinTriggerResult(2);
             return;
         }
+        int activityBefore =
+                NotificationChecks.svcCheckinActivityCount();
         int failReason = tryImplicit(context, userId);
         if (failReason < 0) {
-            writeMarker(marker, System.currentTimeMillis());
+            afterSent(marker, activityBefore);
             NotificationChecks.probeCheckinTriggerResult(0);
             return;
         }
@@ -197,11 +213,12 @@ public final class GmsCheckinTrigger {
         // still goes through the guest broadcast path, i.e.
         // with guest identity, not as a host app.
         if (tryExplicit(context, userId)) {
-            writeMarker(marker, System.currentTimeMillis());
+            afterSent(marker, activityBefore);
             NotificationChecks.probeCheckinTriggerExplicit(true);
             NotificationChecks.probeCheckinTriggerResult(0);
             return;
         }
+        writeMarker(marker, 'f', System.currentTimeMillis());
         NotificationChecks.probeCheckinTriggerExplicit(false);
         NotificationChecks.probeCheckinTriggerFail(failReason);
     }
@@ -373,19 +390,53 @@ public final class GmsCheckinTrigger {
         return processUp(pkg, processName, userId);
     }
 
-    private static long readMarker(File marker) {
+    // After a sent: watch up to 60s for svc checkin activity
+    // (bind/start delta, phenotype excluded). Observed
+    // activity earns the 6h marker; otherwise only the 30m
+    // sent cooldown. The counter is global, so this proves
+    // checkin activity somewhere, not this profile's
+    // completion -- hence 'activity', not 'success'.
+    private static void afterSent(File marker, int activityBefore) {
+        if (activityBefore >= 0) {
+            for (int i = 0; i < 6; i++) {
+                try {
+                    Thread.sleep(10000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                int now = NotificationChecks.svcCheckinActivityCount();
+                if (now > activityBefore) {
+                    writeMarker(marker, 'a',
+                            System.currentTimeMillis());
+                    NotificationChecks.probeTriggerActivityMarker();
+                    return;
+                }
+            }
+        }
+        writeMarker(marker, 'c', System.currentTimeMillis());
+    }
+
+    private static boolean markerActive(File marker) {
         try {
             String text = new String(Files.readAllBytes(marker.toPath()),
                     StandardCharsets.UTF_8).trim();
-            return Long.parseLong(text);
+            if (text.length() < 3) return false;
+            char kind = text.charAt(0);
+            long when = Long.parseLong(text.substring(2));
+            long span = kind == 'a' ? ACTIVITY_MS
+                    : kind == 'c' ? COOLDOWN_MS
+                    : kind == 'f' ? FAIL_BACKOFF_MS : 0;
+            return span > 0
+                    && System.currentTimeMillis() - when < span;
         } catch (Exception e) {
-            return 0;
+            return false;
         }
     }
 
-    private static void writeMarker(File marker, long when) {
+    private static void writeMarker(File marker, char kind, long when) {
         try (FileOutputStream out = new FileOutputStream(marker)) {
-            out.write(Long.toString(when)
+            out.write((kind + " " + when)
                     .getBytes(StandardCharsets.UTF_8));
         } catch (Exception ignored) { }
     }

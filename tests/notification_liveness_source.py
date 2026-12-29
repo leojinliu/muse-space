@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 531' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.4.1"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 532' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.4.2"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.4.1'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.4.2'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -598,7 +598,7 @@ assert 'CC_TRIGGER_SENT=30' in checks
 assert 'cum checkin trigger sent/fail/skip' in checks
 trigger = (base / 'core/system/notification/GmsCheckinTrigger.java').read_text()
 assert 'android.server.checkin.CHECKIN' in trigger
-assert 'checkin-trigger-v96-' in trigger
+assert 'checkin-trigger-v142-' in trigger
 assert 'probeCheckinTriggerResult(0)' in trigger
 loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
 assert 'GmsCheckinTrigger.runOnceAsync()' in loader
@@ -615,7 +615,7 @@ for event in ('reg_checkin_trigger_fail_no_receiver',
               'reg_checkin_trigger_thread_done',
               'reg_checkin_heartbeat_ok','reg_checkin_heartbeat_slow'):
     assert event in checks, event
-assert 'CC_COUNT=46' in checks
+assert 'CC_COUNT=50' in checks
 assert 'cum trigger fail reason no_receiver/process_not_up/' in checks
 assert 'probeCheckinTriggerFail(failReason)' in trigger
 assert 'tryExplicit' in trigger
@@ -654,3 +654,22 @@ assert '_B_|_dynamic_sent_' in pbr and 'probeBroadcastLoopGuard' in pbr
 assert 'CC_DAEMON_DEAD=40' in checks and 'probeDaemonDead' in checks
 assert 'probeTriggerWait' in checks
 print('1.4.1 loop guard + daemon probe source checks passed')
+
+# 1.4.2: bounded daemon inventory (GMS full PackageInfo reply
+# parcel too large -> DeadObjectException, daemon alive) +
+# throttle: sent=30m cooldown, 6h only on observed svc
+# checkin activity, old v96 marker ignored, skip reasons split.
+aidl = (root / 'Bcore/src/main/aidl/top/niunaijun/blackbox/core/system/pm/IBPackageManagerService.aidl').read_text()
+assert 'getComponentInventory' in aidl
+pms_svc = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/BPackageManagerService.java').read_text()
+assert 'public String getComponentInventory' in pms_svc
+assert 'getComponentInventory(pkg, userId)' in inventory
+assert 'parcel_too_large binder_alive' in inventory
+assert 'probeInventoryParcelTooLarge' in checks
+assert 'CC_COUNT=50' in checks
+assert 'checkin-trigger-v142-' in trigger
+assert 'COOLDOWN_MS = 30L' in trigger and 'ACTIVITY_MS = 6L' in trigger
+assert 'svcCheckinActivityCount' in trigger and 'svcCheckinActivityCount' in checks
+assert 'probeTriggerSkipReason(true)' in trigger
+assert 'probeTriggerSkipReason(false)' in trigger
+print('1.4.2 bounded inventory + throttle source checks passed')

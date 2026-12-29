@@ -47,4 +47,12 @@ interface IBPackageManagerService {
     List<InstalledPackage> getInstalledPackagesAsUser(int userId);
     String[] getPackagesForUid(int uid, int userId);
     boolean matchesPushProvider(int userId);
+    // 1.4.2: bounded daemon-side component inventory summary.
+    // Full getPackageInfo(GET_RECEIVERS|GET_SERVICES) for GMS
+    // returns a reply Parcel large enough to fail the binder
+    // transaction (client sees DeadObjectException while the
+    // daemon stays alive, proven by the small GSF query right
+    // after succeeding). This returns totals + keyword hits
+    // only, computed where the package record already lives.
+    String getComponentInventory(String packageName, int userId);
 }

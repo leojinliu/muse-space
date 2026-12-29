@@ -49,8 +49,8 @@ stubs={
 'android.os.RemoteException':'class RemoteException extends Exception {}',
 'android.os.DeadObjectException':'class DeadObjectException extends RemoteException {}',
 'android.os.SystemClock':'class SystemClock {public static long now; public static long elapsedRealtime(){return now;}}',
-'android.os.IBinder':'interface IBinder {interface DeathRecipient {void binderDied();} void linkToDeath(DeathRecipient r,int flags) throws RemoteException; boolean unlinkToDeath(DeathRecipient r,int flags); boolean isBinderAlive();}',
-'android.os.Binder':'class Binder implements IBinder {public static int getCallingPid(){return 9;}public boolean live=true;public DeathRecipient watch;public void linkToDeath(DeathRecipient r,int flags) throws RemoteException {if (!live)throw new RemoteException();assert watch==null;watch=r;} public boolean unlinkToDeath(DeathRecipient r,int flags){if (watch!=r)return false;watch=null;return true;} public boolean isBinderAlive(){return live;}}',
+'android.os.IBinder':'interface IBinder {interface DeathRecipient {void binderDied();} void linkToDeath(DeathRecipient r,int flags) throws RemoteException; boolean unlinkToDeath(DeathRecipient r,int flags); boolean isBinderAlive(); boolean pingBinder();}',
+'android.os.Binder':'class Binder implements IBinder {public static int getCallingPid(){return 9;}public boolean live=true;public DeathRecipient watch;public void linkToDeath(DeathRecipient r,int flags) throws RemoteException {if (!live)throw new RemoteException();assert watch==null;watch=r;} public boolean unlinkToDeath(DeathRecipient r,int flags){if (watch!=r)return false;watch=null;return true;} public boolean isBinderAlive(){return live;} public boolean pingBinder(){return live;}}',
 'android.R':'class R {public static class drawable{public static int ic_dialog_info=1;}}',
 'android.util.AtomicFile':'''class AtomicFile {
  java.io.File f;public AtomicFile(java.io.File f){this.f=f;}
@@ -200,8 +200,11 @@ pkg+'.user.BUserManagerService':'''class BUserManagerService {
     r.packageName=p;r.name=p+".checkin.CheckinServiceTriggerReceiver";r.enabled=true;r.exported=true;r.processName=p;
     pi.receivers=new android.content.pm.ActivityInfo[]{r};
     pi.services=new android.content.pm.ServiceInfo[]{};
-    return pi;}};}}''',
-pkg+'.pm.IBPackageManagerService':'interface IBPackageManagerService {android.content.pm.PackageInfo getPackageInfo(String p,int f,int u) throws android.os.RemoteException;}',
+    return pi;}
+   public String getComponentInventory(String p,int u){
+    return "version=stub receivers=1 services=0\\n  recv "+p+".checkin.CheckinServiceTriggerReceiver enabled=true exported=true process="+p+"\\n  hits=1";}
+   public android.os.IBinder asBinder(){return new android.os.Binder();}};}}''',
+pkg+'.pm.IBPackageManagerService':'interface IBPackageManagerService {android.content.pm.PackageInfo getPackageInfo(String p,int f,int u) throws android.os.RemoteException; String getComponentInventory(String p,int u) throws android.os.RemoteException; android.os.IBinder asBinder();}',
 pkg+'.pm.BPackageManagerService':'''class BPackageManagerService {
  public static boolean available=true;public static BPackageManagerService get(){return new BPackageManagerService();}
  public boolean isInstalled(String p,int u){return available && !p.equals("com.google.android.gms");} public android.content.pm.PackageInfo getPackageInfo(String p,int f,int u){return null;}}''',

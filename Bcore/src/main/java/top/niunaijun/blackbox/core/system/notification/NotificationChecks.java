@@ -1232,7 +1232,12 @@ public final class NotificationChecks {
             CC_DAEMON_DEAD=40, CC_TRIGGER_WAITING=41,
             CC_TRIGGER_PROCESS_UP=42, CC_TRIGGER_WAIT_TIMEOUT=43,
             CC_BC_LOOP_GUARD=44, CC_SVC_CHECKIN_PHENOTYPE=45,
-            CC_COUNT=46;
+            // 1.4.2 inventory parcel / skip reasons / activity.
+            CC_INVENTORY_PARCEL_TOO_LARGE=46,
+            CC_TRIGGER_SKIP_NOT_INSTALLED=47,
+            CC_TRIGGER_SKIP_COOLDOWN=48,
+            CC_TRIGGER_ACTIVITY_MARKER=49,
+            CC_COUNT=50;
     private static File checkinCountersFile(Context ctx) {
         return new File(ctx.getNoBackupFilesDir(),"checkin-counters-v1");
     }
@@ -1475,6 +1480,41 @@ public final class NotificationChecks {
     // dynamic re-broadcast loop-guard suppressions.
     public static void probeDaemonDead() {
         bumpCumulative(CC_DAEMON_DEAD);
+    }
+    // 1.4.2: DeadObjectException on a large-reply query while
+    // the binder still pings alive = reply parcel too large,
+    // not daemon death. Counted apart from daemon_dead.
+    public static void probeInventoryParcelTooLarge() {
+        bumpCumulative(CC_INVENTORY_PARCEL_TOO_LARGE);
+    }
+    public static void probeTriggerSkipReason(boolean notInstalled) {
+        bumpCumulative(notInstalled
+                ? CC_TRIGGER_SKIP_NOT_INSTALLED
+                : CC_TRIGGER_SKIP_COOLDOWN);
+    }
+    public static void probeTriggerActivityMarker() {
+        bumpCumulative(CC_TRIGGER_ACTIVITY_MARKER);
+    }
+    // Global svc checkin bind+start minus phenotype, for the
+    // trigger's post-send activity check. Global, not
+    // per-profile: a delta proves checkin activity happened
+    // somewhere, not that this profile's checkin completed.
+    public static int svcCheckinActivityCount() {
+        try {
+            Context ctx = BlackBoxCore.getContext();
+            if (ctx == null) return -1;
+            int[] cc = readCheckinCounters(ctx);
+            synchronized (ccPending) {
+                for (int i = 0; i < CC_COUNT; i++)
+                    cc[i] = (int) Math.min(Integer.MAX_VALUE,
+                            (long) cc[i] + ccPending[i]);
+            }
+            return cc[CC_SVC_CHECKIN_BIND]
+                    + cc[CC_SVC_CHECKIN_START]
+                    - cc[CC_SVC_CHECKIN_PHENOTYPE];
+        } catch (RuntimeException | LinkageError e) {
+            return -1;
+        }
     }
     public static void probeTriggerWait(int state) {
         bumpCumulative(state == 0 ? CC_TRIGGER_WAITING
@@ -2226,7 +2266,14 @@ public final class NotificationChecks {
             + "\ncum trigger wait waiting/process_up/timeout = "
             + cc[CC_TRIGGER_WAITING] + "/"
             + cc[CC_TRIGGER_PROCESS_UP] + "/"
-            + cc[CC_TRIGGER_WAIT_TIMEOUT];
+            + cc[CC_TRIGGER_WAIT_TIMEOUT]
+            + "\ncum inventory_parcel_too_large/skip_not_installed/"
+            + "skip_cooldown/activity_marker = "
+            + cc[CC_INVENTORY_PARCEL_TOO_LARGE] + "/"
+            + cc[CC_TRIGGER_SKIP_NOT_INSTALLED] + "/"
+            + cc[CC_TRIGGER_SKIP_COOLDOWN] + "/"
+            + cc[CC_TRIGGER_ACTIVITY_MARKER]
+            + " (1.4.2+)";
         java.util.function.IntFunction<Integer> n =
                 code -> c[code];
         return "Checkin summary 24h ring counts (deduped probes undercount)"

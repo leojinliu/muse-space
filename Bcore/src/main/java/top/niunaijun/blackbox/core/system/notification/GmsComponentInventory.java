@@ -52,7 +52,7 @@ public final class GmsComponentInventory {
 
     public static String report(Context context) {
         StringBuilder out = new StringBuilder();
-        out.append("\nGuest GMS/GSF component inventory (1.4.1; "
+        out.append("\nGuest GMS/GSF component inventory (1.4.2; "
                 + "hits = name contains checkin/gcm/c2dm/fcm/iid)");
         try {
             for (String pkg : PACKAGES) {
@@ -96,36 +96,55 @@ public final class GmsComponentInventory {
 
     private static void appendGuest(StringBuilder out, String pkg,
             int userId) {
+        IBPackageManagerService pms = null;
         try {
-            // 1.4.0: ask the daemon over binder. The local
-            // BPackageManagerService singleton in this
-            // (main) process never scanned packages, so it
-            // reported every guest package as not installed
-            // on .99. Raw service, not the BPackageManager
-            // client, whose fallback fabricates PackageInfo.
-            IBPackageManagerService pms = BlackBoxCore
-                    .getBPackageManager().getService();
+            // 1.4.2: bounded daemon-side summary. The 1.4.0/1.4.1
+            // full getPackageInfo(GET_RECEIVERS|GET_SERVICES)
+            // for GMS failed every profile with
+            // DeadObjectException while the small GSF query on
+            // the same binder succeeded right after -- the
+            // daemon was alive; the GMS reply parcel (hundreds
+            // of components, each with ApplicationInfo) is too
+            // large for the binder buffer. Totals + hits are
+            // computed in the daemon and stay a few KB.
+            pms = BlackBoxCore.getBPackageManager().getService();
             if (pms == null) {
                 out.append("\nguest u").append(userId).append(' ')
                         .append(pkg).append(" pms_unavailable");
                 return;
             }
-            PackageInfo pi = pms.getPackageInfo(pkg, FLAGS, userId);
-            if (pi == null) {
+            String summary = pms.getComponentInventory(pkg, userId);
+            if (summary == null) {
                 out.append("\nguest u").append(userId).append(' ')
                         .append(pkg).append(" not installed");
                 return;
             }
-            out.append("\nguest u").append(userId).append(' ').append(pkg)
-                    .append(" version=").append(pi.versionName);
-            appendComponents(out, pi);
+            out.append("\nguest u").append(userId).append(' ')
+                    .append(pkg).append(' ').append(summary);
         } catch (android.os.DeadObjectException e) {
-            NotificationChecks.probeDaemonDead();
-            out.append("\nguest u").append(userId).append(' ').append(pkg)
-                    .append(" error DeadObjectException daemon_dead");
+            // Distinguish reply-too-large from real daemon
+            // death: if the binder still pings, the daemon
+            // survived and the transaction itself failed.
+            boolean alive = false;
+            try {
+                alive = pms != null && pms.asBinder().pingBinder()
+                        && pms.asBinder().isBinderAlive();
+            } catch (RuntimeException | LinkageError ignored) { }
+            if (alive) {
+                NotificationChecks.probeInventoryParcelTooLarge();
+                out.append("\nguest u").append(userId).append(' ')
+                        .append(pkg)
+                        .append(" error parcel_too_large binder_alive");
+            } else {
+                NotificationChecks.probeDaemonDead();
+                out.append("\nguest u").append(userId).append(' ')
+                        .append(pkg)
+                        .append(" error DeadObjectException daemon_dead");
+            }
         } catch (RuntimeException | LinkageError
                 | android.os.RemoteException e) {
-            out.append("\nguest u").append(userId).append(' ').append(pkg)
+            out.append("\nguest u").append(userId).append(' ')
+                    .append(pkg)
                     .append(" error ").append(e.getClass().getSimpleName());
         }
     }

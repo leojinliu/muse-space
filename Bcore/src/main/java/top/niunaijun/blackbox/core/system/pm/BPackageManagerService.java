@@ -290,6 +290,65 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         return null;
     }
 
+
+    // 1.4.2: bounded inventory computed in the daemon, where
+    // the package record already lives. Returning the full
+    // GMS PackageInfo (88 receivers + 429 services on host,
+    // each with generated ApplicationInfo) over binder fails
+    // the transaction; the client sees DeadObjectException
+    // even though this process stays alive. Totals + keyword
+    // hits only, capped, so the reply stays a few KB.
+    @Override
+    public String getComponentInventory(String packageName, int userId) {
+        if (!sUserManager.exists(userId)) return null;
+        BPackageSettings ps;
+        synchronized (mPackages) {
+            ps = mPackages.get(packageName);
+        }
+        if (ps == null || ps.pkg == null) return null;
+        BPackage p = ps.pkg;
+        String[] keywords = {"checkin", "gcm", "c2dm", "fcm", "iid"};
+        StringBuilder out = new StringBuilder();
+        out.append("version=").append(p.mVersionName)
+                .append(" receivers=").append(p.receivers.size())
+                .append(" services=").append(p.services.size());
+        int hits = 0;
+        int shown = 0;
+        for (BPackage.Activity a : p.receivers) {
+            if (a == null || a.info == null || a.info.name == null)
+                continue;
+            String lower = a.info.name.toLowerCase(java.util.Locale.US);
+            boolean hit = false;
+            for (String k : keywords) if (lower.contains(k)) hit = true;
+            if (!hit) continue;
+            hits++;
+            if (shown++ < 60) {
+                out.append("\n  recv ").append(a.info.name)
+                        .append(" enabled=").append(a.info.enabled)
+                        .append(" exported=").append(a.info.exported)
+                        .append(" process=").append(a.info.processName);
+            }
+        }
+        for (BPackage.Service s : p.services) {
+            if (s == null || s.info == null || s.info.name == null)
+                continue;
+            String lower = s.info.name.toLowerCase(java.util.Locale.US);
+            boolean hit = false;
+            for (String k : keywords) if (lower.contains(k)) hit = true;
+            if (!hit) continue;
+            hits++;
+            if (shown++ < 60) {
+                out.append("\n  svc ").append(s.info.name)
+                        .append(" enabled=").append(s.info.enabled)
+                        .append(" exported=").append(s.info.exported)
+                        .append(" process=").append(s.info.processName);
+            }
+        }
+        out.append("\n  hits=").append(hits);
+        if (hits > 60) out.append(" truncated, showing 60");
+        return out.toString();
+    }
+
     @Override
     public ServiceInfo getServiceInfo(ComponentName component, int flags, int userId) {
         if (!sUserManager.exists(userId)) return null;
