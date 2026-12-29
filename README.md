@@ -8,6 +8,14 @@ A lightweight, minimal-permission, open-source Android virtual container tailore
 
 ---
 
+## In use / 实际使用
+
+手机上五个 Muse 分身，放一个文件夹里：
+
+<img src="docs/screenshots/ai-folder.jpg" width="360" alt="手机上五个 Muse 分身">
+
+---
+
 ## Features / 核心特性
 
 - **Unlimited Isolated Spaces / 无限独立空间**：Swipe between spaces (`Space 0`, `Space 1`, `Space 2`...) or jump directly via the top **Spaces** switcher. Each space keeps its own login and local data across reboots.
