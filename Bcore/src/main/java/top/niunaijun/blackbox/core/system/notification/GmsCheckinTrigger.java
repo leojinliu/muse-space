@@ -11,8 +11,8 @@ import java.nio.file.Files;
 import java.util.List;
 
 import top.niunaijun.blackbox.BlackBoxCore;
-import top.niunaijun.blackbox.core.system.BProcessManagerService;
-import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
+import top.niunaijun.blackbox.core.system.pm.IBPackageManagerService;
+import top.niunaijun.blackbox.entity.am.RunningAppProcessInfo;
 import top.niunaijun.blackbox.core.system.user.BUserInfo;
 import top.niunaijun.blackbox.proxy.record.ProxyBroadcastRecord;
 
@@ -48,6 +48,49 @@ import top.niunaijun.blackbox.proxy.record.ProxyBroadcastRecord;
  * data and host GMS/GSF are never touched.
  */
 public final class GmsCheckinTrigger {
+    // 1.4.0: package/process records live in the service
+    // process (SystemCallProvider -> BlackBoxSystem.startup
+    // -> BPackageManagerService.systemReady scanPackage).
+    // This trigger runs in the main process, where
+    // BPackageManagerService.get() / BProcessManagerService
+    // .get() are separate, never-initialized singletons with
+    // empty maps -- that is why .96-.99 found no receiver
+    // (no_receiver=8) while core.isInstalled, which goes
+    // through the binder client, said GMS was installed.
+    // Query the daemon over binder instead: the raw service
+    // (not BPackageManager.getPackageInfo, whose fallback
+    // fabricates a fake PackageInfo) and the activity
+    // manager's running-process list.
+    private static IBPackageManagerService pms() {
+        try {
+            return BlackBoxCore.getBPackageManager().getService();
+        } catch (RuntimeException | LinkageError e) {
+            return null;
+        }
+    }
+
+    private static boolean processUp(String pkg,
+            String processName, int userId) {
+        String want = processName == null ? pkg : processName;
+        try {
+            RunningAppProcessInfo info = BlackBoxCore
+                    .getBActivityManager()
+                    .getRunningAppProcesses(pkg, userId);
+            if (info == null || info.mAppProcessInfoList == null)
+                return false;
+            for (android.app.ActivityManager
+                    .RunningAppProcessInfo proc
+                    : info.mAppProcessInfoList) {
+                if (proc != null && want.equals(proc.processName))
+                    return true;
+            }
+        } catch (RuntimeException | LinkageError
+                | android.os.RemoteException e) {
+            return false;
+        }
+        return false;
+    }
+
     static final String ACTION = "android.server.checkin.CHECKIN";
     private static final String MARKER_PREFIX = "checkin-trigger-v96-";
     private static final long THROTTLE_MS = 6L * 60 * 60 * 1000;
@@ -174,8 +217,9 @@ public final class GmsCheckinTrigger {
                 attempt++) {
             List<ResolveInfo> resolves;
             try {
-                resolves = BPackageManagerService.get()
-                        .queryBroadcastReceivers(target,
+                IBPackageManagerService pms = pms();
+                if (pms == null) return 4;
+                resolves = pms.queryBroadcastReceivers(target,
                                 android.content.pm.PackageManager
                                         .MATCH_DISABLED_COMPONENTS
                                         | android.content.pm.PackageManager
@@ -193,9 +237,9 @@ public final class GmsCheckinTrigger {
                             && !"com.google.android.gsf".equals(pkg))
                         continue;
                     receiverSeen = true;
-                    if (BProcessManagerService.get().findProcessRecord(
-                            pkg, resolve.activityInfo.processName,
-                            userId) != null) {
+                    if (processUp(pkg,
+                            resolve.activityInfo.processName,
+                            userId)) {
                         processUp = true;
                         break;
                     }
@@ -244,10 +288,13 @@ public final class GmsCheckinTrigger {
                         new android.content.ComponentName(pkg, pkg + cls);
                 android.content.pm.ActivityInfo info;
                 try {
-                    info = BPackageManagerService.get().getReceiverInfo(
+                    IBPackageManagerService pms = pms();
+                    if (pms == null) continue;
+                    info = pms.getReceiverInfo(
                             comp, android.content.pm.PackageManager
                                     .MATCH_DISABLED_COMPONENTS, userId);
-                } catch (RuntimeException | LinkageError e) {
+                } catch (RuntimeException | LinkageError
+                        | android.os.RemoteException e) {
                     continue;
                 }
                 if (info == null) continue;
@@ -277,10 +324,13 @@ public final class GmsCheckinTrigger {
                             pkg + ".checkin.CheckinService");
             android.content.pm.ServiceInfo info;
             try {
-                info = BPackageManagerService.get().getServiceInfo(
+                IBPackageManagerService pms = pms();
+                if (pms == null) continue;
+                info = pms.getServiceInfo(
                         comp, android.content.pm.PackageManager
                                 .MATCH_DISABLED_COMPONENTS, userId);
-            } catch (RuntimeException | LinkageError e) {
+            } catch (RuntimeException | LinkageError
+                        | android.os.RemoteException e) {
                 continue;
             }
             if (info == null) continue;
@@ -301,8 +351,7 @@ public final class GmsCheckinTrigger {
     private static boolean waitProcess(String pkg, String processName,
             int userId) {
         for (int attempt = 0; attempt < 3; attempt++) {
-            if (BProcessManagerService.get().findProcessRecord(
-                    pkg, processName, userId) != null) return true;
+            if (processUp(pkg, processName, userId)) return true;
             try {
                 Thread.sleep(10000);
             } catch (InterruptedException e) {
@@ -310,8 +359,7 @@ public final class GmsCheckinTrigger {
                 return false;
             }
         }
-        return BProcessManagerService.get().findProcessRecord(
-                pkg, processName, userId) != null;
+        return processUp(pkg, processName, userId);
     }
 
     private static long readMarker(File marker) {

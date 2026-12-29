@@ -168,7 +168,7 @@ stubs={
  public static android.os.IBinder binder;
  public android.os.IBinder getService(String name){return binder;}
  static android.content.Context app=new android.content.Context();public static android.content.Context getContext(){return app;}
- public static String getHostPkg(){return "host";} public static BlackBoxCore getBActivityManager(){return new BlackBoxCore();} public void onGuestBackground(){} public java.util.List<top.niunaijun.blackbox.core.system.user.BUserInfo> getUsers(){return java.util.List.of();}}''',
+ public static String getHostPkg(){return "host";} public static BlackBoxCore getBActivityManager(){return new BlackBoxCore();} public static top.niunaijun.blackbox.fake.frameworks.BPackageManager getBPackageManager(){return new top.niunaijun.blackbox.fake.frameworks.BPackageManager();} public void onGuestBackground(){} public java.util.List<top.niunaijun.blackbox.core.system.user.BUserInfo> getUsers(){return java.util.List.of();}}''',
 'top.niunaijun.blackbox.utils.compat.BuildCompat':'class BuildCompat {public static boolean isOreo(){return true;}}',
 'top.niunaijun.blackbox.proxy.ProxyManifest':'class ProxyManifest {public static String getProxyService(int slot){return "p"+slot;}}',
 'top.niunaijun.blackbox.proxy.ProxyService':'class ProxyService {public static final String ACTION_KEEP_ALIVE="keep";public static final String ACTION_REG_HOLD="hold";public static final String ACTION_REG_HOLD_FGS="hold_fgs";public static final String ACTION_REG_HOLD_STOP="hold_stop";}',
@@ -189,6 +189,18 @@ pkg+'.user.BUserManagerService':'''class BUserManagerService {
  public static BUserManagerService get(){return new BUserManagerService();}
  public java.util.List<BUserInfo> getUsers(){return users;}
  public BUserInfo getUserInfo(int id){for(var u:users)if(u.id==id)return u;return null;}}''',
+'top.niunaijun.blackbox.fake.frameworks.BPackageManager':'''class BPackageManager {
+ public top.niunaijun.blackbox.core.system.pm.IBPackageManagerService getService(){
+  return new top.niunaijun.blackbox.core.system.pm.IBPackageManagerService(){
+   public android.content.pm.PackageInfo getPackageInfo(String p,int f,int u){
+    android.content.pm.PackageInfo pi=new android.content.pm.PackageInfo();
+    pi.packageName=p;pi.versionName="stub";
+    android.content.pm.ActivityInfo r=new android.content.pm.ActivityInfo();
+    r.packageName=p;r.name=p+".checkin.CheckinServiceTriggerReceiver";r.enabled=true;r.exported=true;r.processName=p;
+    pi.receivers=new android.content.pm.ActivityInfo[]{r};
+    pi.services=new android.content.pm.ServiceInfo[]{};
+    return pi;}};}}''',
+pkg+'.pm.IBPackageManagerService':'interface IBPackageManagerService {android.content.pm.PackageInfo getPackageInfo(String p,int f,int u) throws android.os.RemoteException;}',
 pkg+'.pm.BPackageManagerService':'''class BPackageManagerService {
  public static boolean available=true;public static BPackageManagerService get(){return new BPackageManagerService();}
  public boolean isInstalled(String p,int u){return available && !p.equals("com.google.android.gms");} public android.content.pm.PackageInfo getPackageInfo(String p,int f,int u){return null;}}''',

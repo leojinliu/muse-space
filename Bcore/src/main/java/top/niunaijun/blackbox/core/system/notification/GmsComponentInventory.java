@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Locale;
 
 import top.niunaijun.blackbox.BlackBoxCore;
-import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
+import top.niunaijun.blackbox.core.system.pm.IBPackageManagerService;
 import top.niunaijun.blackbox.core.system.user.BUserInfo;
 
 /**
@@ -97,8 +97,20 @@ public final class GmsComponentInventory {
     private static void appendGuest(StringBuilder out, String pkg,
             int userId) {
         try {
-            PackageInfo pi = BPackageManagerService.get()
-                    .getPackageInfo(pkg, FLAGS, userId);
+            // 1.4.0: ask the daemon over binder. The local
+            // BPackageManagerService singleton in this
+            // (main) process never scanned packages, so it
+            // reported every guest package as not installed
+            // on .99. Raw service, not the BPackageManager
+            // client, whose fallback fabricates PackageInfo.
+            IBPackageManagerService pms = BlackBoxCore
+                    .getBPackageManager().getService();
+            if (pms == null) {
+                out.append("\nguest u").append(userId).append(' ')
+                        .append(pkg).append(" pms_unavailable");
+                return;
+            }
+            PackageInfo pi = pms.getPackageInfo(pkg, FLAGS, userId);
             if (pi == null) {
                 out.append("\nguest u").append(userId).append(' ')
                         .append(pkg).append(" not installed");
@@ -107,7 +119,8 @@ public final class GmsComponentInventory {
             out.append("\nguest u").append(userId).append(' ').append(pkg)
                     .append(" version=").append(pi.versionName);
             appendComponents(out, pi);
-        } catch (RuntimeException | LinkageError e) {
+        } catch (RuntimeException | LinkageError
+                | android.os.RemoteException e) {
             out.append("\nguest u").append(userId).append(' ').append(pkg)
                     .append(" error ").append(e.getClass().getSimpleName());
         }
