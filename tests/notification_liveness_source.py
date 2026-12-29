@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 525' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.95"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 526' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.96"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.95'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.96'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -587,3 +587,19 @@ assert 'cum pi create bc/svc/act cat' in checks
 am = (base / 'fake/service/IActivityManagerProxy.java').read_text()
 assert 'probePendingIntentCreate(type,' in am
 print('1.3.95 cumulative counters + PI creation source checks passed')
+
+# 1.3.96: active guest checkin trigger. Behaviour change is
+# only the throttled android.server.checkin.CHECKIN broadcast.
+for event in ('reg_checkin_trigger_sent','reg_checkin_trigger_fail',
+              'reg_checkin_trigger_skip'):
+    assert event in checks, event
+assert 'CC_TRIGGER_SENT=30' in checks and 'CC_COUNT=33' in checks
+assert 'cum checkin trigger sent/fail/skip' in checks
+trigger = (base / 'core/system/notification/GmsCheckinTrigger.java').read_text()
+assert 'android.server.checkin.CHECKIN' in trigger
+assert 'checkin-trigger-v96-' in trigger
+assert 'probeCheckinTriggerResult(0)' in trigger
+loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
+assert 'GmsCheckinTrigger.runOnceAsync()' in loader
+assert 'isMainProcess' in loader
+print('1.3.96 active checkin trigger source checks passed')

@@ -749,7 +749,11 @@ public final class NotificationChecks {
         reg_pi_create_svc_checkin, reg_pi_create_svc_mcs,
         reg_pi_create_svc_other, reg_pi_create_svc_unknown,
         reg_pi_create_act_checkin, reg_pi_create_act_mcs,
-        reg_pi_create_act_other, reg_pi_create_act_unknown
+        reg_pi_create_act_other, reg_pi_create_act_unknown,
+        // 1.3.96: active guest checkin trigger outcome.
+        // Append only; categories only.
+        reg_checkin_trigger_sent, reg_checkin_trigger_fail,
+        reg_checkin_trigger_skip
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1191,11 +1195,14 @@ public final class NotificationChecks {
     // whose profile is unknown. Categories only.
     // Layout: fwd cat 0-3, svc fired 4-7, bc fired 8-11,
     // job run 12-15, svc checkin bind/start 16/17,
-    // PI create bc 18-21, svc 22-25, act 26-29.
+    // PI create bc 18-21, svc 22-25, act 26-29,
+    // 1.3.96 active trigger sent/fail/skip 30/31/32.
+    // Append only; older counter files read zero-filled.
     static final int CC_FWD=0, CC_SVC_FIRED=4, CC_BC_FIRED=8,
             CC_JOB_RUN=12, CC_SVC_CHECKIN_BIND=16,
             CC_SVC_CHECKIN_START=17, CC_PI_BC=18, CC_PI_SVC=22,
-            CC_PI_ACT=26, CC_COUNT=30;
+            CC_PI_ACT=26, CC_TRIGGER_SENT=30, CC_TRIGGER_FAIL=31,
+            CC_TRIGGER_SKIP=32, CC_COUNT=33;
     private static File checkinCountersFile(Context ctx) {
         return new File(ctx.getNoBackupFilesDir(),"checkin-counters-v1");
     }
@@ -1404,6 +1411,16 @@ public final class NotificationChecks {
         int category = targetCategory(null, cls);
         bumpCumulative(CC_JOB_RUN + ccCategory(category));
         probeCategoryRange(Client.reg_job_run_checkin, category);
+    }
+    // 1.3.96: active guest checkin trigger outcome.
+    // kind: 0 sent, 1 fail (no receiver / process never up /
+    // send error), 2 skip (throttled or GMS/GSF not installed).
+    public static void probeCheckinTriggerResult(int kind) {
+        bumpCumulative(kind == 0 ? CC_TRIGGER_SENT
+                : kind == 1 ? CC_TRIGGER_FAIL : CC_TRIGGER_SKIP);
+        probeCategory(kind == 0 ? Client.reg_checkin_trigger_sent
+                : kind == 1 ? Client.reg_checkin_trigger_fail
+                : Client.reg_checkin_trigger_skip);
     }
 
     // Checkin/MCS/GSF service bind/start categories. Class/action are
@@ -2112,7 +2129,11 @@ public final class NotificationChecks {
             + " · fired bc cat = " + cat4.apply(CC_BC_FIRED)
             + "\ncum job run cat = " + cat4.apply(CC_JOB_RUN)
             + " · svc checkin bind/start = " + cc[CC_SVC_CHECKIN_BIND]
-            + "/" + cc[CC_SVC_CHECKIN_START];
+            + "/" + cc[CC_SVC_CHECKIN_START]
+            + "\ncum checkin trigger sent/fail/skip = "
+            + cc[CC_TRIGGER_SENT] + "/" + cc[CC_TRIGGER_FAIL]
+            + "/" + cc[CC_TRIGGER_SKIP]
+            + " (1.3.96+ active android.server.checkin.CHECKIN)";
         java.util.function.IntFunction<Integer> n =
                 code -> c[code];
         return "Checkin summary 24h ring counts (deduped probes undercount)"

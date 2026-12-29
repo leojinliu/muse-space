@@ -94,6 +94,9 @@ class BlackBoxLoader {
             // 1.3.91 one-time guest GMS/GSF identity reset.
             if (BlackBoxCore.get().isMainProcess) {
                 top.niunaijun.blackbox.core.system.notification.GmsIdentityReset.runOnceAsync()
+                // 1.3.96 active guest GMS checkin trigger
+                // (guest GMS never schedules checkin itself).
+                top.niunaijun.blackbox.core.system.notification.GmsCheckinTrigger.runOnceAsync()
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error in doOnCreate: ${e.message}")
