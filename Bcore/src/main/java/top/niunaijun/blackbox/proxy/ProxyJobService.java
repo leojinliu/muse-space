@@ -18,6 +18,22 @@ public class ProxyJobService extends JobService {
         try {
             top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeCheckinTrigger(7);
         } catch (Throwable ignored) { }
+        // 1.3.93: precise run target category from the job
+        // record (same lookup the dispatcher performs);
+        // unknown when the record cannot be resolved.
+        try {
+            String cls = null;
+            top.niunaijun.blackbox.entity.JobRecord record =
+                    top.niunaijun.blackbox.BlackBoxCore.getBJobManager()
+                            .queryJobRecord(
+                                    top.niunaijun.blackbox.BlackBoxCore
+                                            .getAppProcessName(),
+                                    params.getJobId());
+            if (record != null && record.mServiceInfo != null)
+                cls = record.mServiceInfo.name;
+            top.niunaijun.blackbox.core.system.notification.NotificationChecks
+                    .probeJobRun(cls);
+        } catch (Throwable ignored) { }
         return AppJobServiceDispatcher.get().onStartJob(params);
     }
 

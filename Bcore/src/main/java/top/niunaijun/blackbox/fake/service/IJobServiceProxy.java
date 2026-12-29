@@ -80,6 +80,11 @@ public class IJobServiceProxy extends BinderInvocationStub {
             args[jobIndex] = proxyJobInfo;
             Object result = method.invoke(who, args);
             if (checkinJob) top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeCheckinTrigger(3);
+            // 1.3.93: scheduled job target category (all jobs,
+            // not only checkin; deduped in the REG ring).
+            top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeJobScheduled(
+                    jobInfo == null || jobInfo.getService() == null ? null
+                            : jobInfo.getService().getClassName());
             return result;
         } catch (Throwable e) {
             Slog.w(TAG, method.getName() + " failed for " + jobInfo.getService() + ": " + e.getMessage());

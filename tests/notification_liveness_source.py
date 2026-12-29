@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 522' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.92"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 523' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.93"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.92'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.93'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -536,3 +536,37 @@ assert 'probeCheckinTrigger(checkin ? 6 : 8)' in receiver
 proxy_job = (base / 'proxy/ProxyJobService.java').read_text()
 assert 'probeCheckinTrigger(7)' in proxy_job
 print('1.3.92 checkin trigger + diagnostics summary source checks passed')
+
+# 1.3.93: precise target categories on the .92 baseline. Probe
+# only: alarm forward range, lease, channel, grace untouched.
+for event in ('reg_alarm_fwd_checkin','reg_alarm_fwd_mcs',
+              'reg_alarm_fwd_other','reg_alarm_fwd_unknown',
+              'reg_alarm_delay_due','reg_alarm_delay_lt1m',
+              'reg_alarm_delay_1_10m','reg_alarm_delay_10_60m',
+              'reg_alarm_delay_gt60m','reg_alarm_delay_unknown',
+              'reg_alarm_svc_fired_checkin','reg_alarm_svc_fired_mcs',
+              'reg_alarm_svc_fired_other','reg_alarm_svc_fired_unknown',
+              'reg_alarm_bc_fired_checkin','reg_alarm_bc_fired_mcs',
+              'reg_alarm_bc_fired_other','reg_alarm_bc_fired_unknown',
+              'reg_job_sched_checkin','reg_job_sched_mcs',
+              'reg_job_sched_other','reg_job_sched_unknown',
+              'reg_job_run_checkin','reg_job_run_mcs',
+              'reg_job_run_other','reg_job_run_unknown'):
+    assert event in checks, event
+# Routing self-check: new prefixes must reach the REG ring and
+# the unidentified-process fallback, not be dropped by client().
+assert checks.count('tag.startsWith("reg_alarm_")') >= 3
+assert checks.count('tag.startsWith("reg_job_")') >= 3
+assert 'probeCategory' in checks and 'writeReg(event, 998)' in checks
+for label in ('alarm fwd cat checkin/mcs/other/unknown',
+              'delay due/<1m/1-10m/10-60m/>60m/unknown',
+              'alarm fired svc cat checkin/mcs/other/unknown',
+              'job sched cat checkin/mcs/other/unknown'):
+    assert label in checks, label
+assert 'probeAlarmForward(args)' in alarm
+proxy_service93 = (base / 'proxy/ProxyService.java').read_text()
+assert 'probeAlarmServiceFired' in proxy_service93
+assert 'probeAlarmBroadcastFired(a, c)' in receiver
+assert 'probeJobScheduled' in job
+assert 'probeJobRun(cls)' in proxy_job
+print('1.3.93 precise category probe source checks passed')

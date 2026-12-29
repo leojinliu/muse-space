@@ -717,7 +717,25 @@ public final class NotificationChecks {
         reg_checkin_alarm_swallowed_other,
         reg_checkin_job_schedule, reg_checkin_job_blocked,
         reg_checkin_job_fail, reg_checkin_alarm_fired,
-        reg_checkin_job_run, reg_checkin_alarm_fired_other
+        reg_checkin_job_run, reg_checkin_alarm_fired_other,
+        // 1.3.93: precise target categories. The .92 labels were
+        // wider than the evidence: forward counted any GMS/GSF
+        // alarm, job_run any guest job, and a service-type
+        // PendingIntent firing was invisible. Categories only;
+        // action/class names are never recorded. Append only.
+        reg_alarm_fwd_checkin, reg_alarm_fwd_mcs,
+        reg_alarm_fwd_other, reg_alarm_fwd_unknown,
+        reg_alarm_delay_due, reg_alarm_delay_lt1m,
+        reg_alarm_delay_1_10m, reg_alarm_delay_10_60m,
+        reg_alarm_delay_gt60m, reg_alarm_delay_unknown,
+        reg_alarm_svc_fired_checkin, reg_alarm_svc_fired_mcs,
+        reg_alarm_svc_fired_other, reg_alarm_svc_fired_unknown,
+        reg_alarm_bc_fired_checkin, reg_alarm_bc_fired_mcs,
+        reg_alarm_bc_fired_other, reg_alarm_bc_fired_unknown,
+        reg_job_sched_checkin, reg_job_sched_mcs,
+        reg_job_sched_other, reg_job_sched_unknown,
+        reg_job_run_checkin, reg_job_run_mcs,
+        reg_job_run_other, reg_job_run_unknown
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1112,6 +1130,149 @@ public final class NotificationChecks {
                 : kind == 6 ? Client.reg_checkin_alarm_fired
                 : kind == 7 ? Client.reg_checkin_job_run
                 : Client.reg_checkin_alarm_fired_other);
+    }
+
+    // 1.3.93: target category 0 checkin, 1 mcs, 2 other,
+    // 3 unknown (no action/class visible). Substring match
+    // only; the strings themselves are never recorded.
+    public static int targetCategory(String action, String cls) {
+        String a = action == null ? "" : action.toLowerCase(java.util.Locale.US);
+        String c = cls == null ? "" : cls.toLowerCase(java.util.Locale.US);
+        if (a.isEmpty() && c.isEmpty()) return 3;
+        if (a.contains("checkin") || c.contains("checkin")) return 0;
+        if (c.contains(".mcs.") || c.contains("mcsservice")
+                || c.contains(".gcm.") || c.contains("gcmservice")
+                || c.contains("cloudmessaging") || c.contains("gtalk")
+                || a.contains("gtalk") || a.contains("c2dm")
+                || a.contains(".mcs.") || a.contains(".gcm.")) return 1;
+        return 2;
+    }
+    // Category probe with the .92 unidentified-process fallback:
+    // host slot processes (ProxyService/ProxyJobService/
+    // ProxyBroadcastReceiver) may run before identify(), and
+    // client() would drop the event (number == 0). Write the
+    // REG ring directly as P998 there so probe-dropped and
+    // never-fired stay distinguishable.
+    private static void probeCategory(Client event) {
+        if (clientProcess == 0 && providerProcess == 0 && otherProcess == 0) {
+            writeReg(event, 998);
+        } else {
+            client(event);
+        }
+    }
+    private static void probeCategoryRange(Client base, int category) {
+        try {
+            probeCategory(Client.values()[base.ordinal()
+                    + Math.max(0, Math.min(3, category))]);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    // 1.3.93: forwarded GMS/GSF alarm target + trigger delay.
+    // IAlarmManager.set arg layout varies by API level, so parse
+    // by type: first Integer is the alarm type, first Long the
+    // trigger time, the PendingIntent carries the target. The
+    // shadow intent keeps the original action and embeds the
+    // original intent as _B_|_P_target_ (service/activity) or
+    // _B_|_target_ (broadcast). Read-only; alarm untouched.
+    public static void probeAlarmForward(Object[] args) {
+        int category = 3;
+        int delay = 5;
+        try {
+            Integer type = null;
+            Long trigger = null;
+            android.app.PendingIntent operation = null;
+            if (args != null) {
+                for (Object arg : args) {
+                    if (type == null && arg instanceof Integer) type = (Integer) arg;
+                    else if (trigger == null && arg instanceof Long) trigger = (Long) arg;
+                    else if (operation == null
+                            && arg instanceof android.app.PendingIntent)
+                        operation = (android.app.PendingIntent) arg;
+                }
+            }
+            android.content.Intent target = pendingIntentTarget(operation);
+            if (target != null) {
+                category = targetCategory(target.getAction(),
+                        target.getComponent() == null ? null
+                                : target.getComponent().getClassName());
+            }
+            if (type != null && trigger != null) {
+                long now = type == 0 || type == 1
+                        ? System.currentTimeMillis()
+                        : type == 2 || type == 3
+                                ? android.os.SystemClock.elapsedRealtime()
+                                : -1;
+                if (now >= 0) {
+                    long wait = trigger - now;
+                    delay = wait <= 0 ? 0
+                            : wait < 60000L ? 1
+                            : wait < 600000L ? 2
+                            : wait < 3600000L ? 3 : 4;
+                }
+            }
+        } catch (Throwable ignored) { }
+        probeCategoryRange(Client.reg_alarm_fwd_checkin, category);
+        try {
+            probeCategory(Client.values()[Client.reg_alarm_delay_due.ordinal()
+                    + Math.max(0, Math.min(5, delay))]);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    private static android.content.Intent pendingIntentTarget(
+            android.app.PendingIntent operation) {
+        if (operation == null) return null;
+        android.content.Intent intent = null;
+        try {
+            java.lang.reflect.Method getIntent =
+                    operation.getClass().getMethod("getIntent");
+            Object value = getIntent.invoke(operation);
+            if (value instanceof android.content.Intent)
+                intent = (android.content.Intent) value;
+        } catch (Throwable ignored) { }
+        if (intent == null) {
+            try {
+                java.lang.reflect.Field field =
+                        operation.getClass().getDeclaredField("mIntent");
+                field.setAccessible(true);
+                Object value = field.get(operation);
+                if (value instanceof android.content.Intent)
+                    intent = (android.content.Intent) value;
+            } catch (Throwable ignored) { }
+        }
+        if (intent == null) return null;
+        try {
+            android.os.Bundle extras = intent.getExtras();
+            if (extras != null) {
+                for (String key : new String[]{"_B_|_P_target_", "_B_|_target_"}) {
+                    Object nested = extras.get(key);
+                    if (nested instanceof android.content.Intent)
+                        return (android.content.Intent) nested;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return intent;
+    }
+    // 1.3.93: service-type PendingIntent fired into guest
+    // (ProxyService pending branch). Invisible to the .92
+    // broadcast-only fired probe.
+    public static void probeAlarmServiceFired(String action, String cls) {
+        probeCategoryRange(Client.reg_alarm_svc_fired_checkin,
+                targetCategory(action, cls));
+    }
+    // 1.3.93: broadcast-type PendingIntent fired into guest,
+    // precise category alongside the .92 fired/fired_other.
+    public static void probeAlarmBroadcastFired(String action, String cls) {
+        probeCategoryRange(Client.reg_alarm_bc_fired_checkin,
+                targetCategory(action, cls));
+    }
+    // 1.3.93: job successfully scheduled, by target category.
+    public static void probeJobScheduled(String cls) {
+        probeCategoryRange(Client.reg_job_sched_checkin,
+                targetCategory(null, cls));
+    }
+    // 1.3.93: proxied guest job ran, by target category
+    // (unknown when the job record cannot be resolved).
+    public static void probeJobRun(String cls) {
+        probeCategoryRange(Client.reg_job_run_checkin,
+                targetCategory(null, cls));
     }
 
     // Checkin/MCS/GSF service bind/start categories. Class/action are
@@ -1603,7 +1764,8 @@ public final class NotificationChecks {
                 || tag.startsWith("reg_fcm_") || tag.startsWith("reg_auth_")
                 || tag.startsWith("reg_result_") || tag.startsWith("reg_identity_")
                 || tag.startsWith("reg_vending_") || tag.startsWith("reg_checksig_")
-                || tag.startsWith("reg_gsf_") || tag.startsWith("reg_gms_") || tag.startsWith("reg_checkin_");
+                || tag.startsWith("reg_gsf_") || tag.startsWith("reg_gms_") || tag.startsWith("reg_checkin_")
+                || tag.startsWith("reg_alarm_") || tag.startsWith("reg_job_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -1623,6 +1785,7 @@ public final class NotificationChecks {
                 || tag.startsWith("reg_identity_")
                 || tag.startsWith("reg_vending_") || tag.startsWith("reg_checksig_")
                 || tag.startsWith("reg_gsf_") || tag.startsWith("reg_gms_") || tag.startsWith("reg_checkin_")
+                || tag.startsWith("reg_alarm_") || tag.startsWith("reg_job_")
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
@@ -1641,7 +1804,8 @@ public final class NotificationChecks {
                     tag.startsWith("reg_auth_") || tag.startsWith("reg_result_") ||
                     tag.startsWith("reg_identity_") || tag.startsWith("reg_vending_") ||
                     tag.startsWith("reg_checksig_") || tag.startsWith("reg_gsf_") ||
-                    tag.startsWith("reg_gms_") || tag.startsWith("reg_checkin_") ? Ring.REG :
+                    tag.startsWith("reg_gms_") || tag.startsWith("reg_checkin_") ||
+                    tag.startsWith("reg_alarm_") || tag.startsWith("reg_job_") ? Ring.REG :
                     provider ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];
@@ -1659,7 +1823,14 @@ public final class NotificationChecks {
                             || event == Client.gms_wake_pass
                             || event == Client.gms_wake_swallowed
                             || event == Client.reg_checkin_alarm_forward
-                            || event == Client.reg_checkin_alarm_swallowed_other)) return;
+                            || event == Client.reg_checkin_alarm_swallowed_other
+                            // 1.3.93: category twins of the above
+                            // merge the same way so alarm/job churn
+                            // cannot evict fired/run evidence.
+                            || (event.ordinal() >= Client.reg_alarm_fwd_checkin.ordinal()
+                                    && event.ordinal() <= Client.reg_alarm_delay_unknown.ordinal())
+                            || (event.ordinal() >= Client.reg_job_sched_checkin.ordinal()
+                                    && event.ordinal() <= Client.reg_job_sched_unknown.ordinal()))) return;
                 lastClient[code] = time;
             }
             WRITER.execute(() -> {
@@ -1791,6 +1962,39 @@ public final class NotificationChecks {
             + n.apply(Client.reg_checkin_job_blocked.ordinal()) + "/"
             + n.apply(Client.reg_checkin_job_fail.ordinal()) + "/"
             + n.apply(Client.reg_checkin_job_run.ordinal())
+            // 1.3.93: precise categories, checkin/mcs/other/unknown.
+            + "\nalarm fwd cat checkin/mcs/other/unknown = "
+            + n.apply(Client.reg_alarm_fwd_checkin.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_fwd_mcs.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_fwd_other.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_fwd_unknown.ordinal())
+            + " · delay due/<1m/1-10m/10-60m/>60m/unknown = "
+            + n.apply(Client.reg_alarm_delay_due.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_delay_lt1m.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_delay_1_10m.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_delay_10_60m.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_delay_gt60m.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_delay_unknown.ordinal())
+            + "\nalarm fired svc cat checkin/mcs/other/unknown = "
+            + n.apply(Client.reg_alarm_svc_fired_checkin.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_svc_fired_mcs.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_svc_fired_other.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_svc_fired_unknown.ordinal())
+            + " · bc cat = "
+            + n.apply(Client.reg_alarm_bc_fired_checkin.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_bc_fired_mcs.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_bc_fired_other.ordinal()) + "/"
+            + n.apply(Client.reg_alarm_bc_fired_unknown.ordinal())
+            + "\njob sched cat checkin/mcs/other/unknown = "
+            + n.apply(Client.reg_job_sched_checkin.ordinal()) + "/"
+            + n.apply(Client.reg_job_sched_mcs.ordinal()) + "/"
+            + n.apply(Client.reg_job_sched_other.ordinal()) + "/"
+            + n.apply(Client.reg_job_sched_unknown.ordinal())
+            + " · run cat = "
+            + n.apply(Client.reg_job_run_checkin.ordinal()) + "/"
+            + n.apply(Client.reg_job_run_mcs.ordinal()) + "/"
+            + n.apply(Client.reg_job_run_other.ordinal()) + "/"
+            + n.apply(Client.reg_job_run_unknown.ordinal())
             + "\nsvc checkin bind/start blocked = "
             + n.apply(Client.gms_svc_checkin_bind.ordinal()) + "/"
             + n.apply(Client.gms_svc_checkin_start.ordinal()) + " "

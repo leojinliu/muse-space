@@ -202,6 +202,20 @@ public class ProxyService extends Service {
         if (intent != null && intent.hasExtra("_B_|_P_target_")) {
             intent.setExtrasClassLoader(getClassLoader());
             ProxyPendingRecord pending = ProxyPendingRecord.create(intent);
+            // 1.3.93: service-type PendingIntent fired into the
+            // guest; category only, target never recorded. The
+            // .92 broadcast-only fired probe could not see this.
+            try {
+                top.niunaijun.blackbox.core.system.notification.NotificationChecks
+                        .probeAlarmServiceFired(
+                                pending.mTarget == null ? null
+                                        : pending.mTarget.getAction(),
+                                pending.mTarget == null
+                                        || pending.mTarget.getComponent() == null
+                                        ? null
+                                        : pending.mTarget.getComponent()
+                                                .getClassName());
+            } catch (Throwable ignored) { }
             if (pending.mTarget != null) {
                 BlackBoxCore.getBActivityManager().startService(pending.mTarget, null, false, pending.mUserId);
             }

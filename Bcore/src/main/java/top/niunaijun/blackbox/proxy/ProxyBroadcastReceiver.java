@@ -33,6 +33,8 @@ public class ProxyBroadcastReceiver extends BroadcastReceiver {
             boolean checkin = (a != null && a.toLowerCase(java.util.Locale.US).contains("checkin"))
                     || (c != null && c.toLowerCase(java.util.Locale.US).contains("checkin"));
             NotificationChecks.probeCheckinTrigger(checkin ? 6 : 8);
+            // 1.3.93: precise category alongside the .92 counts.
+            NotificationChecks.probeAlarmBroadcastFired(a, c);
         } catch (Throwable ignored) { }
         boolean push = NotificationChecks.isPush(record.mIntent.getAction()) ||
                 NotificationChecks.registrationBroadcast(record.mIntent.getAction());

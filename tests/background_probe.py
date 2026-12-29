@@ -31,6 +31,7 @@ class NotificationChecks {
  static List<Client> events=new ArrayList<>();
  static void client(Client event){events.add(event);}
  static void probeCheckinTrigger(int kind){}
+ static void probeAlarmBroadcastFired(String a,String c){}
 '''+push+'''
 }
 class Bundle {}

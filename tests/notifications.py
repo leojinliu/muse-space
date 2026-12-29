@@ -36,7 +36,8 @@ stubs={
 'android.os.Parcelable':'interface Parcelable {}',
 'android.os.Bundle':'''class Bundle {android.os.Parcelable rows;
  public void putParcelable(String k, android.os.Parcelable value){assert k.equals("rows");rows=value;}
- public android.os.Parcelable getParcelable(String k){assert k.equals("rows");return rows;}}''',
+ public android.os.Parcelable getParcelable(String k){assert k.equals("rows");return rows;}
+ public Object get(String k){return null;}}''',
 'top.niunaijun.blackbox.utils.compat.ParceledListSliceCompat':'''class ParceledListSliceCompat {
  public static class Slice extends ArrayList<Object> implements android.os.Parcelable {}
  public static Object create(List<?> rows){var ret=new Slice();ret.addAll(rows);return ret;} }''',
@@ -129,7 +130,9 @@ stubs={
 'android.content.Intent':'''class Intent {public final String action;public Intent(String s){action=s;}public ComponentName cmp;
  public String getAction(){return action;} public boolean hasExtra(String k){throw new AssertionError();} public String getStringExtra(String k){return null;}
  public void setComponent(ComponentName n){cmp=n;} public void setIdentifier(String s){}
- public void putExtra(String k,int i){}}''',
+ public void putExtra(String k,int i){} public ComponentName getComponent(){return cmp;}
+ public android.os.Bundle getExtras(){return null;}}''',
+'android.app.PendingIntent':'class PendingIntent {public android.content.Intent getIntent(){return null;}}',
 'android.content.ServiceConnection':'''interface ServiceConnection {void onServiceConnected(ComponentName c,android.os.IBinder b);
  void onServiceDisconnected(ComponentName c);void onBindingDied(ComponentName c);void onNullBinding(ComponentName c);}''',
 'android.app.Service':'''class Service extends android.content.Context {

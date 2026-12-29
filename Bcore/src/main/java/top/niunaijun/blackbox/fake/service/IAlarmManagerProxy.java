@@ -52,6 +52,9 @@ public class IAlarmManagerProxy extends BinderInvocationStub {
                 try {
                     Object result = method.invoke(who, args);
                     top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeCheckinTrigger(0);
+                    // 1.3.93: precise target category + trigger
+                    // delay bucket for the forwarded alarm.
+                    top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeAlarmForward(args);
                     return result;
                 } catch (Throwable failure) {
                     top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeCheckinTrigger(1);
