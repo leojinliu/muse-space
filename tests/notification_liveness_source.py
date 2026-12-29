@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 524' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.94"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 525' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.95"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.94'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.95'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -570,3 +570,20 @@ assert 'probeAlarmBroadcastFired(a, c)' in receiver
 assert 'probeJobScheduled' in job
 assert 'probeJobRun(cls)' in proxy_job
 print('1.3.93 precise category probe source checks passed')
+
+# 1.3.95: persistent cumulative checkin counters + PI
+# creation-time classification. Probe only.
+for event in ('reg_pi_create_bc_checkin','reg_pi_create_svc_checkin',
+              'reg_pi_create_act_checkin','reg_pi_create_act_unknown'):
+    assert event in checks, event
+assert checks.count('tag.startsWith("reg_pi_")') >= 3
+assert 'checkin-counters-v1' in checks
+assert 'bumpCumulative(CC_SVC_FIRED' in checks
+assert 'bumpCumulative(CC_BC_FIRED' in checks
+assert 'bumpCumulative(CC_JOB_RUN' in checks
+assert 'probePendingIntentCreate' in checks
+assert 'cumulative checkin counters since' in checks
+assert 'cum pi create bc/svc/act cat' in checks
+am = (base / 'fake/service/IActivityManagerProxy.java').read_text()
+assert 'probePendingIntentCreate(type,' in am
+print('1.3.95 cumulative counters + PI creation source checks passed')

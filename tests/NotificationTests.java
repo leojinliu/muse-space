@@ -950,8 +950,44 @@ public final class NotificationTests {
         f.end();
         pass("registration foreground hold, started fallback, no duplicate on extend, stop on reply, exit noted on death");
     }
+    // 1.3.95: cumulative checkin counters persist in host
+    // no-backup storage and survive a process restart (second
+    // JVM run reads the same file with empty pending deltas).
+    static void checkinCounters(boolean restartRead)throws Exception {
+        var ctx=new android.content.Context();
+        if (!restartRead) {
+            NotificationChecks.probePendingIntentCreate(4,
+                    "com.google.android.gms.checkin.CHECKIN_NOW",
+                    "com.google.android.gms.checkin.CheckinService");
+            NotificationChecks.probeAlarmServiceFired(
+                    "com.google.android.gms.checkin.CHECKIN_NOW",
+                    "com.google.android.gms.checkin.CheckinService");
+            NotificationChecks.probeJobRun("com.example.OtherJob");
+        }
+        String details="";
+        for(int i=0;i<200;i++){
+            details=NotificationChecks.diagnostics(ctx);
+            if (details.contains("cum pi create bc/svc/act cat checkin/mcs/other/unknown = 0/0/0/0 \u00b7 1/0/0/0 \u00b7 0/0/0/0")
+                    && details.contains("fired svc cat = 1/0/0/0")
+                    && details.contains("cum job run cat = 0/0/1/0")) break;
+            Thread.sleep(10);
+        }
+        assert details.contains("cumulative checkin counters since "):details;
+        assert details.contains("cum pi create bc/svc/act cat checkin/mcs/other/unknown = 0/0/0/0 \u00b7 1/0/0/0 \u00b7 0/0/0/0"):details;
+        assert details.contains("fired svc cat = 1/0/0/0"):details;
+        assert details.contains("cum job run cat = 0/0/1/0"):details;
+        pass(restartRead ? "cumulative checkin counters survive restart"
+                : "cumulative checkin counters recorded");
+    }
     public static void main(String[] args)throws Exception {
-        try { rows();queries();connections();warmups();backgroundMessages();regHold(); } catch(Throwable t){t.printStackTrace();System.exit(1);}
+        try {
+            if (args.length>0 && args[0].equals("counters-read")) {
+                checkinCounters(true);
+            } else {
+                checkinCounters(false);
+                rows();queries();connections();warmups();backgroundMessages();regHold();
+            }
+        } catch(Throwable t){t.printStackTrace();System.exit(1);}
         System.exit(0);
     }
 }

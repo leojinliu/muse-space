@@ -740,7 +740,16 @@ public final class NotificationChecks {
         back_resume_retry, back_resume_recheck, back_resume_loading,
         back_resume_focus, back_resume_ime, back_resume_changed,
         back_resume_invalid, back_resume_install, back_resume_error,
-        back_resume_expired
+        back_resume_expired,
+        // 1.3.95: PendingIntent creation-time target categories
+        // (guest GMS/GSF only, intent visible at GetIntentSender).
+        // Append only; categories only.
+        reg_pi_create_bc_checkin, reg_pi_create_bc_mcs,
+        reg_pi_create_bc_other, reg_pi_create_bc_unknown,
+        reg_pi_create_svc_checkin, reg_pi_create_svc_mcs,
+        reg_pi_create_svc_other, reg_pi_create_svc_unknown,
+        reg_pi_create_act_checkin, reg_pi_create_act_mcs,
+        reg_pi_create_act_other, reg_pi_create_act_unknown
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1171,6 +1180,119 @@ public final class NotificationChecks {
                     + Math.max(0, Math.min(3, category))]);
         } catch (RuntimeException | LinkageError ignored) { }
     }
+    // 1.3.95: persistent cumulative checkin counters. The .93
+    // summary counted REG-ring entries; the ring covers only
+    // minutes, so an alarm firing after its 10-60m+ delay was
+    // evicted before export and fired=0 proved nothing. These
+    // counters live in host no-backup storage, serialized on
+    // the same journal file lock as the registration counters,
+    // and survive process death and ring eviction. Global (not
+    // per profile): fired events arrive in host slot processes
+    // whose profile is unknown. Categories only.
+    // Layout: fwd cat 0-3, svc fired 4-7, bc fired 8-11,
+    // job run 12-15, svc checkin bind/start 16/17,
+    // PI create bc 18-21, svc 22-25, act 26-29.
+    static final int CC_FWD=0, CC_SVC_FIRED=4, CC_BC_FIRED=8,
+            CC_JOB_RUN=12, CC_SVC_CHECKIN_BIND=16,
+            CC_SVC_CHECKIN_START=17, CC_PI_BC=18, CC_PI_SVC=22,
+            CC_PI_ACT=26, CC_COUNT=30;
+    private static File checkinCountersFile(Context ctx) {
+        return new File(ctx.getNoBackupFilesDir(),"checkin-counters-v1");
+    }
+    private static long checkinCountersEpoch;
+    // Caller must hold the journal lock (or accept a racy read
+    // for display). Returns CC_COUNT ints, zero-filled.
+    private static int[] readCheckinCounters(Context ctx) {
+        int[] counts = new int[CC_COUNT];
+        checkinCountersEpoch = 0;
+        try (DataInputStream in = new DataInputStream(
+                new FileInputStream(checkinCountersFile(ctx)))) {
+            checkinCountersEpoch = in.readLong();
+            int n = in.readInt();
+            if (n < 0 || n > 256) { checkinCountersEpoch = 0; return counts; }
+            for (int i = 0; i < n; i++) {
+                int v = in.readInt();
+                if (i < CC_COUNT) counts[i] = Math.max(0, v);
+            }
+        } catch (Exception | LinkageError ignored) {
+            checkinCountersEpoch = 0;
+            java.util.Arrays.fill(counts, 0);
+        }
+        return counts;
+    }
+    // Pending deltas coalesce while a flush is queued on WRITER,
+    // so bursts cost one small atomic write; a process kill can
+    // lose only deltas still queued (milliseconds), never
+    // already-flushed counts. No sleeping on WRITER.
+    private static final int[] ccPending = new int[CC_COUNT];
+    private static boolean ccFlushQueued;
+    static void bumpCumulative(int index) {
+        if (index < 0 || index >= CC_COUNT) return;
+        synchronized (ccPending) {
+            if (ccPending[index] < Integer.MAX_VALUE) ccPending[index]++;
+            if (ccFlushQueued) return;
+            ccFlushQueued = true;
+        }
+        try {
+            WRITER.execute(() -> {
+                int[] delta;
+                synchronized (ccPending) {
+                    delta = ccPending.clone();
+                    java.util.Arrays.fill(ccPending, 0);
+                    ccFlushQueued = false;
+                }
+                try {
+                    Context ctx = BlackBoxCore.getContext();
+                    try (RandomAccessFile f = new RandomAccessFile(
+                            Registration.journal(ctx),"rw");
+                         java.nio.channels.FileLock lock = writerLock(f)) {
+                        if (lock == null) return;
+                        int[] counts = readCheckinCounters(ctx);
+                        long epoch = checkinCountersEpoch > 0
+                                ? checkinCountersEpoch
+                                : System.currentTimeMillis();
+                        for (int i = 0; i < CC_COUNT; i++)
+                            counts[i] = (int) Math.min(Integer.MAX_VALUE,
+                                    (long) counts[i] + delta[i]);
+                        AtomicFile store = new AtomicFile(
+                                checkinCountersFile(ctx));
+                        FileOutputStream stream = store.startWrite();
+                        try {
+                            DataOutputStream out = new DataOutputStream(stream);
+                            out.writeLong(epoch);
+                            out.writeInt(CC_COUNT);
+                            for (int v : counts) out.writeInt(v);
+                            out.flush();
+                            store.finishWrite(stream);
+                        } catch (Exception failure) {
+                            store.failWrite(stream);
+                        }
+                    }
+                } catch (Exception | LinkageError ignored) { }
+            });
+        } catch (RuntimeException | LinkageError ignored) {
+            synchronized (ccPending) { ccFlushQueued = false; }
+        }
+    }
+    private static int ccCategory(int category) {
+        return Math.max(0, Math.min(3, category));
+    }
+    // 1.3.95: guest GMS/GSF PendingIntent creation, classified
+    // while the original intent is directly visible (the .93
+    // forward-time reflection read all unknown on device).
+    // type: 1 broadcast, 2/3 activity, 4/5 service.
+    public static void probePendingIntentCreate(int type,
+            String action, String cls) {
+        int category = targetCategory(action, cls);
+        int base = type == 1 ? CC_PI_BC
+                : type == 4 || type == 5 ? CC_PI_SVC
+                : type == 2 || type == 3 ? CC_PI_ACT : -1;
+        if (base < 0) return;
+        bumpCumulative(base + ccCategory(category));
+        probeCategoryRange(type == 1 ? Client.reg_pi_create_bc_checkin
+                : type == 4 || type == 5 ? Client.reg_pi_create_svc_checkin
+                : Client.reg_pi_create_act_checkin, category);
+    }
     // 1.3.93: forwarded GMS/GSF alarm target + trigger delay.
     // IAlarmManager.set arg layout varies by API level, so parse
     // by type: first Integer is the alarm type, first Long the
@@ -1215,6 +1337,7 @@ public final class NotificationChecks {
                 }
             }
         } catch (Throwable ignored) { }
+        bumpCumulative(CC_FWD + ccCategory(category));
         probeCategoryRange(Client.reg_alarm_fwd_checkin, category);
         try {
             probeCategory(Client.values()[Client.reg_alarm_delay_due.ordinal()
@@ -1259,14 +1382,16 @@ public final class NotificationChecks {
     // (ProxyService pending branch). Invisible to the .92
     // broadcast-only fired probe.
     public static void probeAlarmServiceFired(String action, String cls) {
-        probeCategoryRange(Client.reg_alarm_svc_fired_checkin,
-                targetCategory(action, cls));
+        int category = targetCategory(action, cls);
+        bumpCumulative(CC_SVC_FIRED + ccCategory(category));
+        probeCategoryRange(Client.reg_alarm_svc_fired_checkin, category);
     }
     // 1.3.93: broadcast-type PendingIntent fired into guest,
     // precise category alongside the .92 fired/fired_other.
     public static void probeAlarmBroadcastFired(String action, String cls) {
-        probeCategoryRange(Client.reg_alarm_bc_fired_checkin,
-                targetCategory(action, cls));
+        int category = targetCategory(action, cls);
+        bumpCumulative(CC_BC_FIRED + ccCategory(category));
+        probeCategoryRange(Client.reg_alarm_bc_fired_checkin, category);
     }
     // 1.3.93: job successfully scheduled, by target category.
     public static void probeJobScheduled(String cls) {
@@ -1276,8 +1401,9 @@ public final class NotificationChecks {
     // 1.3.93: proxied guest job ran, by target category
     // (unknown when the job record cannot be resolved).
     public static void probeJobRun(String cls) {
-        probeCategoryRange(Client.reg_job_run_checkin,
-                targetCategory(null, cls));
+        int category = targetCategory(null, cls);
+        bumpCumulative(CC_JOB_RUN + ccCategory(category));
+        probeCategoryRange(Client.reg_job_run_checkin, category);
     }
 
     // Checkin/MCS/GSF service bind/start categories. Class/action are
@@ -1335,6 +1461,8 @@ public final class NotificationChecks {
             if (gsf) {
                 client(start ? Client.gms_svc_gsf_start : Client.gms_svc_gsf_bind);
             } else if (checkin) {
+                bumpCumulative(start ? CC_SVC_CHECKIN_START
+                        : CC_SVC_CHECKIN_BIND);
                 client(start ? Client.gms_svc_checkin_start : Client.gms_svc_checkin_bind);
                 client(start ? Client.reg_identity_checkin_start
                         : Client.reg_identity_checkin_bind);
@@ -1770,7 +1898,8 @@ public final class NotificationChecks {
                 || tag.startsWith("reg_result_") || tag.startsWith("reg_identity_")
                 || tag.startsWith("reg_vending_") || tag.startsWith("reg_checksig_")
                 || tag.startsWith("reg_gsf_") || tag.startsWith("reg_gms_") || tag.startsWith("reg_checkin_")
-                || tag.startsWith("reg_alarm_") || tag.startsWith("reg_job_");
+                || tag.startsWith("reg_alarm_") || tag.startsWith("reg_job_")
+                || tag.startsWith("reg_pi_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -1791,6 +1920,7 @@ public final class NotificationChecks {
                 || tag.startsWith("reg_vending_") || tag.startsWith("reg_checksig_")
                 || tag.startsWith("reg_gsf_") || tag.startsWith("reg_gms_") || tag.startsWith("reg_checkin_")
                 || tag.startsWith("reg_alarm_") || tag.startsWith("reg_job_")
+                || tag.startsWith("reg_pi_")
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
@@ -1810,7 +1940,8 @@ public final class NotificationChecks {
                     tag.startsWith("reg_identity_") || tag.startsWith("reg_vending_") ||
                     tag.startsWith("reg_checksig_") || tag.startsWith("reg_gsf_") ||
                     tag.startsWith("reg_gms_") || tag.startsWith("reg_checkin_") ||
-                    tag.startsWith("reg_alarm_") || tag.startsWith("reg_job_") ? Ring.REG :
+                    tag.startsWith("reg_alarm_") || tag.startsWith("reg_job_")
+                || tag.startsWith("reg_pi_") ? Ring.REG :
                     provider ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];
@@ -1835,7 +1966,11 @@ public final class NotificationChecks {
                             || (event.ordinal() >= Client.reg_alarm_fwd_checkin.ordinal()
                                     && event.ordinal() <= Client.reg_alarm_delay_unknown.ordinal())
                             || (event.ordinal() >= Client.reg_job_sched_checkin.ordinal()
-                                    && event.ordinal() <= Client.reg_job_sched_unknown.ordinal()))) return;
+                                    && event.ordinal() <= Client.reg_job_sched_unknown.ordinal())
+                            // 1.3.95: PI creation can churn; the
+                            // cumulative counter keeps the total.
+                            || (event.ordinal() >= Client.reg_pi_create_bc_checkin.ordinal()
+                                    && event.ordinal() <= Client.reg_pi_create_act_unknown.ordinal()))) return;
                 lastClient[code] = time;
             }
             WRITER.execute(() -> {
@@ -1951,6 +2086,33 @@ public final class NotificationChecks {
     }
     private static String checkinSummary(Context ctx) {
         int[] c = ringCounts(ctx);
+        int[] cc = readCheckinCounters(ctx);
+        synchronized (ccPending) {
+            for (int i = 0; i < CC_COUNT; i++)
+                cc[i] = (int) Math.min(Integer.MAX_VALUE,
+                        (long) cc[i] + ccPending[i]);
+        }
+        String ccEpoch = checkinCountersEpoch > 0
+                ? new java.text.SimpleDateFormat(
+                        "yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+                        .format(new java.util.Date(checkinCountersEpoch))
+                : "no events yet";
+        java.util.function.IntFunction<String> cat4 = base ->
+                cc[base] + "/" + cc[base+1] + "/" + cc[base+2]
+                        + "/" + cc[base+3];
+        String cumulative =
+            "\ncumulative checkin counters since " + ccEpoch
+            + " (1.3.95+, persistent; judge by pi create + cumulative fired,"
+            + " fwd cat may stay unknown)"
+            + "\ncum pi create bc/svc/act cat checkin/mcs/other/unknown = "
+            + cat4.apply(CC_PI_BC) + " · " + cat4.apply(CC_PI_SVC)
+            + " · " + cat4.apply(CC_PI_ACT)
+            + "\ncum alarm fwd cat = " + cat4.apply(CC_FWD)
+            + " · fired svc cat = " + cat4.apply(CC_SVC_FIRED)
+            + " · fired bc cat = " + cat4.apply(CC_BC_FIRED)
+            + "\ncum job run cat = " + cat4.apply(CC_JOB_RUN)
+            + " · svc checkin bind/start = " + cc[CC_SVC_CHECKIN_BIND]
+            + "/" + cc[CC_SVC_CHECKIN_START];
         java.util.function.IntFunction<Integer> n =
                 code -> c[code];
         return "Checkin summary 24h ring counts (deduped probes undercount)"
@@ -2040,6 +2202,7 @@ public final class NotificationChecks {
             + n.apply(Client.reg_identity_checkin_start.ordinal()) + "/"
             + n.apply(Client.reg_identity_checkin_bind.ordinal()) + "/"
             + n.apply(Client.reg_identity_checkin_broadcast.ordinal())
+            + cumulative
             + "\n";
     }
     public static String diagnostics(Context context) {

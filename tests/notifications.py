@@ -223,3 +223,4 @@ with TemporaryDirectory() as folder:
  files=[n/(c+'.java') for c in ['BackgroundProbe','BNotificationManagerService','NotificationPresence','NotificationRoute','NotificationRecord','NotificationChecks']]
  subprocess.run(['javac','-d',t,core/'NotificationKeeper.java',base/'GuestWatch.java',*files,base/'fake/frameworks/BNotificationManager.java',root/'tests/NotificationTests.java',*t.glob('*.java')],check=True)
  subprocess.run(['java','-ea','-cp',t,pkg+'.NotificationTests'],cwd=t,check=True,timeout=20)
+ subprocess.run(['java','-ea','-cp',t,pkg+'.NotificationTests','counters-read'],cwd=t,check=True,timeout=20)

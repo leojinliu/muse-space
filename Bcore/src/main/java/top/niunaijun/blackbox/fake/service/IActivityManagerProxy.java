@@ -734,6 +734,18 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                     if (intent == null) {
                         continue;
                     }
+                    // 1.3.95: creation-time target category for
+                    // guest GMS/GSF PendingIntents; the original
+                    // intent is visible here, unlike forward-time
+                    // reflection. Categories only.
+                    String caller95 = BActivityThread.getAppPackageName();
+                    if ("com.google.android.gms".equals(caller95)
+                            || "com.google.android.gsf".equals(caller95)) {
+                        NotificationChecks.probePendingIntentCreate(type,
+                                intent.getAction(),
+                                intent.getComponent() == null ? null
+                                        : intent.getComponent().getClassName());
+                    }
                     switch (type) {
                         case ActivityManagerCompat.INTENT_SENDER_ACTIVITY: {
                             Intent shadow = new Intent();
