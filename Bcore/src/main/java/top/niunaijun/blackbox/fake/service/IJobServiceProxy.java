@@ -62,10 +62,14 @@ public class IJobServiceProxy extends BinderInvocationStub {
             return 0;
         }
         JobInfo jobInfo = (JobInfo) args[jobIndex];
+        boolean checkinJob = jobInfo != null && jobInfo.getService() != null
+                && jobInfo.getService().getClassName() != null
+                && jobInfo.getService().getClassName().toLowerCase(java.util.Locale.US).contains("checkin");
         if (jobInfo != null && jobInfo.getService() != null
                 && top.niunaijun.blackbox.core.GmsCore.isBlockedGmsBloatService(
                         jobInfo.getService().getPackageName(), jobInfo.getService().getClassName())) {
             Slog.d(TAG, "Skipping non-essential job: " + jobInfo.getService());
+            if (checkinJob) top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeCheckinTrigger(4);
             return 0;
         }
         try {
@@ -74,9 +78,12 @@ public class IJobServiceProxy extends BinderInvocationStub {
                 return 0;
             }
             args[jobIndex] = proxyJobInfo;
-            return method.invoke(who, args);
+            Object result = method.invoke(who, args);
+            if (checkinJob) top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeCheckinTrigger(3);
+            return result;
         } catch (Throwable e) {
             Slog.w(TAG, method.getName() + " failed for " + jobInfo.getService() + ": " + e.getMessage());
+            if (checkinJob) top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeCheckinTrigger(5);
             return 0;
         }
     }

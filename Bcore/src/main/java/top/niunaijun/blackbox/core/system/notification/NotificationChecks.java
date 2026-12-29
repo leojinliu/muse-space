@@ -705,7 +705,19 @@ public final class NotificationChecks {
         // one-time guest GMS/GSF identity reset outcome per
         // profile. Categories only; values never recorded.
         reg_gsf_route_same_process,
-        reg_gms_reset_done, reg_gms_reset_fail, reg_gms_reset_skip
+        reg_gms_reset_done, reg_gms_reset_fail, reg_gms_reset_skip,
+        // 1.3.92: checkin trigger chain. IAlarmManagerProxy.set
+        // swallowed every guest alarm, so guest GMS checkin/MCS
+        // alarms never fired although their PendingIntents are
+        // already proxied to ProxyBroadcastReceiver/ProxyService
+        // by GetIntentSender. Forward only guest GMS/GSF alarms;
+        // other guests stay swallowed (wakeup churn). Job
+        // schedule category for checkin jobs. Categories only.
+        reg_checkin_alarm_forward, reg_checkin_alarm_fail,
+        reg_checkin_alarm_swallowed_other,
+        reg_checkin_job_schedule, reg_checkin_job_blocked,
+        reg_checkin_job_fail, reg_checkin_alarm_fired,
+        reg_checkin_job_run, reg_checkin_alarm_fired_other
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1077,6 +1089,31 @@ public final class NotificationChecks {
                     : Client.gms_alarm_interval_none);
         } catch (RuntimeException | LinkageError ignored) { }
     }
+    // 1.3.92: checkin alarm/job outcome categories. kind:
+    // 0 alarm forwarded, 1 alarm forward failed, 2 alarm
+    // swallowed (non-GMS guest), 3 checkin job scheduled,
+    // 4 checkin job blocked, 5 checkin job failed,
+    // 6 alarm fired into guest, 7 job run in guest,
+    // 8 alarm fired (non-checkin target).
+    public static void probeCheckinTrigger(int kind) {
+        if ((kind == 6 || kind == 7 || kind == 8)
+                && clientProcess == 0 && providerProcess == 0 && otherProcess == 0) {
+            writeReg(kind == 6 ? Client.reg_checkin_alarm_fired
+                    : kind == 7 ? Client.reg_checkin_job_run
+                    : Client.reg_checkin_alarm_fired_other, 998);
+            return;
+        }
+        client(kind == 0 ? Client.reg_checkin_alarm_forward
+                : kind == 1 ? Client.reg_checkin_alarm_fail
+                : kind == 2 ? Client.reg_checkin_alarm_swallowed_other
+                : kind == 3 ? Client.reg_checkin_job_schedule
+                : kind == 4 ? Client.reg_checkin_job_blocked
+                : kind == 5 ? Client.reg_checkin_job_fail
+                : kind == 6 ? Client.reg_checkin_alarm_fired
+                : kind == 7 ? Client.reg_checkin_job_run
+                : Client.reg_checkin_alarm_fired_other);
+    }
+
     // Checkin/MCS/GSF service bind/start categories. Class/action are
     // matched against known substrings only; neither is recorded.
     public static void probeGmsService(String pkg, String cls, String action,
@@ -1566,7 +1603,7 @@ public final class NotificationChecks {
                 || tag.startsWith("reg_fcm_") || tag.startsWith("reg_auth_")
                 || tag.startsWith("reg_result_") || tag.startsWith("reg_identity_")
                 || tag.startsWith("reg_vending_") || tag.startsWith("reg_checksig_")
-                || tag.startsWith("reg_gsf_") || tag.startsWith("reg_gms_");
+                || tag.startsWith("reg_gsf_") || tag.startsWith("reg_gms_") || tag.startsWith("reg_checkin_");
         if (providerProcess != 0 && (event == Client.push_filtered_finished || event == Client.push_filtered_unfinished)) {
             client(event == Client.push_filtered_finished ? Client.gms_filtered_finished : Client.gms_filtered_unfinished);
             return;
@@ -1585,7 +1622,7 @@ public final class NotificationChecks {
                 || tag.startsWith("reg_auth_") || tag.startsWith("reg_result_")
                 || tag.startsWith("reg_identity_")
                 || tag.startsWith("reg_vending_") || tag.startsWith("reg_checksig_")
-                || tag.startsWith("reg_gsf_") || tag.startsWith("reg_gms_")
+                || tag.startsWith("reg_gsf_") || tag.startsWith("reg_gms_") || tag.startsWith("reg_checkin_")
                 ? (providerProcess != 0 ? providerProcess
                         : clientProcess != 0 ? clientProcess : otherProcess)
                 : provider ? providerProcess : clientProcess;
@@ -1604,7 +1641,7 @@ public final class NotificationChecks {
                     tag.startsWith("reg_auth_") || tag.startsWith("reg_result_") ||
                     tag.startsWith("reg_identity_") || tag.startsWith("reg_vending_") ||
                     tag.startsWith("reg_checksig_") || tag.startsWith("reg_gsf_") ||
-                    tag.startsWith("reg_gms_") ? Ring.REG :
+                    tag.startsWith("reg_gms_") || tag.startsWith("reg_checkin_") ? Ring.REG :
                     provider ? Ring.PUSH : Ring.GUEST;
             synchronized (lastClient) {
                 long elapsed = time - lastClient[code];
@@ -1620,7 +1657,9 @@ public final class NotificationChecks {
                             // reg_req evidence; merge repeats.
                             || event == Client.gms_alarm_interval_none
                             || event == Client.gms_wake_pass
-                            || event == Client.gms_wake_swallowed)) return;
+                            || event == Client.gms_wake_swallowed
+                            || event == Client.reg_checkin_alarm_forward
+                            || event == Client.reg_checkin_alarm_swallowed_other)) return;
                 lastClient[code] = time;
             }
             WRITER.execute(() -> {
@@ -1709,7 +1748,94 @@ public final class NotificationChecks {
     }
 
     public static String recent(Context context) { return render(context,false); }
-    public static String diagnostics(Context context) { return render(context,true) + guestReport(context); }
+    // 1.3.92: checkin summary at the top of the diagnostics
+    // export so one export judges the whole trigger chain
+    // without logcat. Counts are 24h ring entries (REG+PUSH);
+    // deduped probes undercount by design. Categories only.
+    private static int[] ringCounts(Context ctx) {
+        int[] counts = new int[Client.values().length];
+        long now = System.currentTimeMillis();
+        for (Ring ring : new Ring[]{Ring.REG, Ring.PUSH}) {
+            try (RandomAccessFile data = new RandomAccessFile(clientFile(ctx, ring), "r");
+                 java.nio.channels.FileLock lock = data.getChannel().tryLock(0, Long.MAX_VALUE, true)) {
+                if (lock == null) continue;
+                for (int i = 0; i < ring.cap; i++) {
+                    long pos = 4L + 16L * i;
+                    if (data.length() < pos + 16) continue;
+                    data.seek(pos);
+                    long time = data.readLong();
+                    data.readInt();
+                    int code = data.readInt();
+                    if (time <= now - 86400000L || time > now) continue;
+                    if (code >= 0 && code < counts.length) counts[code]++;
+                }
+            } catch (Exception | LinkageError ignored) { }
+        }
+        return counts;
+    }
+    private static String checkinSummary(Context ctx) {
+        int[] c = ringCounts(ctx);
+        java.util.function.IntFunction<Integer> n =
+                code -> c[code];
+        return "Checkin summary 24h ring counts (deduped probes undercount)"
+            + "\nalarm forward/fail/swallowed_other/fired/fired_other = "
+            + n.apply(Client.reg_checkin_alarm_forward.ordinal()) + "/"
+            + n.apply(Client.reg_checkin_alarm_fail.ordinal()) + "/"
+            + n.apply(Client.reg_checkin_alarm_swallowed_other.ordinal()) + "/"
+            + n.apply(Client.reg_checkin_alarm_fired.ordinal()) + "/"
+            + n.apply(Client.reg_checkin_alarm_fired_other.ordinal())
+            + " · alarm set gms wakeup = "
+            + n.apply(Client.gms_alarm_wakeup.ordinal())
+            + "\njob schedule/blocked/fail/run = "
+            + n.apply(Client.reg_checkin_job_schedule.ordinal()) + "/"
+            + n.apply(Client.reg_checkin_job_blocked.ordinal()) + "/"
+            + n.apply(Client.reg_checkin_job_fail.ordinal()) + "/"
+            + n.apply(Client.reg_checkin_job_run.ordinal())
+            + "\nsvc checkin bind/start blocked = "
+            + n.apply(Client.gms_svc_checkin_bind.ordinal()) + "/"
+            + n.apply(Client.gms_svc_checkin_start.ordinal()) + " "
+            + n.apply(Client.gms_svc_blocked_checkin.ordinal())
+            + " · bc checkin/mcs send = "
+            + n.apply(Client.gms_bc_checkin_send.ordinal()) + "/"
+            + n.apply(Client.gms_bc_mcs_send.ordinal())
+            + "\ngsf route guest/host_fallback/null/same_process = "
+            + n.apply(Client.reg_gsf_route_guest.ordinal()) + "/"
+            + n.apply(Client.reg_gsf_route_host_fallback.ordinal()) + "/"
+            + n.apply(Client.reg_gsf_route_null.ordinal()) + "/"
+            + n.apply(Client.reg_gsf_route_same_process.ordinal())
+            + " · gms_reset done/fail/skip = "
+            + n.apply(Client.reg_gms_reset_done.ordinal()) + "/"
+            + n.apply(Client.reg_gms_reset_fail.ordinal()) + "/"
+            + n.apply(Client.reg_gms_reset_skip.ordinal())
+            + "\nauth_failed = " + n.apply(Client.reg_auth_failed.ordinal())
+            + " · result success/other/unknown = "
+            + n.apply(Client.reg_result_success.ordinal()) + "/"
+            + n.apply(Client.reg_result_other_error.ordinal()) + "/"
+            + n.apply(Client.reg_result_unknown.ordinal())
+            + " · fcm_avail ok/missing/disabled/error = "
+            + n.apply(Client.reg_fcm_avail_ok.ordinal()) + "/"
+            + n.apply(Client.reg_fcm_avail_missing.ordinal()) + "/"
+            + n.apply(Client.reg_fcm_avail_disabled.ordinal()) + "/"
+            + n.apply(Client.reg_fcm_avail_error.ordinal())
+            + "\nnet dns iid/fcm/mcs/google/other = "
+            + n.apply(Client.gms_net_dns_iid.ordinal()) + "/"
+            + n.apply(Client.gms_net_dns_fcm.ordinal()) + "/"
+            + n.apply(Client.gms_net_dns_mcs.ordinal()) + "/"
+            + n.apply(Client.gms_net_dns_google.ordinal()) + "/"
+            + n.apply(Client.gms_net_dns_other.ordinal())
+            + " · dns final ok/empty/error = "
+            + n.apply(Client.gms_net_dns_final_ok.ordinal()) + "/"
+            + n.apply(Client.gms_net_dns_final_empty.ordinal()) + "/"
+            + n.apply(Client.gms_net_dns_final_error.ordinal())
+            + "\ntoken state unknown unless NEW_TOKEN below · identity checkin start/bind/bc = "
+            + n.apply(Client.reg_identity_checkin_start.ordinal()) + "/"
+            + n.apply(Client.reg_identity_checkin_bind.ordinal()) + "/"
+            + n.apply(Client.reg_identity_checkin_broadcast.ordinal())
+            + "\n";
+    }
+    public static String diagnostics(Context context) {
+        return checkinSummary(context) + render(context,true) + guestReport(context);
+    }
     private static String stamp(long now,long time,boolean precise) {
         if (!precise) return Math.max(0L,now/60000L-time/60000L)+"m";
         java.text.SimpleDateFormat date = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",java.util.Locale.US);

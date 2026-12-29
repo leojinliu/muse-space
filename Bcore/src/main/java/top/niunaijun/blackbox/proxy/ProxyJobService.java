@@ -13,6 +13,11 @@ public class ProxyJobService extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
+        // 1.3.92: a proxied guest job actually ran (checkin
+        // jobs included; target class not visible here).
+        try {
+            top.niunaijun.blackbox.core.system.notification.NotificationChecks.probeCheckinTrigger(7);
+        } catch (Throwable ignored) { }
         return AppJobServiceDispatcher.get().onStartJob(params);
     }
 

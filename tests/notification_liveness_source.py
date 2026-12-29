@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 521' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.3.91"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 522' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.3.92"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.3.91'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.3.92'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -505,3 +505,34 @@ loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLo
 assert 'GmsIdentityReset.runOnceAsync()' in loader and 'isMainProcess' in loader
 assert 'probeGsfRoute(sameProcess ? 3 : 1)' in iam
 print('1.3.91 gms identity reset source checks passed')
+
+# 1.3.92: checkin trigger chain. Alarm set was swallowed for
+# every guest although PendingIntents are proxied back into
+# the guest; forward guest GMS/GSF alarms only. Diagnostics
+# export starts with a checkin summary (no logcat needed).
+alarm = (base / 'fake/service/IAlarmManagerProxy.java').read_text()
+assert 'probeCheckinTrigger(0)' in alarm and 'probeCheckinTrigger(2)' in alarm
+assert '"com.google.android.gms".equals(caller)' in alarm
+assert 'replaceFirstAppPkg(args)' in alarm
+assert 'method.invoke(who, args)' in alarm
+job = (base / 'fake/service/IJobServiceProxy.java').read_text()
+assert 'checkinJob' in job and 'probeCheckinTrigger(3)' in job
+for event in ('reg_checkin_alarm_forward','reg_checkin_alarm_fail',
+              'reg_checkin_alarm_swallowed_other','reg_checkin_job_schedule',
+              'reg_checkin_job_blocked','reg_checkin_job_fail',
+              'reg_checkin_alarm_fired','reg_checkin_job_run'):
+    assert event in checks, event
+assert 'tag.startsWith("reg_checkin_")' in checks
+assert 'Checkin summary 24h ring counts' in checks
+assert 'checkinSummary(context) + render(context,true)' in checks
+for label in ('alarm forward/fail/swallowed_other/fired/fired_other',
+              'job schedule/blocked/fail/run','svc checkin bind/start blocked',
+              'gsf route guest/host_fallback/null/same_process',
+              'gms_reset done/fail/skip','auth_failed = ',
+              'net dns iid/fcm/mcs/google/other','token state unknown unless NEW_TOKEN'):
+    assert label in checks, label
+receiver = (base / 'proxy/ProxyBroadcastReceiver.java').read_text()
+assert 'probeCheckinTrigger(checkin ? 6 : 8)' in receiver
+proxy_job = (base / 'proxy/ProxyJobService.java').read_text()
+assert 'probeCheckinTrigger(7)' in proxy_job
+print('1.3.92 checkin trigger + diagnostics summary source checks passed')

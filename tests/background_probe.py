@@ -30,6 +30,7 @@ class NotificationChecks {
  }
  static List<Client> events=new ArrayList<>();
  static void client(Client event){events.add(event);}
+ static void probeCheckinTrigger(int kind){}
 '''+push+'''
 }
 class Bundle {}
@@ -45,7 +46,7 @@ class Intent {
  int getIntExtra(String s,int d){return fields.get(s) instanceof Integer i?i:d;}
  boolean getBooleanExtra(String s,boolean d){return fields.get(s) instanceof Boolean v?v:d;}
 }
-record Component(String getPackageName){}
+record Component(String getPackageName){String getClassName(){return getPackageName;}}
 class Context {
  int broadcasts;Intent out;
  Object getClassLoader(){return null;}

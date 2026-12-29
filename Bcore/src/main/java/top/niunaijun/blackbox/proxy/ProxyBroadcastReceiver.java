@@ -23,6 +23,17 @@ public class ProxyBroadcastReceiver extends BroadcastReceiver {
         if (record.mIntent == null) {
             return;
         }
+        // 1.3.92: alarm PendingIntent fired back into guest.
+        // Checkin-ish target category only; action/class never
+        // recorded.
+        try {
+            String a = record.mIntent.getAction();
+            String c = record.mIntent.getComponent() == null ? null
+                    : record.mIntent.getComponent().getClassName();
+            boolean checkin = (a != null && a.toLowerCase(java.util.Locale.US).contains("checkin"))
+                    || (c != null && c.toLowerCase(java.util.Locale.US).contains("checkin"));
+            NotificationChecks.probeCheckinTrigger(checkin ? 6 : 8);
+        } catch (Throwable ignored) { }
         boolean push = NotificationChecks.isPush(record.mIntent.getAction()) ||
                 NotificationChecks.registrationBroadcast(record.mIntent.getAction());
         if (push && (intent.getIntExtra("_B_|_user_id_", -1) < 0 ||
