@@ -125,7 +125,16 @@ stubs={
  public android.app.NotificationManager manager=new android.app.NotificationManager();
  public Object getSystemService(String name){return manager;}
  public java.io.File getNoBackupFilesDir(){return new java.io.File(".");}
+ public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();}
 }''',
+'android.content.pm.ComponentInfo':'class ComponentInfo {public String name;public String packageName;public String processName;public boolean enabled=true;public boolean exported;}',
+'android.content.pm.ActivityInfo':'class ActivityInfo extends ComponentInfo {}',
+'android.content.pm.ServiceInfo':'class ServiceInfo extends ComponentInfo {}',
+'android.content.pm.ApplicationInfo':'class ApplicationInfo {public String[] splitSourceDirs;}',
+'android.content.pm.PackageInfo':'class PackageInfo {public String packageName;public String versionName;public ApplicationInfo applicationInfo;public ActivityInfo[] receivers;public ServiceInfo[] services;}',
+'android.content.pm.PackageManager':'''class PackageManager {public static final int GET_RECEIVERS=2,GET_SERVICES=4,MATCH_DISABLED_COMPONENTS=512;
+ public static class NameNotFoundException extends Exception {}
+ public PackageInfo getPackageInfo(String p,int f)throws NameNotFoundException{throw new NameNotFoundException();}}''',
 'android.content.ComponentName':'record ComponentName(String getPackageName,String getClassName){}',
 'android.content.Intent':'''class Intent {public final String action;public Intent(String s){action=s;}public ComponentName cmp;
  public String getAction(){return action;} public boolean hasExtra(String k){throw new AssertionError();} public String getStringExtra(String k){return null;}
@@ -159,7 +168,7 @@ stubs={
  public static android.os.IBinder binder;
  public android.os.IBinder getService(String name){return binder;}
  static android.content.Context app=new android.content.Context();public static android.content.Context getContext(){return app;}
- public static String getHostPkg(){return "host";} public static BlackBoxCore getBActivityManager(){return new BlackBoxCore();} public void onGuestBackground(){}}''',
+ public static String getHostPkg(){return "host";} public static BlackBoxCore getBActivityManager(){return new BlackBoxCore();} public void onGuestBackground(){} public java.util.List<top.niunaijun.blackbox.core.system.user.BUserInfo> getUsers(){return java.util.List.of();}}''',
 'top.niunaijun.blackbox.utils.compat.BuildCompat':'class BuildCompat {public static boolean isOreo(){return true;}}',
 'top.niunaijun.blackbox.proxy.ProxyManifest':'class ProxyManifest {public static String getProxyService(int slot){return "p"+slot;}}',
 'top.niunaijun.blackbox.proxy.ProxyService':'class ProxyService {public static final String ACTION_KEEP_ALIVE="keep";public static final String ACTION_REG_HOLD="hold";public static final String ACTION_REG_HOLD_FGS="hold_fgs";public static final String ACTION_REG_HOLD_STOP="hold_stop";}',
@@ -182,7 +191,7 @@ pkg+'.user.BUserManagerService':'''class BUserManagerService {
  public BUserInfo getUserInfo(int id){for(var u:users)if(u.id==id)return u;return null;}}''',
 pkg+'.pm.BPackageManagerService':'''class BPackageManagerService {
  public static boolean available=true;public static BPackageManagerService get(){return new BPackageManagerService();}
- public boolean isInstalled(String p,int u){return available && !p.equals("com.google.android.gms");}}''',
+ public boolean isInstalled(String p,int u){return available && !p.equals("com.google.android.gms");} public android.content.pm.PackageInfo getPackageInfo(String p,int f,int u){return null;}}''',
 pkg+'.ProcessRecord':'''class ProcessRecord {
  public String processName="com.facebook.aura"; public int userId,bpid,buid=33,diagnosticNumber=1;public static boolean bad;
  public ProcessRecord(int u){userId=u;bpid=u;}
@@ -220,7 +229,7 @@ with TemporaryDirectory() as folder:
   namespace,cls=name.rsplit('.',1)
   (t/(cls+'.java')).write_text('package '+namespace+';\n'+imports+'\npublic '+body)
  (t/'PresenceFixture.java').write_text('package top.niunaijun.blackbox.core.system.notification; public class PresenceFixture {public static String key(String tag){return NotificationRoute.tag("com.facebook.aura",1,tag);} public static BNotificationManagerService make(java.util.concurrent.ScheduledExecutorService timer){return new BNotificationManagerService(new NotificationPresence(timer));}}')
- files=[n/(c+'.java') for c in ['BackgroundProbe','BNotificationManagerService','NotificationPresence','NotificationRoute','NotificationRecord','NotificationChecks']]
+ files=[n/(c+'.java') for c in ['BackgroundProbe','BNotificationManagerService','NotificationPresence','NotificationRoute','NotificationRecord','NotificationChecks','GmsComponentInventory']]
  subprocess.run(['javac','-d',t,core/'NotificationKeeper.java',base/'GuestWatch.java',*files,base/'fake/frameworks/BNotificationManager.java',root/'tests/NotificationTests.java',*t.glob('*.java')],check=True)
  subprocess.run(['java','-ea','-cp',t,pkg+'.NotificationTests'],cwd=t,check=True,timeout=20)
  subprocess.run(['java','-ea','-cp',t,pkg+'.NotificationTests','counters-read'],cwd=t,check=True,timeout=20)

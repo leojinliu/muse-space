@@ -434,7 +434,9 @@ public final class NotificationTests {
                 snapshot.contains("P52 activity_stopped") && snapshot.contains("P52 app_check_on") &&
                 snapshot.contains("P52 notify_called") && snapshot.contains("P52 notify_ipc_error") &&
                 !snapshot.contains("P51 ") && !snapshot.contains("secret action") &&
-                !snapshot.contains("com.google.") && !NotificationChecks.recent(ctx).contains("Guest checks"):snapshot;
+                !snapshot.replace("com.google.android.gms","")
+                .replace("com.google.android.gsf","").contains("com.google.")
+                && snapshot.contains("Guest GMS/GSF component inventory") && !NotificationChecks.recent(ctx).contains("Guest checks"):snapshot;
         for (int i=0;i<70;i++) {
             NotificationChecks.client(NotificationChecks.Client.back_focus_lost);
             NotificationChecks.client(NotificationChecks.Client.registration_bind);

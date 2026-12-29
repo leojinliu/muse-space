@@ -2288,7 +2288,11 @@ public final class NotificationChecks {
             + "\n";
     }
     public static String diagnostics(Context context) {
-        return checkinSummary(context) + render(context,true) + guestReport(context);
+        // 1.3.99: guest/host GMS component inventory right
+        // after the checkin summary, before the event rings.
+        return checkinSummary(context)
+                + GmsComponentInventory.report(context) + "\n"
+                + render(context,true) + guestReport(context);
     }
     private static String stamp(long now,long time,boolean precise) {
         if (!precise) return Math.max(0L,now/60000L-time/60000L)+"m";
