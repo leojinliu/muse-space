@@ -15,6 +15,13 @@ public class ProxyBroadcastReceiver extends BroadcastReceiver {
     public static final String TAG = "ProxyBroadcastReceiver";
 
     private static final String DYNAMIC_ONLY = "_B_|_push_dynamic_only_";
+    // 1.4.1: marker on the dynamic re-broadcast below. Without
+    // it, an implicit guest broadcast (component == null, e.g.
+    // android.server.checkin.CHECKIN) re-enters onReceive as a
+    // fresh shadow and re-broadcasts forever: 1.4.0 device log
+    // fired bc checkin 24556 / svc checkin start 11816 from one
+    // trigger send, until the daemon binder died.
+    private static final String DYNAMIC_SENT = "_B_|_dynamic_sent_";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -42,12 +49,15 @@ public class ProxyBroadcastReceiver extends BroadcastReceiver {
                 intent.getBooleanExtra(DYNAMIC_ONLY, false))) return;
         // Ordinary push shadows are already host-scoped broadcasts. Only
         // an explicit PendingIntent proxy needs a separate dynamic delivery.
-        if (record.mIntent.getComponent() == null && record.mIntent.getAction() != null &&
+        if (intent.getBooleanExtra(DYNAMIC_SENT, false)) {
+            NotificationChecks.probeBroadcastLoopGuard();
+        } else if (record.mIntent.getComponent() == null && record.mIntent.getAction() != null &&
                 (!push || intent.getComponent() != null)) {
             try {
                 Intent dynamicShadow = new Intent(record.mIntent.getAction());
                 dynamicShadow.setPackage(BlackBoxCore.getHostPkg());
                 ProxyBroadcastRecord.saveStub(dynamicShadow, record.mIntent, record.mUserId);
+                dynamicShadow.putExtra(DYNAMIC_SENT, true);
                 if (push) dynamicShadow.putExtra(DYNAMIC_ONLY, true);
                 context.sendBroadcast(dynamicShadow);
             } catch (Throwable ignored) {

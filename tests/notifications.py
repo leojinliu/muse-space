@@ -47,6 +47,7 @@ stubs={
 'android.annotation.TargetApi':'@interface TargetApi {int value();}',
 'android.os.Build':'class Build {public static class VERSION {public static int SDK_INT=37;} public static class VERSION_CODES{public static final int O=26,M=23;}}',
 'android.os.RemoteException':'class RemoteException extends Exception {}',
+'android.os.DeadObjectException':'class DeadObjectException extends RemoteException {}',
 'android.os.SystemClock':'class SystemClock {public static long now; public static long elapsedRealtime(){return now;}}',
 'android.os.IBinder':'interface IBinder {interface DeathRecipient {void binderDied();} void linkToDeath(DeathRecipient r,int flags) throws RemoteException; boolean unlinkToDeath(DeathRecipient r,int flags); boolean isBinderAlive();}',
 'android.os.Binder':'class Binder implements IBinder {public static int getCallingPid(){return 9;}public boolean live=true;public DeathRecipient watch;public void linkToDeath(DeathRecipient r,int flags) throws RemoteException {if (!live)throw new RemoteException();assert watch==null;watch=r;} public boolean unlinkToDeath(DeathRecipient r,int flags){if (watch!=r)return false;watch=null;return true;} public boolean isBinderAlive(){return live;}}',

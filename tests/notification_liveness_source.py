@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 530' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.4.0"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 531' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.4.1"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.4.0'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.4.1'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -615,7 +615,7 @@ for event in ('reg_checkin_trigger_fail_no_receiver',
               'reg_checkin_trigger_thread_done',
               'reg_checkin_heartbeat_ok','reg_checkin_heartbeat_slow'):
     assert event in checks, event
-assert 'CC_COUNT=40' in checks
+assert 'CC_COUNT=46' in checks
 assert 'cum trigger fail reason no_receiver/process_not_up/' in checks
 assert 'probeCheckinTriggerFail(failReason)' in trigger
 assert 'tryExplicit' in trigger
@@ -639,11 +639,18 @@ assert 'pms_unavailable' in inventory
 assert 'GmsComponentInventory.report(context)' in checks
 print('1.3.99 component inventory source checks passed')
 
-# 1.4.0: trigger/inventory must query the daemon over binder,
+# 1.4.1: trigger/inventory must query the daemon over binder,
 # not the main-process empty PMS/process singletons.
 assert 'getBPackageManager().getService()' in trigger
 assert 'BPackageManagerService.get()' not in trigger.replace(
     'BPackageManagerService.get() / BProcessManagerService', '')
 assert 'getRunningAppProcesses' in trigger
 assert 'findProcessRecord' not in trigger
-print('1.4.0 daemon binder query source checks passed')
+print('1.4.1 daemon binder query source checks passed')
+
+# 1.4.1: dynamic re-broadcast loop guard + daemon/wait probes.
+pbr = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/proxy/ProxyBroadcastReceiver.java').read_text()
+assert '_B_|_dynamic_sent_' in pbr and 'probeBroadcastLoopGuard' in pbr
+assert 'CC_DAEMON_DEAD=40' in checks and 'probeDaemonDead' in checks
+assert 'probeTriggerWait' in checks
+print('1.4.1 loop guard + daemon probe source checks passed')

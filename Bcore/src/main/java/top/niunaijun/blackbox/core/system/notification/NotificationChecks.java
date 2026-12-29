@@ -1227,7 +1227,12 @@ public final class NotificationChecks {
             CC_TRIGGER_FAIL_EXCEPTION=36,
             CC_TRIGGER_FAIL_REMOTE=37,
             CC_TRIGGER_EXPLICIT_SENT=38,
-            CC_TRIGGER_EXPLICIT_NO_COMPONENT=39, CC_COUNT=40;
+            CC_TRIGGER_EXPLICIT_NO_COMPONENT=39,
+            // 1.4.1 storm/daemon/wait probes 40-45.
+            CC_DAEMON_DEAD=40, CC_TRIGGER_WAITING=41,
+            CC_TRIGGER_PROCESS_UP=42, CC_TRIGGER_WAIT_TIMEOUT=43,
+            CC_BC_LOOP_GUARD=44, CC_SVC_CHECKIN_PHENOTYPE=45,
+            CC_COUNT=46;
     private static File checkinCountersFile(Context ctx) {
         return new File(ctx.getNoBackupFilesDir(),"checkin-counters-v1");
     }
@@ -1465,6 +1470,20 @@ public final class NotificationChecks {
         probeCategory(sent ? Client.reg_checkin_trigger_explicit_sent
                 : Client.reg_checkin_trigger_explicit_no_component);
     }
+    // 1.4.1: daemon binder death (DeadObjectException in
+    // trigger/inventory), trigger process-wait states, and
+    // dynamic re-broadcast loop-guard suppressions.
+    public static void probeDaemonDead() {
+        bumpCumulative(CC_DAEMON_DEAD);
+    }
+    public static void probeTriggerWait(int state) {
+        bumpCumulative(state == 0 ? CC_TRIGGER_WAITING
+                : state == 1 ? CC_TRIGGER_PROCESS_UP
+                : CC_TRIGGER_WAIT_TIMEOUT);
+    }
+    public static void probeBroadcastLoopGuard() {
+        bumpCumulative(CC_BC_LOOP_GUARD);
+    }
     public static void probeCheckinTriggerThread(boolean start) {
         probeCategory(start ? Client.reg_checkin_trigger_thread_start
                 : Client.reg_checkin_trigger_thread_done);
@@ -1529,6 +1548,11 @@ public final class NotificationChecks {
             if (gsf) {
                 client(start ? Client.gms_svc_gsf_start : Client.gms_svc_gsf_bind);
             } else if (checkin) {
+                // 1.4.1: PhenotypeCheckinService also contains
+                // "checkin"; count it apart so svc checkin
+                // start growth is not read as device checkin.
+                if (c.contains("phenotype"))
+                    bumpCumulative(CC_SVC_CHECKIN_PHENOTYPE);
                 bumpCumulative(start ? CC_SVC_CHECKIN_START
                         : CC_SVC_CHECKIN_BIND);
                 client(start ? Client.gms_svc_checkin_start : Client.gms_svc_checkin_bind);
@@ -2194,7 +2218,15 @@ public final class NotificationChecks {
             + cc[CC_TRIGGER_FAIL_REMOTE]
             + "\ncum trigger explicit sent/not_sent = "
             + cc[CC_TRIGGER_EXPLICIT_SENT] + "/"
-            + cc[CC_TRIGGER_EXPLICIT_NO_COMPONENT];
+            + cc[CC_TRIGGER_EXPLICIT_NO_COMPONENT]
+            + "\ncum daemon_dead/loop_guard/phenotype_svc = "
+            + cc[CC_DAEMON_DEAD] + "/" + cc[CC_BC_LOOP_GUARD]
+            + "/" + cc[CC_SVC_CHECKIN_PHENOTYPE]
+            + " (1.4.1+; svc checkin start incl. phenotype)"
+            + "\ncum trigger wait waiting/process_up/timeout = "
+            + cc[CC_TRIGGER_WAITING] + "/"
+            + cc[CC_TRIGGER_PROCESS_UP] + "/"
+            + cc[CC_TRIGGER_WAIT_TIMEOUT];
         java.util.function.IntFunction<Integer> n =
                 code -> c[code];
         return "Checkin summary 24h ring counts (deduped probes undercount)"

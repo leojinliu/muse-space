@@ -225,6 +225,9 @@ public final class GmsCheckinTrigger {
                                         | android.content.pm.PackageManager
                                         .MATCH_ALL,
                                 null, userId);
+            } catch (android.os.DeadObjectException e) {
+                NotificationChecks.probeDaemonDead();
+                return 4;
             } catch (android.os.RemoteException e) {
                 return 4;
             }
@@ -246,7 +249,9 @@ public final class GmsCheckinTrigger {
                 }
             }
             if (!receiverSeen) break;
+            if (processUp) NotificationChecks.probeTriggerWait(1);
             if (!processUp) {
+                NotificationChecks.probeTriggerWait(0);
                 try {
                     Thread.sleep(WAIT_STEP_MS);
                 } catch (InterruptedException e) {
@@ -256,7 +261,10 @@ public final class GmsCheckinTrigger {
             }
         }
         if (!receiverSeen) return 0;
-        if (!processUp) return 1;
+        if (!processUp) {
+            NotificationChecks.probeTriggerWait(2);
+            return 1;
+        }
         return sendGuestBroadcast(context, target, userId) ? -1 : 2;
     }
 

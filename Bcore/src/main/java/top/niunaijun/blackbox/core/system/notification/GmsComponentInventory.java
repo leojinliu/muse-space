@@ -52,7 +52,7 @@ public final class GmsComponentInventory {
 
     public static String report(Context context) {
         StringBuilder out = new StringBuilder();
-        out.append("\nGuest GMS/GSF component inventory (1.4.0; "
+        out.append("\nGuest GMS/GSF component inventory (1.4.1; "
                 + "hits = name contains checkin/gcm/c2dm/fcm/iid)");
         try {
             for (String pkg : PACKAGES) {
@@ -119,6 +119,10 @@ public final class GmsComponentInventory {
             out.append("\nguest u").append(userId).append(' ').append(pkg)
                     .append(" version=").append(pi.versionName);
             appendComponents(out, pi);
+        } catch (android.os.DeadObjectException e) {
+            NotificationChecks.probeDaemonDead();
+            out.append("\nguest u").append(userId).append(' ').append(pkg)
+                    .append(" error DeadObjectException daemon_dead");
         } catch (RuntimeException | LinkageError
                 | android.os.RemoteException e) {
             out.append("\nguest u").append(userId).append(' ').append(pkg)
