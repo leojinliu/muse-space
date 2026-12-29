@@ -2109,6 +2109,83 @@ public final class SourceChecks {
         }
         android.os.Handler.advance(12000);
         assert extra.idle() && records.load(host,7,p.target.action)!=null:android.util.Log.events;
+        if(mode.startsWith("singleSavedBack")){
+            var binding=records.load(host,7,p.target.action);
+            assert binding.held(host);
+            // Home/external activity with an armed Space. No shortcut request on return.
+            var stale=g.backs.pending;
+            var v=g.window.decor;
+            int taps=android.view.accessibility.AccessibilityNodeInfo.total;
+            assert stale!=null;
+            DualWatch.paused(g);DualWatch.event(g,3);
+            android.os.Handler.advance(362000);
+            var original=g.window.getCallback();
+            var target=MarkChecks.item(tags[0],true);
+            var idle=MarkChecks.item(tags[0],false);
+            if(mode.contains("Keyboard"))android.view.WindowInsets.ime=true;
+            if(mode.endsWith("Focus"))v.focus(false);
+            if(mode.endsWith("Profile"))BActivityThread.user=8;
+            if(mode.endsWith("Token"))v.token=new android.os.Binder();
+            if(mode.endsWith("Child"))g.root=false;
+            TabChecks.tree(v,MarkChecks.page(),idle);
+            DualWatch.event(g,2);DualWatch.afterResume(g);
+            android.os.Handler.advance(100);
+            assert g.backs.pending==null;
+            stale.onBackInvoked();
+            assert g.parked==0;
+            if(mode.endsWith("Pause")){DualWatch.paused(g);DualWatch.event(g,3);}
+            if(mode.endsWith("Replace"))g.window.setCallback(new android.view.Window.Callback(){});
+            if(mode.endsWith("KeyboardClears"))android.view.WindowInsets.ime=false;
+            if(mode.endsWith("Focus")){android.os.Handler.advance(300);v.focus(true);}
+            if(mode.contains("Next") || mode.endsWith("Limit") || mode.endsWith("Lost")){
+                if(mode.endsWith("NextChanged"))
+                    TabChecks.tree(v,MarkChecks.page(),MarkChecks.item("other",true));
+                if(!mode.endsWith("NextQuickReady"))android.os.Handler.advance(26000);
+                assert g.backs.pending==null;
+                int count=mode.endsWith("Limit")?3:mode.endsWith("NextTwice")?2:1;
+                for(int i=1;i<=count;i++){
+                    DualWatch.paused(g);DualWatch.event(g,3);
+                    android.os.Handler.advance(8300);
+                    if(mode.endsWith("Lost"))DualWatch.event(g,DualWatch.LOST);
+                    if(mode.endsWith("NextToken"))v.token=new android.os.Binder();
+                    if(mode.endsWith("NextProfile"))BActivityThread.user=8;
+                    if(i==count)TabChecks.tree(v,MarkChecks.page(),target);
+                    DualWatch.event(g,2);DualWatch.afterResume(g);
+                    android.os.Handler.advance(1000);
+                    if(i!=count)assert g.backs.pending==null;
+                }
+            }else{
+                if(mode.endsWith("Deadline"))android.os.SystemClock.now+=900;
+                if(mode.endsWith("Other"))TabChecks.tree(v,MarkChecks.page(),MarkChecks.item("other",true));
+                else if(!mode.endsWith("Idle"))TabChecks.tree(v,MarkChecks.page(),target);
+            }
+            android.os.Handler.advance(1200);
+            boolean recover=mode.endsWith("Ready") || mode.endsWith("KeyboardClears") ||
+                    mode.endsWith("Focus") || mode.endsWith("NextTwice") || mode.endsWith("Drift");
+            assert (g.backs.pending!=null)==recover:mode;
+            if(recover){
+                assert g.window.getCallback()==original;
+                if(mode.endsWith("AgainReady")){
+                    var last=g.backs.pending;
+                    DualWatch.paused(g);DualWatch.event(g,3);
+                    android.os.Handler.advance(42000);
+                    DualWatch.event(g,2);DualWatch.afterResume(g);
+                    android.os.Handler.advance(800);
+                    last.onBackInvoked();
+                    assert g.parked==0 && g.backs.pending!=null && g.backs.pending!=last;
+                }
+                var fresh=g.backs.pending;
+                if(mode.endsWith("Drift"))TabChecks.tree(v,MarkChecks.page(),idle);
+                fresh.onBackInvoked();fresh.onBackInvoked();
+                assert g.parked==(mode.endsWith("Drift")?0:1);
+                assert g.nativeBack==(mode.endsWith("Drift")?1:0);
+            }
+            assert g.backs.pending==null && target.clicks==0 && idle.clicks==0;
+            assert taps==android.view.accessibility.AccessibilityNodeInfo.total;
+            assert card.removals==0 && am.moved.isEmpty() && Activity.launched.size()==1;
+            assert binding.held(host); // Exact signed record and original live guest.
+            System.out.println("PASS saved Back "+mode);return;
+        }
         if(mode.startsWith("singleRefocus")){
             var cb=g.window.getCallback();
             var stale=g.backs.pending;

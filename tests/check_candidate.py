@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.93-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.94-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='523' versionName='1.3.93'" in info
+assert "package: name='com.local.musespace' versionCode='524' versionName='1.3.94'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -56,7 +56,7 @@ assert b"guest_lifecycle" in dex
 print('PASS no forced visibility in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','523'),('VERSION_NAME','"1.3.93"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','524'),('VERSION_NAME','"1.3.94"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -244,7 +244,10 @@ for word in ("back_cover_kept", "back_cover_restored", "back_cover_unconfirmed",
              "back_drop_focus", "back_drop_key", "back_drop_motion", "back_drop_trackball",
              "back_drop_yield", "back_drop_replaced", "back_drop_lifecycle", "back_drop_guard",
              "back_drop_probe", "back_drop_passive", "back_drop_completed", "back_drop_install",
-             "back_unregister_failed", "back_resume_candidate", "back_resume_reverified"):
+             "back_unregister_failed", "back_resume_candidate", "back_resume_reverified",
+             "back_resume_retry", "back_resume_recheck", "back_resume_loading",
+             "back_resume_focus", "back_resume_ime", "back_resume_changed", "back_resume_invalid",
+             "back_resume_install", "back_resume_error", "back_resume_expired"):
     assert word.encode() in dex,word
 print("PASS covered Back retention, revalidation and disarm reason labels in release DEX")
 for word in ("prepareSpaceTask", "_ms_launch_life", "launchLife", "launch_process_died"):

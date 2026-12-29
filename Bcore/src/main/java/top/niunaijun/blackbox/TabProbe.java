@@ -891,6 +891,11 @@ final class TabProbe {
         }
 
         Result inspect(Activity a, View decor, BooleanSupplier current, boolean allowIdle) throws Exception {
+            return inspect(a,decor,current,allowIdle,false);
+        }
+
+        Result inspect(Activity a, View decor, BooleanSupplier current, boolean allowIdle,
+                       boolean savedResume) throws Exception {
             BooleanSupplier valid = () -> current.getAsBoolean() && token != null &&
                     token == decor.getWindowToken() && a.getWindow().getDecorView() == decor &&
                     decor.isAttachedToWindow() && decor.hasWindowFocus() && a.hasWindowFocus() &&
@@ -912,6 +917,17 @@ final class TabProbe {
             // Only an absent strip, or the identical strip while the page is
             // still attaching, can justify another read. Never act on either.
             if (p.items.isEmpty() && (status == 12 || status == 13)) return Result.LOADING;
+            // A page may be visible one frame before its selection is restored.
+            // Only wait for the exact original strip with every tab idle. Never
+            // treat this intermediate state as proof or relax committed Back.
+            if (savedResume && hadPage && status == 17 && p.items.size() == order.length) {
+                for (int i=0; i<order.length; i++) {
+                    Item item = p.items.get(i);
+                    if ((item.flags & 29) != 28 || !MessageDigest.isEqual(order[i],item.local))
+                        return Result.MISMATCH;
+                }
+                return Result.LOADING;
+            }
             if (status != 1) return Result.MISMATCH;
             if (sameRoot(p,token,position)) return Result.SAME;
             if (p.pages != 0 || p.items.size() != order.length) return Result.MISMATCH;

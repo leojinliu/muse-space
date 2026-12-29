@@ -735,7 +735,12 @@ public final class NotificationChecks {
         reg_job_sched_checkin, reg_job_sched_mcs,
         reg_job_sched_other, reg_job_sched_unknown,
         reg_job_run_checkin, reg_job_run_mcs,
-        reg_job_run_other, reg_job_run_unknown
+        reg_job_run_other, reg_job_run_unknown,
+        // 1.3.94: passive Back checks. Append only, no page or tab identifiers.
+        back_resume_retry, back_resume_recheck, back_resume_loading,
+        back_resume_focus, back_resume_ime, back_resume_changed,
+        back_resume_invalid, back_resume_install, back_resume_error,
+        back_resume_expired
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.

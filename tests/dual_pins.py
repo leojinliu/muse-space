@@ -1829,6 +1829,13 @@ class Rewrite {
             raise SystemExit(0)
         if os.environ.get("BACK_ONLY") or not any(os.environ.get(name) for name in
                 ("COVER_ONLY", "BIND_ONLY", "REDRAW_ONLY", "REPAIR_ONLY")):
+            for suffix in ("Ready","NextReady","NextTwice","Focus","KeyboardClears","Keyboard",
+                           "Idle","Other","Pause","Replace","Child","Token","Profile","NextToken",
+                           "NextProfile","Deadline","Limit","Lost","Drift","NextQuickReady",
+                           "NextChanged","AgainReady"):
+                mode="singleSavedBack"+suffix
+                dest=t/mode;dest.mkdir()
+                run_source(dest,mode,"SourceChecks")
             for suffix in ("Normal","Passive","Mismatch","Installed","PassiveAgain","Token","Keyboard","Missing","Other","Stop"):
                 mode="singleLabFirst"+suffix
                 dest=t/mode;dest.mkdir()

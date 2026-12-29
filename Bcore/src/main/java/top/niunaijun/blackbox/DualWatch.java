@@ -226,6 +226,11 @@ public final class DualWatch {
     // expose this to passive Back, quick return or navigation decisions.
     private TabProbe.Landing resumeCandidate;
 
+    // Home may interrupt a redraw before Back can be reattached. Keep a
+    // comparison only, local to this document and never used for navigation.
+    private TabProbe.Landing savedBack;
+    private int savedUser, savedChecks;
+
     // Attach only on the specifically challenged resume. Never read coordinates,
     // key values or text. Only a gesture started on the opaque cover is
     // consumed: removing it must never click an unseen control underneath.
@@ -692,20 +697,42 @@ public final class DualWatch {
                 if (!probe.postDelayed(this,48)) close();
             }
         }
+        boolean retry(Client reason) {
+            if (redraws >= 3 || waiting || !current()) return false;
+            long delay = 80L << redraws++;
+            if (android.os.SystemClock.elapsedRealtime() + delay >= retryUntil ||
+                    !probe.postDelayed(this,delay)) return false;
+            if (redraws == 1) {
+                NotificationChecks.client(reason);
+                NotificationChecks.client(Client.back_resume_retry);
+            }
+            return true;
+        }
+
         @Override public void run() {
             if (backOnly != this || waiting) return;
+            boolean saved = passive && !refocusing && savedBack == old.parkedResume;
+            Client reason = Client.back_resume_invalid;
             try {
-                if (current()) {
+                if (saved && android.os.SystemClock.elapsedRealtime() >= retryUntil) {
+                    reason = Client.back_resume_expired;
+                } else if (current()) {
                     if (!activity.hasWindowFocus() || !old.initialDecor.hasWindowFocus()) {
-                        if (++attempts < 5 && probe.postDelayed(this,80)) return;
-                    } else if ((!refocusing && !passive) || (activity.isTaskRoot() && door.keyboardHidden())) {
-                        TabProbe.Landing.Result result = old.parkedResume.inspect(activity,old.initialDecor,this::current);
+                        reason = Client.back_resume_focus;
+                        if (++attempts < (saved ? 8 : 5) && probe.postDelayed(this,80)) return;
+                    } else if ((refocusing || passive) && !activity.isTaskRoot()) {
+                        reason = Client.back_resume_invalid;
+                    } else if ((refocusing || passive) && !door.keyboardHidden()) {
+                        reason = Client.back_resume_ime;
+                        if (saved && retry(reason)) return;
+                    } else {
+                        TabProbe.Landing.Result result = old.parkedResume.inspect(
+                                activity,old.initialDecor,this::current,true,saved);
+                        reason = result == TabProbe.Landing.Result.LOADING ? Client.back_resume_loading :
+                                result == TabProbe.Landing.Result.SAME ? Client.back_resume_install :
+                                Client.back_resume_changed;
                         if (result == TabProbe.Landing.Result.LOADING && passive && !refocusing &&
-                                redraws < 3 && current() && !waiting) {
-                            long delay = 80L << redraws++;
-                            if (android.os.SystemClock.elapsedRealtime() + delay < retryUntil &&
-                                    probe.postDelayed(this,delay)) return;
-                        }
+                                retry(reason)) return;
                         if (passive && !refocusing && result != TabProbe.Landing.Result.SAME &&
                                 current() && !waiting && old.parkedResume.hadPage) {
                             resumeCandidate = old.parkedResume;
@@ -713,10 +740,12 @@ public final class DualWatch {
                         }
                         if (result == TabProbe.Landing.Result.SAME && current() && !waiting &&
                                 activity.hasWindowFocus() && old.initialDecor.hasWindowFocus() &&
-                                (redraws == 0 || android.os.SystemClock.elapsedRealtime() < retryUntil)) {
+                                (!saved || (activity.isTaskRoot() && door.keyboardHidden())) &&
+                                ((!saved && redraws == 0) || android.os.SystemClock.elapsedRealtime() < retryUntil)) {
                             listen();
                             door.selected(old.parkedResume,true);
                             if (door.armed()) {
+                                if (savedBack == old.parkedResume) savedBack = null;
                                 if (refocusing && parked == old.parkedResume) parked = null;
                                 NotificationChecks.client(refocusing ? Client.back_focus_restored :
                                         passive ? Client.back_resume_ready : Client.back_rearmed);
@@ -725,8 +754,13 @@ public final class DualWatch {
                         }
                     }
                 }
-            } catch (Exception | LinkageError ignored) { }
+            } catch (Exception | LinkageError ignored) { reason = Client.back_resume_error; }
             if (backOnly != this || waiting) return;
+            if (passive && !refocusing) NotificationChecks.client(reason);
+            boolean transientFailure = reason == Client.back_resume_loading || reason == Client.back_resume_ime ||
+                    reason == Client.back_resume_focus || reason == Client.back_resume_expired;
+            if (savedBack == old.parkedResume && (refocusing || savedChecks == 0 || !transientFailure))
+                savedBack = null;
             if (refocusing && parked == old.parkedResume) parked = null;
             NotificationChecks.client(refocusing ? Client.back_focus_mismatch :
                     passive ? Client.back_resume_mismatch : Client.back_unconfirmed);
@@ -872,6 +906,9 @@ public final class DualWatch {
         SpaceEntrance door = backOnly != null ? backOnly.door : g != null ? g.entrance : null;
         if (door != null && door.snapshot() != null) {
             parked = door.snapshot();
+            savedBack = door.armed() && parked.hadPage ? parked : null;
+            savedUser = BActivityThread.getUserId();
+            savedChecks = 3; // Initial resume plus at most two later STOP/RESUME pairs.
             NotificationChecks.client(Client.back_resume_saved);
         }
     }
@@ -1078,6 +1115,7 @@ public final class DualWatch {
                 w.endSeries();
                 w.pendingDesktop = w.repairTicket = w.resume = null;
                 w.resumeCandidate = null;
+                w.savedBack = null;
                 w.interruptedLanding = w.parked;
                 w.parked = null;
                 w.report(id, INTERRUPTED);
@@ -1148,6 +1186,20 @@ public final class DualWatch {
             TabProbe.Landing previous = w.parked != null ? w.parked : w.interruptedLanding;
             if (phase == LOST || previous != null)
                 w.resumeCandidate = null;
+            if (phase != STOPPED && w.savedBack != null) {
+                if (!passiveResume || w.savedChecks <= 0 || w.savedUser != BActivityThread.getUserId() ||
+                        (previous != null && previous != w.savedBack)) {
+                    if (previous == w.savedBack) previous = null;
+                    w.savedBack = null;
+                    if (passiveResume) NotificationChecks.client(Client.back_resume_invalid);
+                } else {
+                    w.savedChecks--;
+                    if (previous == null) {
+                        previous = w.savedBack;
+                        NotificationChecks.client(Client.back_resume_recheck);
+                    }
+                }
+            }
             w.interruptedLanding = null;
             if (phase != STOPPED) w.parked = null;
             w.stopped = phase == STOPPED;
@@ -1173,18 +1225,25 @@ public final class DualWatch {
                     w.host.send(ended);
                 } else w.report(id, phase);
             }
-            if (passiveResume && previous != null && w.backOnly == null && w.resumed &&
-                    w.resume != null && w.guard == null && a.isTaskRoot() &&
-                    a.getWindow().getCallback() != null && active.get(id) == w &&
-                    android.os.Build.VERSION.SDK_INT >= 34) {
+            if (passiveResume && previous != null) {
                 // Snapshot only. Do not replace a callback, issue a grant, start
                 // tab selection or clear interrupted on a passive resume.
-                InputGuard snapshot = w.new InputGuard(a.getWindow(),w.resume);
-                if (snapshot.initialToken != null && snapshot.initialToken == previous.token) {
-                    snapshot.parkedResume = previous;
-                    NotificationChecks.client(Client.back_resume_check);
-                    w.backOnly = w.new ParkedBack(a,snapshot,id,BActivityThread.getUserId(),true);
-                    if (!w.probe.postDelayed(w.backOnly,48)) w.backOnly.close();
+                boolean scheduled = false;
+                if (w.backOnly == null && w.resumed && w.resume != null && w.guard == null &&
+                        a.isTaskRoot() && a.getWindow() != null && a.getWindow().getCallback() != null &&
+                        active.get(id) == w && android.os.Build.VERSION.SDK_INT >= 34) {
+                    InputGuard snapshot = w.new InputGuard(a.getWindow(),w.resume);
+                    if (snapshot.initialToken != null && snapshot.initialToken == previous.token) {
+                        snapshot.parkedResume = previous;
+                        NotificationChecks.client(Client.back_resume_check);
+                        w.backOnly = w.new ParkedBack(a,snapshot,id,BActivityThread.getUserId(),true);
+                        scheduled = w.probe.postDelayed(w.backOnly,48);
+                        if (!scheduled) w.backOnly.close();
+                    }
+                }
+                if (!scheduled && w.savedBack == previous) {
+                    w.savedBack = null;
+                    NotificationChecks.client(Client.back_resume_invalid);
                 }
             }
             if (phase == RESUMED && w.measureResume) w.resumePoint("reported");
