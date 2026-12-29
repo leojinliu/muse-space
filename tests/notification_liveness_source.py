@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 532' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.4.2"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 533' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.4.3"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.4.2'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.4.3'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -615,7 +615,7 @@ for event in ('reg_checkin_trigger_fail_no_receiver',
               'reg_checkin_trigger_thread_done',
               'reg_checkin_heartbeat_ok','reg_checkin_heartbeat_slow'):
     assert event in checks, event
-assert 'CC_COUNT=50' in checks
+assert 'CC_COUNT=64' in checks
 assert 'cum trigger fail reason no_receiver/process_not_up/' in checks
 assert 'probeCheckinTriggerFail(failReason)' in trigger
 assert 'tryExplicit' in trigger
@@ -666,10 +666,25 @@ assert 'public String getComponentInventory' in pms_svc
 assert 'getComponentInventory(pkg, userId)' in inventory
 assert 'parcel_too_large binder_alive' in inventory
 assert 'probeInventoryParcelTooLarge' in checks
-assert 'CC_COUNT=50' in checks
+assert 'CC_COUNT=64' in checks
 assert 'checkin-trigger-v142-' in trigger
 assert 'COOLDOWN_MS = 30L' in trigger and 'ACTIVITY_MS = 6L' in trigger
 assert 'svcCheckinActivityCount' in trigger and 'svcCheckinActivityCount' in checks
 assert 'probeTriggerSkipReason(true)' in trigger
 assert 'probeTriggerSkipReason(false)' in trigger
 print('1.4.2 bounded inventory + throttle source checks passed')
+
+# 1.4.3: Spaces switcher names must not depend on lazy
+# fragment creation (unvisited pages read userID=0 ->
+# Remark0 for all), and checkin completion-layer probes
+# record categories only, never values/cursor contents.
+frag = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/apps/AppsFragment.kt').read_text()
+assert 'get() = arguments?.getInt("userID", field) ?: field' in frag
+main_act = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/MainActivity.kt').read_text()
+assert 'updateUserRemark(currentUser)' in main_act
+stub = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/fake/service/context/providers/ContentProviderStub.java').read_text()
+assert 'probeGservicesProvider' in stub and 'gservicesKeyCategory' in stub
+assert 'CC_GSF_QUERY=50' in checks and 'CC_DNS_CHECKIN_HOST=63' in checks
+assert 'probeGservicesProvider' in checks
+assert 'cum gservices op query/write/call' in checks
+print('1.4.3 space names + completion probes source checks passed')

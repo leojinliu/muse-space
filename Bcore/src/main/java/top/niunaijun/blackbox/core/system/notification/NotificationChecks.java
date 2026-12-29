@@ -1237,7 +1237,22 @@ public final class NotificationChecks {
             CC_TRIGGER_SKIP_NOT_INSTALLED=47,
             CC_TRIGGER_SKIP_COOLDOWN=48,
             CC_TRIGGER_ACTIVITY_MARKER=49,
-            CC_COUNT=50;
+            // 1.4.3 checkin completion-layer observation
+            // (observed from 1.4.3 only; zero before that means
+            // not observed, not absent). GServices provider
+            // op/key/result categories only, never values;
+            // key names are hypotheses, unknown stays unknown.
+            CC_GSF_QUERY=50, CC_GSF_WRITE=51, CC_GSF_CALL=52,
+            CC_GSF_KEY_ANDROID_ID=53,
+            CC_GSF_KEY_SECURITY_TOKEN=54,
+            CC_GSF_KEY_CHECKIN_ENABLED=55,
+            CC_GSF_KEY_CHECKIN_OTHER=56,
+            CC_GSF_KEY_UNKNOWN=57,
+            CC_GSF_RESULT_NULL=58, CC_GSF_RESULT_NONNULL=59,
+            CC_GSF_RESULT_ERROR=60,
+            CC_DNS_GOOGLE_OK=61, CC_DNS_GOOGLE_ERR=62,
+            CC_DNS_CHECKIN_HOST=63,
+            CC_COUNT=64;
     private static File checkinCountersFile(Context ctx) {
         return new File(ctx.getNoBackupFilesDir(),"checkin-counters-v1");
     }
@@ -1495,6 +1510,27 @@ public final class NotificationChecks {
     public static void probeTriggerActivityMarker() {
         bumpCumulative(CC_TRIGGER_ACTIVITY_MARKER);
     }
+    // 1.4.3: GServices provider activity categories from
+    // ContentProviderStub. op: 0 query, 1 write
+    // (insert/update/delete/bulkInsert), 2 call. keyCat:
+    // 0 android_id, 1 security_token, 2 checkin_enabled,
+    // 3 other checkin key, 4 unknown/unrecognized.
+    // result: 0 null, 1 non-null, 2 error/safe-default.
+    // Categories only; no key values, selections, or cursor
+    // contents are read (cursor inspection at the
+    // IContentProvider layer is not disturbance-free).
+    // Zero means not observed through this proxy, not absent:
+    // same-process, cached, batched, or native paths bypass it.
+    public static void probeGservicesProvider(int op, int keyCat,
+            int result) {
+        bumpCumulative(op == 0 ? CC_GSF_QUERY
+                : op == 1 ? CC_GSF_WRITE : CC_GSF_CALL);
+        bumpCumulative(CC_GSF_KEY_ANDROID_ID
+                + Math.max(0, Math.min(4, keyCat)));
+        bumpCumulative(result == 0 ? CC_GSF_RESULT_NULL
+                : result == 1 ? CC_GSF_RESULT_NONNULL
+                : CC_GSF_RESULT_ERROR);
+    }
     // Global svc checkin bind+start minus phenotype, for the
     // trigger's post-send activity check. Global, not
     // per-profile: a delta proves checkin activity happened
@@ -1703,6 +1739,16 @@ public final class NotificationChecks {
         if (providerProcess == 0) return;
         try {
             String h = hostname == null ? "" : hostname.toLowerCase(java.util.Locale.US);
+            // 1.4.3: cumulative DNS categories (ring evicts).
+            // Resolution attempt only; proves neither connect
+            // nor checkin completion. Google hosts include
+            // unrelated traffic.
+            if (h.contains("google") || h.contains("gstatic")
+                    || h.contains("android.com"))
+                bumpCumulative(outcome == 0
+                        ? CC_DNS_GOOGLE_OK : CC_DNS_GOOGLE_ERR);
+            if (h.contains("checkin"))
+                bumpCumulative(CC_DNS_CHECKIN_HOST);
             if (h.contains("gstatic") || h.contains("connectivitycheck")
                     || h.contains("clients3.google") || h.contains("android.com"))
                 client(Client.gms_net_dns_control);
@@ -2273,7 +2319,26 @@ public final class NotificationChecks {
             + cc[CC_TRIGGER_SKIP_NOT_INSTALLED] + "/"
             + cc[CC_TRIGGER_SKIP_COOLDOWN] + "/"
             + cc[CC_TRIGGER_ACTIVITY_MARKER]
-            + " (1.4.2+)";
+            + " (1.4.2+)"
+            + "\ncum gservices op query/write/call = "
+            + cc[CC_GSF_QUERY] + "/" + cc[CC_GSF_WRITE] + "/"
+            + cc[CC_GSF_CALL]
+            + " · key android_id/security_token/checkin_enabled/"
+            + "checkin_other/unknown = "
+            + cc[CC_GSF_KEY_ANDROID_ID] + "/"
+            + cc[CC_GSF_KEY_SECURITY_TOKEN] + "/"
+            + cc[CC_GSF_KEY_CHECKIN_ENABLED] + "/"
+            + cc[CC_GSF_KEY_CHECKIN_OTHER] + "/"
+            + cc[CC_GSF_KEY_UNKNOWN]
+            + " · result null/nonnull/error = "
+            + cc[CC_GSF_RESULT_NULL] + "/"
+            + cc[CC_GSF_RESULT_NONNULL] + "/"
+            + cc[CC_GSF_RESULT_ERROR]
+            + "\ncum dns google ok/err · checkin_host = "
+            + cc[CC_DNS_GOOGLE_OK] + "/" + cc[CC_DNS_GOOGLE_ERR]
+            + " · " + cc[CC_DNS_CHECKIN_HOST]
+            + " (1.4.3+ observed only; zero = not observed "
+            + "through proxy, not proof of absence)";
         java.util.function.IntFunction<Integer> n =
                 code -> c[code];
         return "Checkin summary 24h ring counts (deduped probes undercount)"

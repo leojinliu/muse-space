@@ -58,9 +58,14 @@ public class ContentProviderStub extends ClassInvocationStub implements BContent
                             .probeIdentityProvider(String.valueOf(a), methodName);
             }
         } catch (RuntimeException | LinkageError ignored) { }
-        
-        
-        
+
+        // 1.4.3: GServices completion-layer categories,
+        // classified BEFORE the arg rewrite below (rewritten
+        // strings may no longer match what was requested).
+        // Categories only; values/cursor contents never read.
+        final int gsfOp = gservicesOp(methodName, args);
+        final int gsfKey = gsfOp >= 0 ? gservicesKeyCategory(args) : 4;
+
         // ContentResolver uses openAssetFile for "rw" and openTypedAssetFile
         // for reads. Their mode/MIME arguments must reach the provider intact.
         // Before AttributionSource, only the leading String was the caller.
@@ -101,9 +106,11 @@ public class ContentProviderStub extends ClassInvocationStub implements BContent
             
             
             try {
-                return method.invoke(mBase, args);
+                Object result = method.invoke(mBase, args);
+                probeGservices(gsfOp, gsfKey, result == null ? 0 : 1);
+                return result;
             } catch (Throwable e) {
-                
+                probeGservices(gsfOp, gsfKey, 2);
                 Throwable cause = e.getCause();
                 if (isUidMismatchError(cause)) {
                     Slog.w(TAG, "UID mismatch in ContentProvider call, returning safe default: " + cause.getMessage());
@@ -140,6 +147,89 @@ public class ContentProviderStub extends ClassInvocationStub implements BContent
         }
     }
     
+    // 1.4.3 helpers: category classification only. Key names
+    // are hypotheses (GSF gservices); unrecognized stays
+    // unknown (4), never counted as absent.
+    private static void probeGservices(int op, int key, int result) {
+        if (op < 0) return;
+        try {
+            top.niunaijun.blackbox.core.system.notification
+                    .NotificationChecks.probeGservicesProvider(
+                            op, key, result);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+
+    private static int gservicesOp(String methodName, Object[] args) {
+        int op = "query".equals(methodName) ? 0
+                : "insert".equals(methodName) || "update".equals(methodName)
+                        || "delete".equals(methodName)
+                        || "bulkInsert".equals(methodName) ? 1
+                : "call".equals(methodName) ? 2 : -1;
+        if (op < 0 || args == null) return -1;
+        for (Object a : args) {
+            // Uri authority is authoritative; a bare String
+            // only counts for call() (authority parameter),
+            // otherwise the calling package would match.
+            String s = a instanceof android.net.Uri
+                    ? ((android.net.Uri) a).getAuthority()
+                    : op == 2 && a instanceof String ? (String) a : null;
+            if (s != null && (s.contains("gservices")
+                    || s.contains("com.google.android.gsf")))
+                return op;
+        }
+        return -1;
+    }
+
+    private static int keyCategoryOf(String s) {
+        if (s == null) return 4;
+        String v = s.toLowerCase(java.util.Locale.US);
+        if (v.contains("android_id")) return 0;
+        if (v.contains("security_token")) return 1;
+        if (v.contains("checkin_enabled")) return 2;
+        if (v.contains("checkin")) return 3;
+        return 4;
+    }
+
+    private static int gservicesKeyCategory(Object[] args) {
+        int best = 4;
+        if (args == null) return best;
+        for (Object a : args) {
+            if (a instanceof android.net.Uri) {
+                best = Math.min(best, keyCategoryOf(
+                        ((android.net.Uri) a).getPath()));
+            } else if (a instanceof String) {
+                best = Math.min(best, keyCategoryOf((String) a));
+            } else if (a instanceof String[]) {
+                for (String s : (String[]) a)
+                    best = Math.min(best, keyCategoryOf(s));
+            } else if (a instanceof android.content.ContentValues) {
+                for (String k : ((android.content.ContentValues) a)
+                        .keySet())
+                    best = Math.min(best, keyCategoryOf(k));
+            } else if (a instanceof android.content.ContentValues[]) {
+                for (android.content.ContentValues cv
+                        : (android.content.ContentValues[]) a)
+                    if (cv != null)
+                        for (String k : cv.keySet())
+                            best = Math.min(best, keyCategoryOf(k));
+            } else if (a instanceof Bundle) {
+                Bundle b = (Bundle) a;
+                for (String k : b.keySet()) {
+                    best = Math.min(best, keyCategoryOf(k));
+                    Object v = null;
+                    try { v = b.get(k); } catch (RuntimeException ignored) { }
+                    if (v instanceof String)
+                        best = Math.min(best, keyCategoryOf((String) v));
+                    else if (v instanceof String[])
+                        for (String s : (String[]) v)
+                            best = Math.min(best, keyCategoryOf(s));
+                }
+            }
+            if (best == 0) return 0;
+        }
+        return best;
+    }
+
     private Object getSafeDefaultValue(String methodName) {
         switch (methodName) {
             case "query":

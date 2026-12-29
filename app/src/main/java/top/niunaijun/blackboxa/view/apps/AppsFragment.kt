@@ -35,7 +35,13 @@ import kotlin.math.abs
 
 class AppsFragment : Fragment() {
 
+    // 1.4.3: arguments carry the real id from newInstance;
+    // the backing field is only set in onCreate, so unvisited
+    // ViewPager2 pages read 0 and the Spaces switcher showed
+    // Remark0's name for every unvisited profile. Read through
+    // arguments first so identity never depends on lazy creation.
     var userID: Int = 0
+        get() = arguments?.getInt("userID", field) ?: field
 
     private lateinit var viewModel: AppsViewModel
 
