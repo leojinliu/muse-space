@@ -1750,13 +1750,31 @@ public final class NotificationChecks {
                             // it even with fewer candidates.
                             boolean existingTruncated =
                                     existing.contains("... truncated");
+                            // A report carrying method-scan
+                            // results replaces one without,
+                            // whatever the class counts: the
+                            // old count was duplicate-inflated
+                            // and method hits must not be
+                            // discarded with it.
+                            boolean methodUpgrade =
+                                    text.contains("method_scan")
+                                    && !existing.contains("method_scan");
                             if (existingCount > newCount
+                                    && !methodUpgrade
                                     && !(existingTruncated
                                         && text.contains("complete=1")))
                                 return;
+                            // Equal counts lose no names;
+                            // a new report carrying coverage
+                            // stats replaces one without.
+                            boolean statsUpgrade =
+                                    text.contains("dex=")
+                                    && !existing.contains("dex=");
                             if (existingCount == newCount
                                     && existing.contains("complete=1")
-                                    && !text.contains("complete=1"))
+                                    && !text.contains("complete=1")
+                                    && !statsUpgrade
+                                    && !methodUpgrade)
                                 return;
                         }
                         AtomicFile store = new AtomicFile(

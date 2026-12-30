@@ -156,7 +156,7 @@ class BlackBoxLoader {
             presenceScanDone = true
             val scanReason = reason
             val thread = Thread({
-                scanPresenceAsync(loader, userId, scanReason)
+                scanPresenceAsync(loader, userId, scanReason, application)
             }, "musespace-presence-scan")
             thread.isDaemon = true
             thread.start()
@@ -170,7 +170,8 @@ class BlackBoxLoader {
     }
 
     private fun scanPresenceAsync(
-        loader: ClassLoader, userId: Int, initialReason: Int
+        loader: ClassLoader, userId: Int, initialReason: Int,
+        application: Application
     ) {
         var reason = initialReason
         try {
@@ -203,10 +204,29 @@ class BlackBoxLoader {
                     }
                 }
             }
+            // 1.5.2: widen beyond class names -- parse
+            // dex method tables for Presence method names
+            // and their defining classes. The aura
+            // lifecycle/presence class list is complete
+            // (6 unique; 24 was duplicate counting) and
+            // holds no entry, so the entry class name
+            // either lacks those words or is obfuscated.
+            // If the method name survived, this finds it
+            // directly; if not, zero strong hits is the
+            // evidence that it was obfuscated too.
+            val sources = ArrayList<String>()
+            try {
+                val info = application.applicationInfo
+                info.sourceDir?.let { sources.add(it) }
+                info.splitSourceDirs?.let { sources.addAll(it) }
+            } catch (t: Throwable) { }
+            sources.addAll(scan.dexNames)
+            val (methodSection, strongClasses) =
+                scanDexMethods(sources)
             NotificationChecks.recordPresenceCandidates(
                 presenceCandidateReport(
                     if (initialReason == 0) "cnf" else "loaded",
-                    loaded, loadFail, scan))
+                    loaded, loadFail, scan, methodSection))
             for ((_, c) in loaded) {
                 if (c == null) continue
                 val r = tryPresenceOn(c)
@@ -214,6 +234,19 @@ class BlackBoxLoader {
                     presenceAppliedUsers.add(userId)
                     NotificationChecks.probePresence(0)
                     Log.i(TAG, "Enabled background presence surface (scan) for Muse in Space $userId")
+                    return
+                }
+                if (r != 0 && r != 1) reason = r
+            }
+            for (name in strongClasses) {
+                val c = try {
+                    loader.loadClass(name)
+                } catch (t: Throwable) { null } ?: continue
+                val r = tryPresenceOn(c)
+                if (r == -1) {
+                    presenceAppliedUsers.add(userId)
+                    NotificationChecks.probePresence(0)
+                    Log.i(TAG, "Enabled background presence surface (method scan) for Muse in Space $userId")
                     return
                 }
                 if (r != 0 && r != 1) reason = r
@@ -312,7 +345,9 @@ class BlackBoxLoader {
         val capped: Boolean,
         val loaders: Int,
         val noPathList: Int,
-        val dexErrors: Int
+        val dexNull: Int,
+        val dexErrors: Int,
+        val dexNames: List<String>
     ) {
         val complete: Boolean
             get() = !deadlineHit && !capped && dexErrors == 0 &&
@@ -324,6 +359,7 @@ class BlackBoxLoader {
             " capped=" + (if (capped) 1 else 0) +
             " loaders=" + loaders +
             " no_pathlist=" + noPathList +
+            " dex_null=" + dexNull +
             " dex_err=" + dexErrors
     }
 
@@ -335,6 +371,7 @@ class BlackBoxLoader {
         var capped = false
         var loaders = 0
         var noPathList = 0
+        var dexNull = 0
         var dexErrors = 0
         val deadline = System.currentTimeMillis() + 60000
         // Phase 1: collect every dex file up front so
@@ -378,16 +415,24 @@ class BlackBoxLoader {
                         for (el in elements) {
                             if (el == null) continue
                             val dexField = findField(el.javaClass, "dexFile")
+                            var dexReadFailed = false
                             val dex = try {
                                 dexField?.let {
                                     it.isAccessible = true
                                     it.get(el) as? dalvik.system.DexFile
                                 }
                             } catch (t: Throwable) {
-                                dexErrors++
+                                dexReadFailed = true
                                 null
                             }
-                            if (dex == null) dexErrors++
+                            // Resource-only elements have a
+                            // null dexFile by design; that is
+                            // not an error and must not block
+                            // complete=1 (1.5.1 miscounted
+                            // these and the new report never
+                            // replaced the old one).
+                            if (dexReadFailed) dexErrors++
+                            else if (dex == null) dexNull++
                             else dexFiles.add(dex)
                         }
                     }
@@ -416,9 +461,16 @@ class BlackBoxLoader {
                     entries++
                     val name = names.nextElement()
                     val low = name.lowercase()
-                    if (low.contains("aura") &&
-                        (low.contains("lifecycle") ||
-                            low.contains("presence")) &&
+                    // 1.5.2 widened: lifecycle/presence
+                    // in any package, or aura surface/
+                    // visibility/foreground/background.
+                    if (((low.contains("lifecycle") ||
+                            low.contains("presence")) ||
+                        (low.contains("aura") &&
+                            (low.contains("surface") ||
+                                low.contains("visibility") ||
+                                low.contains("foreground") ||
+                                low.contains("background")))) &&
                         !name.contains("$")) {
                         found.add(name)
                         if (found.size >= 120) {
@@ -436,7 +488,10 @@ class BlackBoxLoader {
         }
         return PresenceScan(found.toList(), dexFiles.size,
             dexScanned, entries, deadlineHit, capped,
-            loaders, noPathList, dexErrors)
+            loaders, noPathList, dexNull, dexErrors,
+            dexFiles.mapNotNull {
+                try { it.name } catch (t: Throwable) { null }
+            })
     }
 
     // 1.4.9/1.5.0: candidate report for diagnostics. Ranked,
@@ -452,7 +507,8 @@ class BlackBoxLoader {
         originalState: String,
         loaded: List<Pair<String, Class<*>?>>,
         loadFail: Map<String, String>,
-        scan: PresenceScan
+        scan: PresenceScan,
+        methodSection: String
     ): String {
         // 1.5.0: the 1.4.9 report could reach 60k chars
         // and pushed the whole diagnostic export over
@@ -502,7 +558,7 @@ class BlackBoxLoader {
         // the display/export caps downstream.
         fun utf8(text: String) =
             text.toByteArray(Charsets.UTF_8).size
-        var reserve = 900
+        var reserve = 900 + utf8(methodSection)
         for (entry in entries) reserve += utf8(entry.name) + 1
         val detailBudget = maxOf(0, 23500 - reserve)
         var used = 0
@@ -522,13 +578,244 @@ class BlackBoxLoader {
                 .append(" (names only):\n")
             for (name in omitted) body.append(name).append('\n')
         }
-        return "scan=aura+(lifecycle|presence) inner excluded " +
+        body.append(methodSection)
+        return "scan=(lifecycle|presence)|aura+(surface|visibility|foreground|background) inner excluded " +
             scan.stats() +
             " candidates=" + loaded.size +
             " complete=" + complete +
             " budgeted=1 details_omitted=" + omitted.size +
             " original=" + PRESENCE_CLASS + ":" + originalState +
             "\n" + body.toString()
+    }
+
+    // 1.5.2 dex method-table scan. Parses classes*.dex
+    // from the guest APK/splits (and DexFile names) and
+    // collects methods whose name contains "Presence",
+    // strong when it also contains "Visible". Returns
+    // the report section (byte-capped, strong first)
+    // and the strong defining class names to try.
+    // Bounds-checked throughout; a malformed dex counts
+    // as an error, never a crash. Names/signatures only.
+    private data class DexMethodHit(
+        val clazz: String, val name: String,
+        val sig: String, val strong: Boolean
+    )
+
+    private fun scanDexMethods(
+        sources: List<String>
+    ): Pair<String, List<String>> {
+        val hits = LinkedHashMap<String, DexMethodHit>()
+        var sourcesOk = 0
+        var dexParsed = 0
+        var methodsTotal = 0L
+        var errors = 0
+        var methodDeadlineHit = false
+        val deadline = System.currentTimeMillis() + 60000
+        val unique = sources.distinct()
+        for (source in unique) {
+            if (System.currentTimeMillis() >= deadline) {
+                methodDeadlineHit = true
+                break
+            }
+            try {
+                var file = File(source)
+                if (!file.isFile && source.contains(":")) {
+                    val prefix = source.substringBeforeLast(":")
+                    if (File(prefix).isFile) file = File(prefix)
+                }
+                if (!file.isFile) { errors++; continue }
+                var parsedHere = 0
+                if (file.name.endsWith(".dex")) {
+                    if (file.length() > 67108864L) {
+                        errors++
+                    } else {
+                        val (count, truncated) = parseDexBytes(
+                            file.readBytes(), hits, deadline)
+                        methodsTotal += count
+                        if (truncated) methodDeadlineHit = true
+                        parsedHere++
+                    }
+                } else {
+                    java.util.zip.ZipFile(file).use { zip ->
+                        val entries = zip.entries()
+                        while (entries.hasMoreElements()) {
+                            if (System.currentTimeMillis() >= deadline) {
+                                methodDeadlineHit = true
+                                break
+                            }
+                            val entry = entries.nextElement()
+                            if (!entry.name.matches(
+                                    Regex("classes\\d*\\.dex"))) continue
+                            if (entry.size > 67108864L) { errors++; continue }
+                            val bytes = zip.getInputStream(entry)
+                                .use { input ->
+                                    val buf = java.io.ByteArrayOutputStream()
+                                    val chunk = ByteArray(65536)
+                                    var total = 0L
+                                    while (true) {
+                                        val r = input.read(chunk)
+                                        if (r < 0) break
+                                        total += r
+                                        if (total > 67108864L) break
+                                        buf.write(chunk, 0, r)
+                                    }
+                                    if (total > 67108864L) null
+                                    else buf.toByteArray()
+                                }
+                            if (bytes == null) { errors++; continue }
+                            val (count, truncated) =
+                                parseDexBytes(bytes, hits, deadline)
+                            methodsTotal += count
+                            if (truncated) methodDeadlineHit = true
+                            parsedHere++
+                        }
+                    }
+                }
+                if (parsedHere > 0) {
+                    sourcesOk++
+                    dexParsed += parsedHere
+                } else errors++
+            } catch (t: Throwable) {
+                errors++
+            }
+        }
+        // Exclude our own classes: parent loaders can
+        // surface the host dex, whose probePresence*
+        // methods are noise here.
+        val sorted = hits.values
+            .filter { !it.clazz.startsWith("Ltop/niunaijun/") }
+            .sortedWith(
+            compareByDescending<DexMethodHit> { it.strong }
+                .thenBy { it.clazz }.thenBy { it.name })
+        val strong = sorted.filter { it.strong }
+        val sb = StringBuilder()
+        sb.append("method_scan sources=").append(sourcesOk)
+            .append("/").append(unique.size)
+            .append(" dex_parsed=").append(dexParsed)
+            .append(" methods=").append(methodsTotal)
+            .append(" presence_methods=").append(sorted.size)
+            .append(" strong=").append(strong.size)
+            .append(" errors=").append(errors)
+            .append(" deadline_hit=")
+            .append(if (methodDeadlineHit) 1 else 0)
+            .append("\n")
+        var omitted = 0
+        var sectionBytes = sb.toString()
+            .toByteArray(Charsets.UTF_8).size
+        for (hit in sorted) {
+            val line = "method " + hit.clazz + " " +
+                hit.name + hit.sig +
+                (if (hit.strong) " strong" else "") + "\n"
+            val lineBytes = line.toByteArray(Charsets.UTF_8).size
+            if (sectionBytes + lineBytes > 6000) {
+                omitted++
+                continue
+            }
+            sb.append(line)
+            sectionBytes += lineBytes
+        }
+        if (omitted > 0) {
+            sb.append("method lines omitted=").append(omitted)
+                .append("\n")
+        }
+        val strongClasses = strong.map {
+            it.clazz.removePrefix("L").removeSuffix(";")
+                .replace('/', '.')
+        }.distinct()
+        return sb.toString() to strongClasses
+    }
+
+    // Returns method_id count scanned and whether the
+    // deadline truncated the loop; throws on malformed
+    // dex.
+    private fun parseDexBytes(
+        b: ByteArray,
+        hits: MutableMap<String, DexMethodHit>,
+        deadline: Long
+    ): Pair<Long, Boolean> {
+        require(b.size > 112)
+        require(b[0] == 'd'.code.toByte() &&
+            b[1] == 'e'.code.toByte() &&
+            b[2] == 'x'.code.toByte())
+        fun u16(off: Int): Int {
+            require(off >= 0 && off + 2 <= b.size)
+            return (b[off].toInt() and 0xff) or
+                ((b[off + 1].toInt() and 0xff) shl 8)
+        }
+        fun u32(off: Int): Long {
+            require(off >= 0 && off + 4 <= b.size)
+            return (b[off].toLong() and 0xff) or
+                ((b[off + 1].toLong() and 0xff) shl 8) or
+                ((b[off + 2].toLong() and 0xff) shl 16) or
+                ((b[off + 3].toLong() and 0xff) shl 24)
+        }
+        val stringIdsSize = u32(56)
+        val stringIdsOff = u32(60).toInt()
+        val typeIdsSize = u32(64)
+        val typeIdsOff = u32(68).toInt()
+        val protoIdsSize = u32(72)
+        val protoIdsOff = u32(76).toInt()
+        val methodIdsSize = u32(88)
+        val methodIdsOff = u32(92).toInt()
+        fun stringAt(idx: Long): String {
+            require(idx in 0 until stringIdsSize)
+            var off = u32(stringIdsOff + (idx * 4).toInt()).toInt()
+            // skip uleb128 utf16 length
+            while (true) {
+                require(off < b.size)
+                val v = b[off++].toInt() and 0xff
+                if (v and 0x80 == 0) break
+            }
+            var end = off
+            while (end < b.size && b[end] != 0.toByte()) end++
+            require(end < b.size)
+            return String(b, off, end - off, Charsets.UTF_8)
+        }
+        fun typeAt(idx: Long): String {
+            require(idx in 0 until typeIdsSize)
+            return stringAt(u32(typeIdsOff + (idx * 4).toInt()))
+        }
+        var i = 0L
+        var truncated = false
+        while (i < methodIdsSize) {
+            if (i % 8192L == 0L && i > 0 &&
+                System.currentTimeMillis() >= deadline) {
+                truncated = true
+                break
+            }
+            val off = methodIdsOff + (i * 8).toInt()
+            val classIdx = u16(off).toLong()
+            val protoIdx = u16(off + 2).toLong()
+            val nameIdx = u32(off + 4)
+            val name = stringAt(nameIdx)
+            if (name.contains("Presence")) {
+                require(protoIdx in 0 until protoIdsSize)
+                val protoOff = protoIdsOff + (protoIdx * 12).toInt()
+                val returnType = typeAt(u32(protoOff + 4))
+                val paramsOff = u32(protoOff + 8).toInt()
+                val params = ArrayList<String>()
+                if (paramsOff != 0) {
+                    val count = u32(paramsOff).toInt()
+                    require(count >= 0)
+                    val shown = minOf(count, 64)
+                    for (j in 0 until shown) {
+                        params.add(typeAt(
+                            u16(paramsOff + 4 + j * 2).toLong()))
+                    }
+                    if (count > shown) {
+                        params.add("+" + (count - shown) + "more")
+                    }
+                }
+                val clazz = typeAt(classIdx)
+                val sig = "(" + params.joinToString(",") +
+                    ")" + returnType
+                val hit = DexMethodHit(clazz, name, sig,
+                    name.contains("Visible"))
+                hits[clazz + " " + name + sig] = hit
+            }
+            i++
+        }
+        return i to truncated
     }
 
     private fun describePresenceCandidate(clazz: Class<*>): Pair<String, Int> {
