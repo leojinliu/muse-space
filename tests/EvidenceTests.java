@@ -60,6 +60,28 @@ public final class EvidenceTests {
             NotificationChecks.WRITER.submit(() -> {}).get();
             assert java.nio.file.Files.readString(file).equals(complete);
         }
+        // 1.6.0 independently upgrades reports with both older markers.
+        String engineMarker = "caller_xref engine_a0a_v1 hits=1 dropped=0 deadline_hit=";
+        for (int oldCount : new int[]{6, 24}) {
+            for (boolean deadline : new boolean[]{false, true}) {
+                String old = candidateReport(oldCount, true, false, true) + callerMarker + "0\n";
+                String next = candidateReport(6, false, deadline, true)
+                        + engineMarker + (deadline ? 1 : 0) + "\n" + callerMarker + "0\n";
+                java.nio.file.Files.writeString(file, old);
+                NotificationChecks.recordPresenceCandidates(next);
+                NotificationChecks.WRITER.submit(() -> {}).get();
+                assert java.nio.file.Files.readString(file).equals(next);
+            }
+        }
+        complete += engineMarker + "0\n";
+        java.nio.file.Files.writeString(file, complete);
+        for (String partial : new String[]{candidateReport(6, false, true, true) + callerMarker + "1\n",
+                candidateReport(6, true, false, true) + callerMarker + "0\n",
+                candidateReport(24, false, false, true) + callerMarker + "0\n"}) {
+            NotificationChecks.recordPresenceCandidates(partial + engineMarker + "1\n");
+            NotificationChecks.WRITER.submit(() -> {}).get();
+            assert java.nio.file.Files.readString(file).equals(complete);
+        }
         var utf8 = java.nio.charset.StandardCharsets.UTF_8;
         String tail = "class X.4ue final_candidate_tail\n";
         int room = NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES
@@ -91,7 +113,7 @@ public final class EvidenceTests {
         assert exported.contains("candidate report truncated for export");
         assert exported.contains("complete=0");
         java.nio.file.Files.delete(file);
-        System.out.println("PASS 1.5.8/1.5.9 candidate retention upgrades and UTF-8 storage/export budgets");
+        System.out.println("PASS 1.5.8/1.5.9/1.6.0 candidate retention upgrades and UTF-8 storage/export budgets");
     }
     static void run() throws Exception {
         candidateRetention();

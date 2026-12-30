@@ -222,10 +222,11 @@ class BlackBoxLoader {
             } catch (t: Throwable) { }
             sources.addAll(scan.dexNames)
             val xrefCandidates = mutableListOf<XrefCandidate>()
+            val methodDumps = LinkedHashMap<String, GatewayMethodDump>()
             val (methodSection, stringSection, strongClasses) =
-                scanDexMethods(sources, xrefCandidates)
+                scanDexMethods(sources, xrefCandidates, methodDumps)
             val describeSection = describeXrefClasses(
-                loader, xrefCandidates)
+                loader, xrefCandidates, methodDumps[stateClinitTarget])
             NotificationChecks.recordPresenceCandidates(
                 presenceCandidateReport(
                     if (initialReason == 0) "cnf" else "loaded",
@@ -625,7 +626,7 @@ class BlackBoxLoader {
             text.toByteArray(Charsets.UTF_8).size
         var reserve = 900 + utf8(methodSection)
         for (entry in entries) reserve += utf8(entry.name) + 1
-        // 1.5.9: seven section caps total 56k within the shared 60k guard.
+        // 1.6.0: seven section caps still total 56k within the shared 60k guard.
         // method/string/package=4k each, xref=6k, dump/caller=9k each, describe=20k.
         // Keep at most 14k of legacy reflection details; reserve names first.
         val detailBudget = maxOf(0, minOf(14000,
@@ -708,6 +709,12 @@ class BlackBoxLoader {
     private val engineDumpClass =
         "Lcom/facebook/aura/gateway/connection/ConnectionEngine;"
     private val engineDumpNames = linkedSetOf("A02", "A09")
+    // 1.6.0: established by the LifecycleChanged constructor callers in 1.5.9.
+    // Match the exact descriptor for both the body and reverse invoke xrefs.
+    private val engineA0ASignature = "A0A()V"
+    private val engineA0ATarget = engineDumpClass + "." + engineA0ASignature
+    private val lifecycleStateClass = "LX/6yp;"
+    private val stateClinitTarget = lifecycleStateClass + ".<clinit>()V"
     private val lifecycleEventClasses = linkedSetOf(
         "Lcom/facebook/aura/gateway/connection/ConnectionEvent\$LifecycleChanged;",
         "Lcom/facebook/aura/gateway/connection/ConnectionEvent\$PauseRequested;",
@@ -717,17 +724,25 @@ class BlackBoxLoader {
         val access: Int,
         val constructors: List<String>,
         val invokes: List<String>,
-        val invokesDropped: Int
+        val invokesDropped: Int,
+        val engineA0A: Boolean = false
     )
     // Separate from XrefCandidate: diagnostic callers must never enter tries.
     private class CallerXrefScan {
         val callers = LinkedHashMap<String, CallerXref>()
         val seen = HashSet<String>()
         var dropped = 0L
+        // Independent caps: constructor noise cannot evict A0A callers.
+        val engineCallers = LinkedHashMap<String, CallerXref>()
+        val engineSeen = HashSet<String>()
+        var engineDropped = 0L
     }
 
     private fun describeCallerXrefs(scan: CallerXrefScan, deadlineHit: Boolean): String {
-        val sb = StringBuilder("caller_xref lifecycle_constructors_v1 hits=")
+        val sb = StringBuilder("caller_xref engine_a0a_v1 hits=")
+            .append(scan.engineCallers.size).append(" dropped=").append(scan.engineDropped)
+            .append(" deadline_hit=").append(if (deadlineHit) 1 else 0).append("\n")
+            .append("caller_xref lifecycle_constructors_v1 hits=")
             .append(scan.callers.size).append(" dropped=").append(scan.dropped)
             .append(" deadline_hit=").append(if (deadlineHit) 1 else 0).append("\n")
         var bytes = sb.toString().toByteArray(Charsets.UTF_8).size
@@ -737,16 +752,21 @@ class BlackBoxLoader {
             sb.append(line); bytes += lb
             return true
         }
+        addLine("target " + engineA0ATarget + "\n", 6000)
         for (target in lifecycleEventClasses) addLine("target " + target + ".<init>\n", 6000)
+        val ordered = LinkedHashMap(scan.engineCallers)
+        for ((key, caller) in scan.callers) {
+            if (!ordered.containsKey(key)) ordered[key] = caller
+        }
         val shown = LinkedHashMap<Int, CallerXref>()
         var callersOmitted = 0
         var invokesOmitted = 0
         // Headers first, reserving ~3k for round-robin invoke rows. Every row
         // names its caller index, even when another caller intervenes.
-        for ((index, entry) in scan.callers.entries.withIndex()) {
+        for ((index, entry) in ordered.entries.withIndex()) {
             val caller = entry.value
             val line = "caller[" + index + "] " + entry.key +
-                " access=" + caller.access + " constructors=" +
+                " access=" + caller.access + " engine_a0a=" + caller.engineA0A + " constructors=" +
                 caller.constructors.joinToString(",") +
                 " invokes=" + caller.invokes.size +
                 " invokes_dropped=" + caller.invokesDropped + "\n"
@@ -774,20 +794,22 @@ class BlackBoxLoader {
     ): String {
         val sb = StringBuilder("method_dump gateway_entry_v1 class=")
             .append(gatewayDumpClass)
-            .append(" targets=").append(gatewayDumpSignatures.size + engineDumpNames.size)
-            .append(" found=").append(dumps.size)
+            .append(" targets=").append(1 + gatewayDumpSignatures.size + engineDumpNames.size)
+            .append(" found=").append(dumps.keys.count { it != stateClinitTarget })
             .append(" deadline_hit=").append(if (deadlineHit) 1 else 0)
             .append("\n")
         var bytes = sb.toString().toByteArray(Charsets.UTF_8).size
-        val signatures = gatewayDumpSignatures.keys.toMutableList()
+        val signatures = mutableListOf(engineA0ATarget)
+        signatures.addAll(gatewayDumpSignatures.keys)
         for (name in engineDumpNames) {
             val prefix = engineDumpClass + "." + name + "("
             val matches = dumps.keys.filter { it.startsWith(prefix) }.sorted()
             if (matches.isEmpty()) signatures.add(prefix + "*)")
             else signatures.addAll(matches)
         }
-        // Fair shares include engine overloads; interleave strings/invokes.
-        val perMethod = (9000 - bytes - 128) / signatures.size
+        // Reserve 3k for A0A; share the remaining bytes among older targets.
+        // Interleave strings/invokes so both survive a method's byte cap.
+        val perMethod = (9000 - bytes - 128 - 3000) / (signatures.size - 1)
         var omitted = 0
         for (signature in signatures) {
             val dump = dumps[signature]
@@ -799,11 +821,12 @@ class BlackBoxLoader {
             sb.append(header)
             bytes += headerBytes
             var methodBytes = headerBytes
+            val methodBudget = if (signature == engineA0ATarget) 3000 else perMethod
             var methodOmitted = 0
             if (dump == null) continue
             fun addLine(line: String) {
                 val lb = line.toByteArray(Charsets.UTF_8).size
-                if (methodBytes + lb > perMethod - 64 ||
+                if (methodBytes + lb > methodBudget - 64 ||
                     bytes + lb > 9000 - 128) {
                     methodOmitted++; omitted++; return
                 }
@@ -836,12 +859,14 @@ class BlackBoxLoader {
     // initialization, field values or guest invocation.
     private fun describeXrefClasses(
         loader: ClassLoader,
-        xrefCandidates: List<XrefCandidate>
+        xrefCandidates: List<XrefCandidate>,
+        stateClinit: GatewayMethodDump?
     ): String {
-        // Put explicit clues before xref/parameter noise
-        // so they get first use of the byte cap. Each class gets at
-        // most 2000 bytes, so all nine explicit clues fit within 20k.
+        // 1.6.0: state metadata/literals first, then the coroutine caller.
+        // 4k + 1k + nine 1.5k shares = 18.5k, within the 20k section cap.
         val names = linkedSetOf(
+            "X.6yp",
+            "X.7Sj",
             "com.facebook.aura.gateway.connection.ConnectionEvent\$LifecycleChanged",
             "com.facebook.aura.gateway.connection.ConnectionEvent\$PauseRequested",
             "com.facebook.aura.gateway.connection.ConnectionEvent\$PauseDetected",
@@ -869,12 +894,13 @@ class BlackBoxLoader {
             Charsets.UTF_8).size
         var omitted = 0
         var classBytes = 0
+        var classBudget = 1500
         var classOmitted = 0
         fun addLine(line: String): Boolean {
             val lb = line.toByteArray(Charsets.UTF_8).size
             // Reserve footer space globally and for each class.
             if (bytes + lb > 20000 - 128 ||
-                classBytes + lb > 2000 - 128) {
+                classBytes + lb > classBudget - 128) {
                 omitted++; classOmitted++; return false
             }
             sb.append(line)
@@ -884,6 +910,11 @@ class BlackBoxLoader {
         }
         for (name in names) {
             classBytes = 0
+            classBudget = when (name) {
+                "X.6yp" -> 4000
+                "X.7Sj" -> 1000
+                else -> 1500
+            }
             classOmitted = 0
             val clazz = try {
                 loader.loadClass(name)
@@ -896,20 +927,42 @@ class BlackBoxLoader {
                 }
                 addLine("class " + name + " load_fail " +
                     category + "\n")
-                continue
+                null
             }
-            if (!addLine("class " + name + " super=" +
-                (clazz.superclass?.name ?: "none") + "\n")) continue
+            if (clazz != null && !addLine("class " + name + " super=" +
+                (clazz.superclass?.name ?: "none") + " enum=" + clazz.isEnum +
+                " access=" + clazz.modifiers + "\n")) continue
+            if (name == "X.6yp") {
+                addLine("  clinit " + stateClinitTarget + if (stateClinit == null) {
+                    " missing\n"
+                } else " access=" + stateClinit.access + "\n")
+                // Literals are from DEX code, never enumConstants/field reads.
+                var literalBytes = 0
+                if (stateClinit != null) for (value in stateClinit.strings) {
+                    val line = "  clinit const-string " + value + "\n"
+                    val lb = line.toByteArray(Charsets.UTF_8).size
+                    // Leave room for static fields even with many long literals.
+                    if (literalBytes + lb > 1500) { omitted++; classOmitted++; continue }
+                    if (addLine(line)) literalBytes += lb
+                }
+            }
+            if (clazz == null) continue
             try {
-                val fields = clazz.declaredFields.sortedBy { it.name }
-                for (f in fields.take(12)) {
+                // State static fields first, including enum/sealed singletons;
+                // metadata only, regardless of whether Kotlin kept its metadata.
+                val fields = clazz.declaredFields.sortedWith(
+                    compareByDescending<java.lang.reflect.Field> {
+                        name == "X.6yp" && java.lang.reflect.Modifier.isStatic(it.modifiers)
+                    }.thenBy { it.name })
+                val shownFields = if (name == "X.6yp") fields.take(24) else fields.take(12)
+                for (f in shownFields) {
                     addLine("  field " + f.name + ":" +
                         f.type.name + " static=" +
                         java.lang.reflect.Modifier
                             .isStatic(f.modifiers) + "\n")
                 }
-                if (fields.size > 12) addLine("  fields omitted=" +
-                    (fields.size - 12) + "\n")
+                if (fields.size > shownFields.size) addLine("  fields omitted=" +
+                    (fields.size - shownFields.size) + "\n")
             } catch (t: Throwable) {
                 addLine("  fields_fail " +
                     t.javaClass.simpleName + "\n")
@@ -957,13 +1010,13 @@ class BlackBoxLoader {
 
     private fun scanDexMethods(
         sources: List<String>,
-        xrefCandidates: MutableList<XrefCandidate>
+        xrefCandidates: MutableList<XrefCandidate>,
+        methodDumps: MutableMap<String, GatewayMethodDump>
     ): Triple<String, String, List<String>> {
         xrefDropped[0] = 0
         packageClasses.clear()
         val hits = LinkedHashMap<String, DexMethodHit>()
         val stringHits = LinkedHashSet<String>()
-        val methodDumps = LinkedHashMap<String, GatewayMethodDump>()
         val callerXrefs = CallerXrefScan()
         val stringCounters = LongArray(3) // total, matches, dropped
         var sourcesOk = 0
@@ -1293,6 +1346,7 @@ class BlackBoxLoader {
         // Method IDs are local to each DEX. Only actual constructor invokes
         // count; new-instance/type references or same-named methods do not.
         val lifecycleConstructors = HashSet<Long>()
+        val engineA0ARefs = HashSet<Long>()
         var i = 0L
         var truncated = false
         while (i < methodIdsSize) {
@@ -1308,6 +1362,10 @@ class BlackBoxLoader {
             val name = stringAt(nameIdx)
             if (name == "<init>" && typeAt(classIdx) in lifecycleEventClasses) {
                 lifecycleConstructors.add(i)
+            }
+            if (name == "A0A" && typeAt(classIdx) == engineDumpClass &&
+                methodSignature(i) == engineA0ASignature) {
+                engineA0ARefs.add(i)
             }
             if (name.contains("Presence")) {
                 require(protoIdx in 0 until protoIdsSize)
@@ -1468,8 +1526,14 @@ class BlackBoxLoader {
                 val clazz = typeAt(u16(base).toLong())
                 if (clazz == engineDumpClass) {
                     val name = stringAt(u32(base + 4))
-                    return if (name in engineDumpNames)
+                    return if (name in engineDumpNames ||
+                        methodSignature(methodIdx) == engineA0ASignature)
                         clazz + "." + methodSignature(methodIdx) else null
+                }
+                if (clazz == lifecycleStateClass) {
+                    return stateClinitTarget.takeIf {
+                        methodSignature(methodIdx) == "<clinit>()V" && (access and 8L) != 0L
+                    }
                 }
                 if (clazz != gatewayDumpClass) return null
                 val signature = methodSignature(methodIdx)
@@ -1501,11 +1565,12 @@ class BlackBoxLoader {
                     }
                 }
                 val dumpClass = typeAt(classIdx) == gatewayDumpClass ||
-                    typeAt(classIdx) == engineDumpClass
-                // Constructor callers must be found even without xref strings
-                // and outside the two targeted dump classes.
+                    typeAt(classIdx) == engineDumpClass ||
+                    typeAt(classIdx) == lifecycleStateClass
+                // Invoke callers must be found even without xref strings
+                // and outside the targeted dump classes.
                 if (dataOff == 0 || (targetIdx.isEmpty() && !dumpClass &&
-                        lifecycleConstructors.isEmpty())) continue
+                        lifecycleConstructors.isEmpty() && engineA0ARefs.isEmpty())) continue
                 require(dataOff < b.size)
                 var off = dataOff
                 val (staticFields, o1) = uleb(off); off = o1
@@ -1549,6 +1614,10 @@ class BlackBoxLoader {
                         val callerInvokes = ArrayList<String>()
                         val callerInvokeSeen = HashSet<String>()
                         var callerInvokesDropped = 0
+                        var callsEngineA0A = false
+                        val engineInvokes = ArrayList<String>()
+                        val engineInvokeSeen = HashSet<Long>()
+                        var engineInvokesDropped = 0
                         while (p + 2 <= end) {
                             val unit = (b[p].toInt() and 0xff) or
                                 ((b[p + 1].toInt() and 0xff) shl 8)
@@ -1597,6 +1666,8 @@ class BlackBoxLoader {
                                         u16(rBase).toLong())
                                     val rName = stringAt(
                                         u32(rBase + 4))
+                                    // Detect the target even after the invoke-detail caps.
+                                    if (refIdx in engineA0ARefs) callsEngineA0A = true
                                     if (refIdx in lifecycleConstructors) {
                                         pendingConstructors.add(rClass.substringAfter('$')
                                             .removeSuffix(";"))
@@ -1605,6 +1676,12 @@ class BlackBoxLoader {
                                             "Ljava/") &&
                                         !rClass.startsWith(
                                             "Lkotlin/")) {
+                                        if (engineA0ARefs.isNotEmpty() && refIdx !in engineA0ARefs &&
+                                            engineInvokeSeen.add(refIdx)) {
+                                            if (engineInvokes.size < 20) {
+                                                engineInvokes.add(rClass + "." + methodSignature(refIdx))
+                                            } else engineInvokesDropped++
+                                        }
                                         val invoke = rClass + "." + rName
                                         if (refIdx !in lifecycleConstructors &&
                                             callerInvokeSeen.add(invoke)) {
@@ -1664,6 +1741,19 @@ class BlackBoxLoader {
                                             pendingConstructors.toList(), callerInvokes.toList(),
                                             callerInvokesDropped)
                                     } else callerXrefs.dropped++
+                                }
+                            }
+                        }
+                        if (callsEngineA0A) {
+                            val classDesc = typeAt(classIdx)
+                            if (!classDesc.startsWith("Ltop/niunaijun/")) {
+                                val key = classDesc + "." + methodSignature(methodIdx)
+                                if (callerXrefs.engineSeen.add(key)) {
+                                    if (callerXrefs.engineCallers.size < 60) {
+                                        callerXrefs.engineCallers[key] = CallerXref(access.toInt(),
+                                            pendingConstructors.toList(), engineInvokes.toList(),
+                                            engineInvokesDropped, engineA0A = true)
+                                    } else callerXrefs.engineDropped++
                                 }
                             }
                         }
