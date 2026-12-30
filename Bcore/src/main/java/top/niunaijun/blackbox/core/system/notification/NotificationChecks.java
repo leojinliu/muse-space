@@ -1750,6 +1750,14 @@ public final class NotificationChecks {
                             // it even with fewer candidates.
                             boolean existingTruncated =
                                     existing.contains("... truncated");
+                            // 1.5.7: replace the unfiltered 1.5.6
+                            // package list with connection clues
+                            // and the expanded class descriptions,
+                            // even with fewer candidates or a
+                            // deadline-truncated string/xref scan.
+                            boolean gatewayUpgrade =
+                                    text.contains("filtered=connection+HatchGateway")
+                                    && !existing.contains("filtered=connection+HatchGateway");
                             // A report carrying method-scan
                             // results replaces one without,
                             // whatever the class counts: the
@@ -1766,7 +1774,8 @@ public final class NotificationChecks {
                                     || (text.contains("class_describe")
                                         && !existing.contains("class_describe"))
                                     || (text.contains("package_scan")
-                                        && !existing.contains("package_scan"));
+                                        && !existing.contains("package_scan"))
+                                    || gatewayUpgrade;
                             // A complete string scan is not
                             // replaced by a deadline-truncated
                             // one; a complete new scan replaces
@@ -1777,6 +1786,7 @@ public final class NotificationChecks {
                                     stringScanComplete(text);
                             if (existingStringComplete
                                     && !newStringComplete
+                                    && !gatewayUpgrade
                                     && existing.contains("xref_scan")
                                     && text.contains("string_scan")
                                     && (!text.contains("class_describe")

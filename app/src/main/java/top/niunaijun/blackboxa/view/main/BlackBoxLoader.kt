@@ -679,11 +679,21 @@ class BlackBoxLoader {
     // 1.5.5: describe xref classes (and parameter
     // types) so the presence entry can be identified
     // from fields/methods around the reference point.
+    // 1.5.7: include the keepalive clue classes even if
+    // this scan misses their xrefs. Metadata only; no
+    // initialization, field values or guest invocation.
     private fun describeXrefClasses(
         loader: ClassLoader,
         xrefCandidates: List<XrefCandidate>
     ): String {
-        val names = LinkedHashSet<String>()
+        // Put explicit clues before xref/parameter noise
+        // so they get first use of the existing byte cap.
+        val names = linkedSetOf(
+            "com.facebook.aura.gateway.HatchGatewayConnection",
+            "com.facebook.aura.gateway.HatchGatewayConnection\$GatewayConnectionEngineHost",
+            "X.701",
+            "X.6zu"
+        )
         for (cand in xrefCandidates) {
             names.add(cand.className)
             for (param in cand.params) {
@@ -694,7 +704,6 @@ class BlackBoxLoader {
                 }
             }
         }
-        if (names.isEmpty()) return ""
         val sb = StringBuilder()
         sb.append("class_describe classes=")
             .append(names.size).append("\n")
@@ -711,8 +720,14 @@ class BlackBoxLoader {
             val clazz = try {
                 loader.loadClass(name)
             } catch (t: Throwable) {
+                val category = when (t) {
+                    is ClassNotFoundException -> "cnf"
+                    is NoClassDefFoundError -> "ncdf"
+                    is LinkageError -> "linkage"
+                    else -> "other"
+                }
                 addLine("class " + name + " load_fail " +
-                    t.javaClass.simpleName + "\n")
+                    category + "\n")
                 continue
             }
             addLine("class " + name + " super=" +
@@ -954,7 +969,8 @@ class BlackBoxLoader {
         }
         val psb = StringBuilder()
         psb.append("package_scan gateway_classes=")
-            .append(packageClasses.size).append("\n")
+            .append(packageClasses.size)
+            .append(" filtered=connection+HatchGateway\n")
         var pBytes = psb.toString().toByteArray(
             Charsets.UTF_8).size
         var pOmitted = 0
@@ -1238,8 +1254,13 @@ class BlackBoxLoader {
                 ci++
                 if (packageClasses.size < 200) {
                     val desc = typeAt(classIdx)
+                    // 1.5.7: gateway Json/serializer classes
+                    // exhausted both collection and output
+                    // caps. Collect only connection clues.
                     if (desc.startsWith(
-                            "Lcom/facebook/aura/gateway/")) {
+                            "Lcom/facebook/aura/gateway/connection/") ||
+                        desc.startsWith(
+                            "Lcom/facebook/aura/gateway/HatchGateway")) {
                         packageClasses.add(desc)
                     }
                 }

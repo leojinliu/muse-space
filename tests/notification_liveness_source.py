@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 546' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.5.6"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 547' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.5.7"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.5.6'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.5.7'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -598,7 +598,7 @@ assert 'CC_TRIGGER_SENT=30' in checks
 assert 'cum checkin trigger sent/fail/skip' in checks
 trigger = (base / 'core/system/notification/GmsCheckinTrigger.java').read_text()
 assert 'android.server.checkin.CHECKIN' in trigger
-assert 'checkin-trigger-v156-' in trigger
+assert 'checkin-trigger-v157-' in trigger
 assert 'probeCheckinTriggerResult(0)' in trigger
 loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
 assert 'GmsCheckinTrigger.runOnceAsync()' in loader
@@ -667,7 +667,7 @@ assert 'getComponentInventory(pkg, userId)' in inventory
 assert 'parcel_too_large binder_alive' in inventory
 assert 'probeInventoryParcelTooLarge' in checks
 assert 'CC_COUNT=102' in checks
-assert 'checkin-trigger-v156-' in trigger
+assert 'checkin-trigger-v157-' in trigger
 assert 'COOLDOWN_MS = 30L' in trigger and 'ACTIVITY_MS = 6L' in trigger
 assert 'svcCheckinActivityCount' in trigger and 'svcCheckinActivityCount' in checks
 assert 'probeTriggerSkipReason(true)' in trigger
@@ -713,7 +713,7 @@ print('1.4.4 shadow explicit proxy component check passed')
 assert '".stub_receiver"' in trigger
 assert 'catch (SecurityException e)' in trigger
 assert 'probeSecretCodeFailReason(failReason)' in trigger
-assert 'checkin-trigger-v156-' in trigger
+assert 'checkin-trigger-v157-' in trigger
 assert 'CC_SECRET_FAIL_SECURITY=76' in checks
 assert 'cum secret_code fail reason' in checks
 print('1.4.6 secret carrier + fail reason source checks passed')
@@ -724,7 +724,7 @@ assert 'probeCheckinDelivery' in checks
 assert 'CC_SECRET_CARRIER=78' in checks
 assert 'CC_IMPLICIT_DAEMON_QUEUED=88' in checks
 assert 'cum secret delivery carrier' in checks
-assert 'checkin-trigger-v156-' in trigger
+assert 'checkin-trigger-v157-' in trigger
 proxy_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/proxy/ProxyBroadcastReceiver.java').read_text()
 assert 'probeCheckinDelivery(a, c, 0)' in proxy_src
 ams_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/am/BActivityManagerService.java').read_text()
@@ -750,7 +750,7 @@ assert 'CC_PRESENCE_FAIL_CNF=95' in checks
 assert 'cum presence fail reason' in checks
 assert 'scanPresenceCandidates' in loader_src
 assert 'tryPresenceOn' in loader_src
-assert 'checkin-trigger-v156-' in trigger
+assert 'checkin-trigger-v157-' in trigger
 print('1.4.8 presence flexible reflection source checks passed')
 
 # 1.4.9: presence candidate names recorded to diagnostics
@@ -810,3 +810,51 @@ print('1.5.5 invoke+describe source checks passed')
 assert 'package_scan gateway_classes=' in loader_src
 assert 'containsAscii(off, end, "keepalive")' in loader_src
 print('1.5.6 keepalive expansion source checks passed')
+
+# 1.5.7: filter at collection time so gateway Json/serializer
+# classes cannot consume the 200-class cap or 6000-byte section.
+package_collection = loader_src.split('if (packageClasses.size < 200) {', 1)[1].split(
+    'if (dataOff == 0 || targetIdx.isEmpty()) continue', 1)[0]
+assert '"Lcom/facebook/aura/gateway/connection/"' in package_collection
+assert '"Lcom/facebook/aura/gateway/HatchGateway"' in package_collection
+assert '"Lcom/facebook/aura/gateway/"' not in package_collection
+assert '||' in package_collection and 'packageClasses.add(desc)' in package_collection
+assert 'pBytes + lb > 6000' in loader_src and 'pkg lines omitted=' in loader_src
+gateway_marker = 'filtered=connection+HatchGateway'
+package_section = loader_src.split('psb.append("package_scan gateway_classes=")', 1)[1].split(
+    'return Triple', 1)[0]
+assert gateway_marker in package_section
+
+# Explicit clue classes are first, independent of xref discovery;
+# existing xref classes and parameter types still join the same set.
+describe = loader_src.split('private fun describeXrefClasses(', 1)[1].split(
+    'private val xrefDropped', 1)[0]
+for name in ('com.facebook.aura.gateway.HatchGatewayConnection',
+             r'com.facebook.aura.gateway.HatchGatewayConnection\$GatewayConnectionEngineHost',
+             'X.701', 'X.6zu'):
+    assert describe.index('"' + name + '"') < describe.index('for (cand in xrefCandidates)'), name
+assert 'linkedSetOf(' in describe and 'names.add(cand.className)' in describe
+assert 'for (param in cand.params)' in describe and 'names.add(param.removePrefix("L")' in describe
+assert 'loader.loadClass(name)' in describe
+for category in ('is ClassNotFoundException -> "cnf"', 'is NoClassDefFoundError -> "ncdf"',
+                 'is LinkageError -> "linkage"', 'else -> "other"'):
+    assert category in describe, category
+assert '" load_fail " +' in describe and 'category + "\\n"' in describe
+assert 'clazz.declaredFields' in describe and 'clazz.declaredMethods' in describe
+assert 'bytes + lb > 9000' in describe and 'describe lines omitted=' in describe
+for operation in ('.invoke(', '.newInstance(', '.get(null)', 'Class.forName(', '.isAccessible ='):
+    assert operation not in describe, operation
+
+# Existing 1.5.6 reports already have both section names. The new
+# marker must bypass both candidate-count and scan-completeness guards.
+retention = checks.split('public static void recordPresenceCandidates(', 1)[1].split(
+    'private static int presenceCandidateCount(', 1)[0]
+upgrade = retention.split('boolean gatewayUpgrade =', 1)[1].split(';', 1)[0]
+assert f'text.contains("{gateway_marker}")' in upgrade
+assert f'!existing.contains("{gateway_marker}")' in upgrade
+method_upgrade = retention.split('boolean methodUpgrade =', 1)[1].split(';', 1)[0]
+assert '|| gatewayUpgrade' in method_upgrade
+string_guard = retention.split('if (existingStringComplete', 1)[1].split('return;', 1)[0]
+assert '&& !gatewayUpgrade' in string_guard
+assert 'checkin-trigger-v156-' not in trigger
+print('1.5.7 filtered gateway collection, explicit describe + retention source checks passed')
