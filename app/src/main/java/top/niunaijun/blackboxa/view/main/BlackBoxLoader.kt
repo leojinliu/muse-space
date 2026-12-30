@@ -751,12 +751,14 @@ class BlackBoxLoader {
     }
 
     private val xrefDropped = LongArray(1)
+    private val packageClasses = LinkedHashSet<String>()
 
     private fun scanDexMethods(
         sources: List<String>,
         xrefCandidates: MutableList<XrefCandidate>
     ): Triple<String, String, List<String>> {
         xrefDropped[0] = 0
+        packageClasses.clear()
         val hits = LinkedHashMap<String, DexMethodHit>()
         val stringHits = LinkedHashSet<String>()
         val stringCounters = LongArray(3) // total, matches, dropped
@@ -919,7 +921,7 @@ class BlackBoxLoader {
                 .append(sOmitted).append("\n")
         }
         val xsb = StringBuilder()
-        xsb.append("xref_scan targets=2 hits=")
+        xsb.append("xref_scan targets=keepalive+presence_surface hits=")
             .append(xrefCandidates.size)
             .append(" dropped=").append(xrefDropped[0])
             .append(" deadline_hit=")
@@ -950,8 +952,26 @@ class BlackBoxLoader {
             xsb.append("xref lines omitted=")
                 .append(xOmitted).append("\n")
         }
+        val psb = StringBuilder()
+        psb.append("package_scan gateway_classes=")
+            .append(packageClasses.size).append("\n")
+        var pBytes = psb.toString().toByteArray(
+            Charsets.UTF_8).size
+        var pOmitted = 0
+        for (desc in packageClasses.sorted()) {
+            val line = "pkg " + desc + "\n"
+            val lb = line.toByteArray(Charsets.UTF_8).size
+            if (pBytes + lb > 6000) { pOmitted++; continue }
+            psb.append(line)
+            pBytes += lb
+        }
+        if (pOmitted > 0) {
+            psb.append("pkg lines omitted=")
+                .append(pOmitted).append("\n")
+        }
         return Triple(sb.toString(),
-            ssb.toString() + xsb.toString(), strongClasses)
+            ssb.toString() + xsb.toString() + psb.toString(),
+            strongClasses)
     }
 
     // Returns method_id count scanned and whether the
@@ -1089,16 +1109,40 @@ class BlackBoxLoader {
             var end = off
             while (end < b.size && b[end] != 0.toByte()) end++
             require(end < b.size)
-            if (end - off == 16 || end - off == 28) {
+            if (end - off in 3..80 &&
+                containsAscii(off, end, "keepalive")) {
                 val raw = String(b, off, end - off,
                     Charsets.UTF_8)
-                if (raw == "presence_surface" ||
-                    raw == "prev_drop_keepalive_presence") {
+                val lowRaw = raw.lowercase()
+                if (!raw.contains("://") &&
+                    !raw.contains('@') && !raw.contains('=') &&
+                    !Regex("\\d{4,}").containsMatchIn(raw) &&
+                    raw.count { it == ' ' } <= 2 &&
+                    !lowRaw.contains("token") &&
+                    !lowRaw.contains("secret") &&
+                    !lowRaw.contains("password") &&
+                    !lowRaw.contains("api_key") &&
+                    !lowRaw.contains("apikey") &&
+                    !lowRaw.contains("auth") &&
+                    !lowRaw.contains("credential") &&
+                    !lowRaw.contains("bearer") &&
+                    !lowRaw.contains("session") &&
+                    !lowRaw.contains("cookie") &&
+                    !lowRaw.contains("private") &&
+                    targetIdx.size < 40) {
+                    targetIdx[si] = raw
+                }
+            }
+            if (end - off == 16) {
+                val raw = String(b, off, end - off,
+                    Charsets.UTF_8)
+                if (raw == "presence_surface") {
                     targetIdx[si] = raw
                 }
             }
             if (end - off in 3..80 &&
                 (containsAscii(off, end, "presence") ||
+                    containsAscii(off, end, "keepalive") ||
                     (containsAscii(off, end, "visible") &&
                         containsAscii(off, end, "surface")))) {
                 val value = String(b, off, end - off,
@@ -1150,7 +1194,7 @@ class BlackBoxLoader {
         // for const-string references to the target
         // strings. Opcode lengths are code units;
         // payload pseudo-instructions handled by ident.
-        if (targetIdx.isNotEmpty()) {
+        run {
             val classDefsSize = u32(96)
             val classDefsOff = u32(100)
             fun uleb(offIn: Int): Pair<Long, Int> {
@@ -1192,7 +1236,14 @@ class BlackBoxLoader {
                 val classIdx = u32(base)
                 val dataOff = u32(base + 24).toInt()
                 ci++
-                if (dataOff == 0) continue
+                if (packageClasses.size < 200) {
+                    val desc = typeAt(classIdx)
+                    if (desc.startsWith(
+                            "Lcom/facebook/aura/gateway/")) {
+                        packageClasses.add(desc)
+                    }
+                }
+                if (dataOff == 0 || targetIdx.isEmpty()) continue
                 require(dataOff < b.size)
                 var off = dataOff
                 val (staticFields, o1) = uleb(off); off = o1

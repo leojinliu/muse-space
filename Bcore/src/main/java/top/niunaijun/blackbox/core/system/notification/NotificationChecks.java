@@ -1764,7 +1764,9 @@ public final class NotificationChecks {
                                     || (text.contains("xref_scan")
                                         && !existing.contains("xref_scan"))
                                     || (text.contains("class_describe")
-                                        && !existing.contains("class_describe"));
+                                        && !existing.contains("class_describe"))
+                                    || (text.contains("package_scan")
+                                        && !existing.contains("package_scan"));
                             // A complete string scan is not
                             // replaced by a deadline-truncated
                             // one; a complete new scan replaces
@@ -1779,7 +1781,10 @@ public final class NotificationChecks {
                                     && text.contains("string_scan")
                                     && (!text.contains("class_describe")
                                         || existing.contains(
-                                            "class_describe")))
+                                            "class_describe"))
+                                    && (!text.contains("package_scan")
+                                        || existing.contains(
+                                            "package_scan")))
                                 return;
                             if (newStringComplete
                                     && !existingStringComplete
