@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 551' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.6.1"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 552' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.6.2"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.6.1'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.6.2'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -598,7 +598,7 @@ assert 'CC_TRIGGER_SENT=30' in checks
 assert 'cum checkin trigger sent/fail/skip' in checks
 trigger = (base / 'core/system/notification/GmsCheckinTrigger.java').read_text()
 assert 'android.server.checkin.CHECKIN' in trigger
-assert 'checkin-trigger-v161-' in trigger
+assert 'checkin-trigger-v162-' in trigger
 assert 'probeCheckinTriggerResult(0)' in trigger
 loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
 assert 'GmsCheckinTrigger.runOnceAsync()' in loader
@@ -667,7 +667,7 @@ assert 'getComponentInventory(pkg, userId)' in inventory
 assert 'parcel_too_large binder_alive' in inventory
 assert 'probeInventoryParcelTooLarge' in checks
 assert 'CC_COUNT=102' in checks
-assert 'checkin-trigger-v161-' in trigger
+assert 'checkin-trigger-v162-' in trigger
 assert 'COOLDOWN_MS = 30L' in trigger and 'ACTIVITY_MS = 6L' in trigger
 assert 'svcCheckinActivityCount' in trigger and 'svcCheckinActivityCount' in checks
 assert 'probeTriggerSkipReason(true)' in trigger
@@ -713,7 +713,7 @@ print('1.4.4 shadow explicit proxy component check passed')
 assert '".stub_receiver"' in trigger
 assert 'catch (SecurityException e)' in trigger
 assert 'probeSecretCodeFailReason(failReason)' in trigger
-assert 'checkin-trigger-v161-' in trigger
+assert 'checkin-trigger-v162-' in trigger
 assert 'CC_SECRET_FAIL_SECURITY=76' in checks
 assert 'cum secret_code fail reason' in checks
 print('1.4.6 secret carrier + fail reason source checks passed')
@@ -724,7 +724,7 @@ assert 'probeCheckinDelivery' in checks
 assert 'CC_SECRET_CARRIER=78' in checks
 assert 'CC_IMPLICIT_DAEMON_QUEUED=88' in checks
 assert 'cum secret delivery carrier' in checks
-assert 'checkin-trigger-v161-' in trigger
+assert 'checkin-trigger-v162-' in trigger
 proxy_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/proxy/ProxyBroadcastReceiver.java').read_text()
 assert 'probeCheckinDelivery(a, c, 0)' in proxy_src
 ams_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/am/BActivityManagerService.java').read_text()
@@ -750,7 +750,7 @@ assert 'CC_PRESENCE_FAIL_CNF=95' in checks
 assert 'cum presence fail reason' in checks
 assert 'scanPresenceCandidates' in loader_src
 assert 'tryPresenceOn' in loader_src
-assert 'checkin-trigger-v161-' in trigger
+assert 'checkin-trigger-v162-' in trigger
 print('1.4.8 presence flexible reflection source checks passed')
 
 # 1.4.9: presence candidate names recorded to diagnostics
@@ -1009,7 +1009,7 @@ for fragment in ('"Ljava/"', '"Lkotlin/"', 'refIdx !in lifecycleConstructors',
 scan = loader_src.split('private fun scanDexMethods(', 1)[1].split(
     'private fun isDiagnosticString(', 1)[0]
 assert scan.count('val callerXrefs = CallerXrefScan()') == 1
-assert scan.count('stringHits, stringCounters, xrefCandidates, methodDumps, callerXrefs)') == 2
+assert scan.count('stringHits, stringCounters, xrefCandidates, methodDumps, callerXrefs, metadata)') == 2
 assert 'describeCallerXrefs(callerXrefs, methodDeadlineHit)' in scan
 assert loader_src.count('callerXrefs.callers[key] =') == 1
 caller_collection = parser.split('if (pendingConstructors.isNotEmpty())', 1)[1].split(
@@ -1057,8 +1057,8 @@ assert f'!existing.contains("{caller_marker}")' in caller_upgrade
 assert '|| callerXrefUpgrade' in method_upgrade
 assert '&& !callerXrefUpgrade' in string_guard
 assert 'checkin-trigger-v158-' not in trigger
-assert 'checkin-trigger-v161-' in trigger
-assert 'Presence candidates (1.6.1 budgeted;' in checks
+assert 'checkin-trigger-v162-' in trigger
+assert 'Presence candidates (1.6.2 budgeted;' in checks
 print('1.5.9 constructor callers, engine dumps, describe priorities + retention source checks passed')
 
 
@@ -1143,8 +1143,8 @@ assert f'!existing.contains("{engine_marker}")' in engine_upgrade
 assert '|| engineCallerUpgrade' in method_upgrade
 assert '&& !engineCallerUpgrade' in string_guard
 assert 'checkin-trigger-v159-' not in trigger
-assert 'checkin-trigger-v161-' in trigger
-assert 'Presence candidates (1.6.1 budgeted;' in checks
+assert 'checkin-trigger-v162-' in trigger
+assert 'Presence candidates (1.6.2 budgeted;' in checks
 print('1.6.0 state metadata/clinit, exact A0A dump/callers, bounded priorities + retention source checks passed')
 
 # 1.6.1: DEX evidence takes precedence over every marker/count upgrade. Empty
@@ -1162,7 +1162,7 @@ for fragment in ('(?m)^', 'method_scan', 'sources=', 'dex_parsed=',
     assert fragment in evidence, fragment
 
 # Source provenance follows existing resolution and path deduplication. Only
-# fixed kind/category enums are emitted, at most 16 rows plus an omission tail.
+# fixed kind/category enums are emitted, at most 16 paired rows plus omission tails.
 kinds = loader_src.split('private enum class DexSourceKind {', 1)[1].split('}', 1)[0]
 assert {s.strip() for s in kinds.split(',')} == {'sourceDir', 'split', 'dexfile'}
 categories = loader_src.split('private enum class DexSourceFailure {', 1)[1].split('}', 1)[0]
@@ -1183,14 +1183,14 @@ for fragment in ('sources: List<DexScanSource>', 'sources.distinctBy { it.path }
                  't is java.io.IOException -> DexSourceFailure.unreadable',
                  'stage == DexSourceFailure.not_zip && t is java.util.zip.ZipException',
                  'stage == DexSourceFailure.parse_error || t is java.util.zip.ZipException',
-                 'if (!sawDex && !methodDeadlineHit) failure = DexSourceFailure.no_dex'):
+                 'if (!sawDex && !methodDeadlineHit) {\n                            failure = DexSourceFailure.no_dex'):
     assert fragment in scan, fragment
 assert scan.count('stage = DexSourceFailure.parse_error') == 2
 assert scan.index('val bytes = file.readBytes()') < scan.index('stage = DexSourceFailure.parse_error')
 failure_output = scan.split('} finally {', 1)[1].split('// Exclude our own classes:', 1)[0]
-for fragment in ('if (failure != null)', 'sourceFailures.size < 16',
+for fragment in ('if (failure != null)', 'sourceMetadata.size < 16',
                  '"method_scan source_failure kind=" + source.kind',
-                 '" category=" + failure + "\\n"', 'else sourceFailuresOmitted++'):
+                 '" category=" + failure + "\\n"', 'if (failure != null) sourceFailuresOmitted++'):
     assert fragment in failure_output, fragment
 for operation in ('source.path', 'file.', 'entry.', 't.', 'toString()', 'Log.'):
     assert operation not in failure_output, operation
@@ -1200,9 +1200,83 @@ assert scan.count('sourcesOk++') == scan.count('dexParsed += parsedHere') == 1
 assert scan.index('for (line in sourceFailures) sb.append(line)') < scan.index('var sectionBytes =')
 assert scan.index('"method_scan source_failures_omitted="') < scan.index('var sectionBytes =')
 assert 'sectionBytes + lineBytes > 4000 - 64' in scan
-assert 16 * 80 + 80 + 512 < 4000  # enum-only rows + omission + scan header
+assert 3200 + 2 * 80 + 512 + 64 < 4000  # paired rows + omission tails + header + method tail
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
 assert 'checkin-trigger-v160-' not in trigger
-assert 'checkin-trigger-v161-' in trigger
+assert 'checkin-trigger-v162-' in trigger
 print('1.6.1 evidence-first retention, capped category-only source failures + export budgets passed')
+
+# 1.6.2: metadata-only diagnostics localize the first failure for every attempted
+# source, even on success or early continue. ZIP inventory precedes parsing, so
+# counts survive a broken first DEX. Partial counts explicitly remain partial.
+metadata = loader_src.split('private class DexSourceMetadata {', 1)[1].split(
+    'private inline fun <T> atDexStage(', 1)[0]
+stages = loader_src.split('private enum class DexFailureStage {', 1)[1].split('}', 1)[0]
+assert {s.strip() for s in stages.split(',')} == {
+    'open', 'zip_list', 'no_dex_entry', 'dex_read', 'dex_header', 'string_table',
+    'type_table', 'proto_table', 'method_table', 'class_defs', 'other'}
+headers = loader_src.split('private enum class DexHeader {', 1)[1].split('}', 1)[0]
+assert {s.strip() for s in headers.split(',')} == {'zip_pk', 'dex_magic', 'other', 'empty', 'unreadable'}
+for field in ('size=', 'header=', 'zip_entries=', 'classes_dex=', 'dex_entries=',
+              'dex_counts_complete=', 'failure_stage=', 'exception='):
+    assert '" ' + field + '"' in metadata, field
+for fragment in ('var size = "unknown"', 'var header = DexHeader.unreadable',
+                 'var zipEntries = "unknown"', 'var dexCountsComplete = false',
+                 'var stage = DexFailureStage.open', 'if (failureStage != null) return',
+                 'failureStage = stage', 't?.javaClass?.simpleName?.take(80)',
+                 'failureStage?.name ?: "none"'):
+    assert fragment in metadata, fragment
+for operation in ('source.path', 'file.', 'entry.', '.message', '.cause', '.stackTrace',
+                  'toString()', 'Log.', 'readBytes', '.invoke(', '.get(null)'):
+    assert operation not in metadata, operation
+
+probes = loader_src.split('private fun sourceSizeBucket(', 1)[1].split('private fun scanDexMethods(', 1)[0]
+for fragment in ('size < 1048576L', 'size < 10485760L', 'size <= 67108864L',
+                 '"<1MiB"', '"1-10MiB"', '"10-64MiB"', '">64MiB"',
+                 'count == 0 -> "0"', 'count <= 100 -> "1-100"',
+                 'count <= 1000 -> "101-1000"', 'else -> ">1000"',
+                 'val prefix = ByteArray(8)', 'while (count < prefix.size)',
+                 'count == 0 -> DexHeader.empty', 'count >= 2', 'count == 8',
+                 'prefix[7] == 0.toByte()', 'else -> DexHeader.other'):
+    assert fragment in probes, fragment
+inventory = scan.split('val inventory = zip.entries()', 1)[1].split('var sawDex = false', 1)[0]
+for fragment in ('entry.name.endsWith(".dex")', 'metadata.dexEntries++',
+                 r'entry.name.matches(Regex("classes\\d*\\.dex"))', 'metadata.classesDex++',
+                 'System.currentTimeMillis() >= deadline', 'methodDeadlineHit = true',
+                 'metadata.dexCountsComplete = !methodDeadlineHit'):
+    assert fragment in inventory, fragment
+assert scan.index('metadata.zipEntries = zipEntryBucket(zip.size())') < scan.index(inventory)
+assert scan.index(inventory) < scan.index('parseDexBytes(bytes, hits, deadline,')
+assert 'metadata.size = sourceSizeBucket(file.length())' in scan
+assert 'metadata.header = sourceHeader(file)' in scan
+assert 'metadata.fail(t)' in scan
+assert 'val metadataLine = metadata.report(source.kind)' in failure_output
+assert 'sourceBytes + rowBytes <= 3200' in failure_output
+assert '(failureLine + metadataLine).toByteArray(Charsets.UTF_8).size' in failure_output
+assert 'sourceBytes += rowBytes' in failure_output
+assert 'sourceMetadataOmitted++' in failure_output
+assert scan.index('for (line in sourceMetadata) sb.append(line)') < scan.index('var sectionBytes =')
+assert scan.index('"method_scan source_metadata_omitted="') < scan.index('var sectionBytes =')
+
+# Nested successful lookups must restore the caller's stage, while an exception
+# retains the innermost table stage rather than just saying "method_table".
+stage_scope = loader_src.split('private inline fun <T> atDexStage(', 1)[1].split(
+    'private fun sourceSizeBucket(', 1)[0]
+assert stage_scope.index('metadata.stage = stage') < stage_scope.index('val result = block()')
+assert stage_scope.index('val result = block()') < stage_scope.index('metadata.stage = previous')
+assert 'finally {' not in stage_scope and 'catch (' not in stage_scope
+for table, helper in (('string_table', 'stringAt'), ('type_table', 'typeAt'), ('method_table', 'methodSignature')):
+    assert re.search(r'fun ' + helper + r'\([^\n]+atDexStage\(metadata, DexFailureStage\.' + table, parser)
+assert parser.index('metadata.stage = DexFailureStage.dex_header') < parser.index('require(b.size > 112)')
+assert parser.index('metadata.stage = DexFailureStage.method_table\n') < parser.index('val off = methodIdsOff')
+assert parser.index('metadata.stage = DexFailureStage.string_table\n') < parser.index('while (si < stringIdsSize)')
+assert parser.index('metadata.stage = DexFailureStage.class_defs\n') < parser.index('val classDefsSize =')
+assert parser.count('metadata.stage = DexFailureStage.proto_table') == 3
+assert 'atDexStage(metadata, DexFailureStage.method_table) {\n                                gatewaySignature' in parser
+for operation in ('.invoke(', '.get(null)', '.newInstance(', 'Class.forName(', '.isAccessible ='):
+    assert operation not in scan + metadata + probes + stage_scope + parser, operation
+assert 'checkin-trigger-v161-' not in trigger
+assert 'checkin-trigger-v162-' in trigger
+assert 'Presence candidates (1.6.2 budgeted;' in checks
+print('1.6.2 category-only source metadata, ZIP inventory, nested failure stages + shared byte cap passed')

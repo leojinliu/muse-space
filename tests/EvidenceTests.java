@@ -39,11 +39,25 @@ public final class EvidenceTests {
         String nextEmpty = empty.replace("candidates=120", "candidates=0")
                 .replace("complete=1", "complete=0")
                 + "method_scan source_failure kind=sourceDir category=missing_file\n";
+        String metadata = "method_scan source_metadata kind=sourceDir size=>64MiB header=zip_pk"
+                + " zip_entries=>1000 classes_dex=12 dex_entries=13 dex_counts_complete=1"
+                + " failure_stage=proto_table exception=IllegalArgumentException\n"
+                + "method_scan source_metadata kind=split size=<1MiB header=zip_pk"
+                + " zip_entries=1-100 classes_dex=0 dex_entries=1 dex_counts_complete=1"
+                + " failure_stage=no_dex_entry exception=none\n";
+        String withMetadata = nextEmpty + metadata;
         String old = candidateReport(24, true, false, true) + caller.replace("hits=0", "hits=1");
         // Actual 1.6.0 regression: a new A0A marker plus all-zero summaries
         // must not displace a good 1.5.9 report, even with more candidates.
         assertCandidateRetention(old, empty, old);
         assertCandidateRetention(old, nextEmpty, old);
+        // 1.6.2: useful metadata replaces an empty stored scan, including
+        // complete/high-candidate ones. Entry counts are never DEX evidence.
+        assertCandidateRetention("", withMetadata, withMetadata);
+        assertCandidateRetention(empty, withMetadata, withMetadata);
+        assertCandidateRetention(nextEmpty, withMetadata, withMetadata);
+        assertCandidateRetention(old, withMetadata, old);
+        assertCandidateRetention(withMetadata, old, old);
         // Every evidence signal independently protects storage. Neither a
         // deadline nor incomplete class coverage invalidates positive evidence.
         for (String evidence : new String[]{
@@ -56,6 +70,7 @@ public final class EvidenceTests {
                 "method_scan dex_parsed=99999999999999999999"}) {
             String stored = "scan=fixture candidates=0 complete=0 budgeted=1\n" + evidence;
             assertCandidateRetention(stored, empty, stored);
+            assertCandidateRetention(stored, withMetadata, stored);
             assertCandidateRetention(empty, stored, stored);
         }
         // Positive new evidence still enables the existing marker upgrade,
@@ -72,7 +87,8 @@ public final class EvidenceTests {
         // complete=1 or newer markers. Non-summary and malformed numbers do
         // not establish evidence; source totals and omission counts never do.
         for (String noEvidence : new String[]{
-                "", "method_scan sources=0/99 dex_parsed=0 errors=99\n",
+                "", metadata, "method_scan source_metadata_omitted=99\n",
+                "method_scan sources=0/99 dex_parsed=0 errors=99\n",
                 "method_scan sources=0/1\ndex_parsed=1\nhits=1 found=1\n",
                 "class_describe classes=12\nmethod_scan source_failures_omitted=9\n",
                 "method_scan sources=-1/2 dex_parsed=-1\ncaller_xref hits=-1\nmethod_dump found=-1\n",
@@ -86,6 +102,7 @@ public final class EvidenceTests {
         java.nio.file.Files.delete(new java.io.File(BlackBoxCore.getContext().getNoBackupFilesDir(),
                 "presence-candidates-v1").toPath());
         System.out.println("PASS 1.6.1 scan evidence retention, empty refresh and marker upgrade guards");
+        System.out.println("PASS 1.6.2 metadata refresh without displacing scan evidence");
     }
     static void candidateRetention() throws Exception {
         var context = BlackBoxCore.getContext();

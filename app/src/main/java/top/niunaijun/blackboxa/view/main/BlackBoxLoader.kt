@@ -1015,6 +1015,86 @@ class BlackBoxLoader {
         missing_file, unreadable, not_zip, no_dex, parse_error, other
     }
 
+    // 1.6.2: source metadata contains only categories/counts. The current
+    // stage survives an exception; nested table reads restore it on success.
+    private enum class DexFailureStage {
+        open, zip_list, no_dex_entry, dex_read, dex_header, string_table,
+        type_table, proto_table, method_table, class_defs, other
+    }
+    private enum class DexHeader { zip_pk, dex_magic, other, empty, unreadable }
+    private class DexSourceMetadata {
+        var size = "unknown"
+        var header = DexHeader.unreadable
+        var zipEntries = "unknown"
+        var classesDex = 0
+        var dexEntries = 0
+        var dexCountsComplete = false
+        var stage = DexFailureStage.open
+        private var failureStage: DexFailureStage? = null
+        private var exception = "none"
+
+        fun fail(t: Throwable? = null) {
+            if (failureStage != null) return
+            failureStage = stage
+            // No message, cause, stack, source path or ZIP entry name.
+            exception = t?.javaClass?.simpleName?.take(80) ?: "none"
+        }
+
+        fun report(kind: DexSourceKind): String =
+            "method_scan source_metadata kind=" + kind +
+                " size=" + size + " header=" + header +
+                " zip_entries=" + zipEntries + " classes_dex=" + classesDex +
+                " dex_entries=" + dexEntries +
+                " dex_counts_complete=" + (if (dexCountsComplete) 1 else 0) +
+                " failure_stage=" + (failureStage?.name ?: "none") +
+                " exception=" + exception + "\n"
+    }
+
+    private inline fun <T> atDexStage(
+        metadata: DexSourceMetadata, stage: DexFailureStage, block: () -> T
+    ): T {
+        val previous = metadata.stage
+        metadata.stage = stage
+        val result = block()
+        // Deliberately not in finally: preserve the innermost failing stage.
+        metadata.stage = previous
+        return result
+    }
+
+    private fun sourceSizeBucket(size: Long): String = when {
+        size < 1048576L -> "<1MiB"
+        size < 10485760L -> "1-10MiB"
+        size <= 67108864L -> "10-64MiB"
+        else -> ">64MiB"
+    }
+
+    private fun zipEntryBucket(count: Int): String = when {
+        count == 0 -> "0"
+        count <= 100 -> "1-100"
+        count <= 1000 -> "101-1000"
+        else -> ">1000"
+    }
+
+    private fun sourceHeader(file: File): DexHeader = file.inputStream().use { input ->
+        val prefix = ByteArray(8)
+        var count = 0
+        while (count < prefix.size) {
+            val read = input.read(prefix, count, prefix.size - count)
+            if (read <= 0) break
+            count += read
+        }
+        when {
+            count == 0 -> DexHeader.empty
+            count >= 2 && prefix[0] == 0x50.toByte() &&
+                prefix[1] == 0x4b.toByte() -> DexHeader.zip_pk
+            count == 8 && prefix[0] == 'd'.code.toByte() &&
+                prefix[1] == 'e'.code.toByte() && prefix[2] == 'x'.code.toByte() &&
+                prefix[3] == 0x0a.toByte() && prefix[7] == 0.toByte() &&
+                (4..6).all { prefix[it] in 0x30.toByte()..0x39.toByte() } -> DexHeader.dex_magic
+            else -> DexHeader.other
+        }
+    }
+
     private fun scanDexMethods(
         sources: List<DexScanSource>,
         xrefCandidates: MutableList<XrefCandidate>,
@@ -1037,12 +1117,16 @@ class BlackBoxLoader {
         val unique = sources.distinctBy { it.path }
         val sourceFailures = ArrayList<String>()
         var sourceFailuresOmitted = 0
+        val sourceMetadata = ArrayList<String>()
+        var sourceMetadataOmitted = 0
+        var sourceBytes = 0
         for (source in unique) {
             if (System.currentTimeMillis() >= deadline) {
                 methodDeadlineHit = true
                 break
             }
             // First failure per attempted source, including partially read ZIPs.
+            val metadata = DexSourceMetadata()
             var failure: DexSourceFailure? = null
             var stage = DexSourceFailure.other
             try {
@@ -1054,21 +1138,26 @@ class BlackBoxLoader {
                 if (!file.isFile) {
                     failure = if (!file.exists()) DexSourceFailure.missing_file
                         else DexSourceFailure.other
+                    metadata.fail()
                     errors++
                     continue
                 }
+                metadata.size = sourceSizeBucket(file.length())
+                metadata.header = sourceHeader(file)
                 var parsedHere = 0
                 if (file.name.endsWith(".dex")) {
+                    metadata.stage = DexFailureStage.dex_read
                     if (file.length() > 67108864L) {
                         errors++
                         failure = DexSourceFailure.other
+                        metadata.fail()
                     } else {
                         stage = DexSourceFailure.unreadable
                         val bytes = file.readBytes()
                         stage = DexSourceFailure.parse_error
                         val (count, truncated) = parseDexBytes(
                             bytes, hits, deadline,
-                            stringHits, stringCounters, xrefCandidates, methodDumps, callerXrefs)
+                            stringHits, stringCounters, xrefCandidates, methodDumps, callerXrefs, metadata)
                         methodsTotal += count
                         if (truncated) methodDeadlineHit = true
                         parsedHere++
@@ -1077,20 +1166,40 @@ class BlackBoxLoader {
                     stage = DexSourceFailure.not_zip
                     java.util.zip.ZipFile(file).use { zip ->
                         stage = DexSourceFailure.unreadable
+                        metadata.stage = DexFailureStage.zip_list
+                        // Count before parsing: a malformed first DEX must not
+                        // hide later entries or a non-classes*.dex layout.
+                        metadata.zipEntries = zipEntryBucket(zip.size())
+                        val inventory = zip.entries()
+                        while (inventory.hasMoreElements()) {
+                            if (System.currentTimeMillis() >= deadline) {
+                                methodDeadlineHit = true
+                                break
+                            }
+                            val entry = inventory.nextElement()
+                            if (entry.name.endsWith(".dex")) metadata.dexEntries++
+                            if (entry.name.matches(Regex("classes\\d*\\.dex"))) metadata.classesDex++
+                        }
+                        metadata.dexCountsComplete = !methodDeadlineHit
                         var sawDex = false
+                        metadata.stage = DexFailureStage.zip_list
                         val entries = zip.entries()
                         while (entries.hasMoreElements()) {
                             if (System.currentTimeMillis() >= deadline) {
                                 methodDeadlineHit = true
                                 break
                             }
+                            metadata.stage = DexFailureStage.zip_list
                             val entry = entries.nextElement()
                             if (!entry.name.matches(
                                     Regex("classes\\d*\\.dex"))) continue
                             sawDex = true
+                            metadata.stage = DexFailureStage.dex_read
                             if (entry.size > 67108864L) {
                                 errors++
                                 if (failure == null) failure = DexSourceFailure.other
+                                metadata.fail()
+                                metadata.stage = DexFailureStage.zip_list
                                 continue
                             }
                             val bytes = zip.getInputStream(entry)
@@ -1111,18 +1220,26 @@ class BlackBoxLoader {
                             if (bytes == null) {
                                 errors++
                                 if (failure == null) failure = DexSourceFailure.other
+                                metadata.fail()
+                                metadata.stage = DexFailureStage.zip_list
                                 continue
                             }
                             stage = DexSourceFailure.parse_error
                             val (count, truncated) =
                                 parseDexBytes(bytes, hits, deadline,
-                                    stringHits, stringCounters, xrefCandidates, methodDumps, callerXrefs)
+                                    stringHits, stringCounters, xrefCandidates, methodDumps, callerXrefs, metadata)
                             stage = DexSourceFailure.unreadable
                             methodsTotal += count
                             if (truncated) methodDeadlineHit = true
                             parsedHere++
+                            metadata.stage = DexFailureStage.zip_list
                         }
-                        if (!sawDex && !methodDeadlineHit) failure = DexSourceFailure.no_dex
+                        if (!sawDex && !methodDeadlineHit) {
+                            failure = DexSourceFailure.no_dex
+                            metadata.stage = DexFailureStage.no_dex_entry
+                            metadata.fail()
+                        }
+                        metadata.stage = DexFailureStage.other
                     }
                 }
                 if (parsedHere > 0) {
@@ -1131,9 +1248,12 @@ class BlackBoxLoader {
                 } else {
                     errors++
                     if (failure == null) failure = DexSourceFailure.other
+                    metadata.stage = DexFailureStage.other
+                    metadata.fail()
                 }
             } catch (t: Throwable) {
                 errors++
+                metadata.fail(t)
                 if (failure == null) failure = when {
                     t is SecurityException -> DexSourceFailure.unreadable
                     stage == DexSourceFailure.not_zip && t is java.util.zip.ZipException ->
@@ -1144,12 +1264,20 @@ class BlackBoxLoader {
                     else -> DexSourceFailure.other
                 }
             } finally {
-                if (failure != null) {
-                    // Fixed enums only; never append source/path/entry/throwable.
-                    if (sourceFailures.size < 16) {
-                        sourceFailures.add("method_scan source_failure kind=" + source.kind +
-                            " category=" + failure + "\n")
-                    } else sourceFailuresOmitted++
+                // Paired rows fit inside the existing 4k method section.
+                // Successes also carry metadata; omissions are counted below.
+                val failureLine = if (failure == null) "" else
+                    "method_scan source_failure kind=" + source.kind +
+                        " category=" + failure + "\n"
+                val metadataLine = metadata.report(source.kind)
+                val rowBytes = (failureLine + metadataLine).toByteArray(Charsets.UTF_8).size
+                if (sourceMetadata.size < 16 && sourceBytes + rowBytes <= 3200) {
+                    if (failure != null) sourceFailures.add(failureLine)
+                    sourceMetadata.add(metadataLine)
+                    sourceBytes += rowBytes
+                } else {
+                    sourceMetadataOmitted++
+                    if (failure != null) sourceFailuresOmitted++
                 }
             }
         }
@@ -1177,6 +1305,11 @@ class BlackBoxLoader {
         if (sourceFailuresOmitted > 0) {
             sb.append("method_scan source_failures_omitted=")
                 .append(sourceFailuresOmitted).append("\n")
+        }
+        for (line in sourceMetadata) sb.append(line)
+        if (sourceMetadataOmitted > 0) {
+            sb.append("method_scan source_metadata_omitted=")
+                .append(sourceMetadataOmitted).append("\n")
         }
         var omitted = 0
         var sectionBytes = sb.toString()
@@ -1345,8 +1478,10 @@ class BlackBoxLoader {
         stringCounters: LongArray,
         xrefCandidates: MutableList<XrefCandidate>,
         methodDumps: MutableMap<String, GatewayMethodDump>,
-        callerXrefs: CallerXrefScan
+        callerXrefs: CallerXrefScan,
+        metadata: DexSourceMetadata
     ): Pair<Long, Boolean> {
+        metadata.stage = DexFailureStage.dex_header
         require(b.size > 112)
         require(b[0] == 'd'.code.toByte() &&
             b[1] == 'e'.code.toByte() &&
@@ -1371,7 +1506,7 @@ class BlackBoxLoader {
         val protoIdsOff = u32(76).toInt()
         val methodIdsSize = u32(88)
         val methodIdsOff = u32(92).toInt()
-        fun stringAt(idx: Long): String {
+        fun stringAt(idx: Long): String = atDexStage(metadata, DexFailureStage.string_table) {
             require(idx in 0 until stringIdsSize)
             var off = u32(stringIdsOff + (idx * 4).toInt()).toInt()
             // skip uleb128 utf16 length
@@ -1383,17 +1518,18 @@ class BlackBoxLoader {
             var end = off
             while (end < b.size && b[end] != 0.toByte()) end++
             require(end < b.size)
-            return String(b, off, end - off, Charsets.UTF_8)
+            String(b, off, end - off, Charsets.UTF_8)
         }
-        fun typeAt(idx: Long): String {
+        fun typeAt(idx: Long): String = atDexStage(metadata, DexFailureStage.type_table) {
             require(idx in 0 until typeIdsSize)
-            return stringAt(u32(typeIdsOff + (idx * 4).toInt()))
+            stringAt(u32(typeIdsOff + (idx * 4).toInt()))
         }
-        fun methodSignature(methodIdx: Long): String {
+        fun methodSignature(methodIdx: Long): String = atDexStage(metadata, DexFailureStage.method_table) {
             require(methodIdx in 0 until methodIdsSize)
             val base = (methodIdsOff + methodIdx * 8).toInt()
             val name = stringAt(u32(base + 4))
             val protoIdx = u16(base + 2).toLong()
+            metadata.stage = DexFailureStage.proto_table
             require(protoIdx in 0 until protoIdsSize)
             val proto = protoIdsOff + (protoIdx * 12).toInt()
             val paramsOff = u32(proto + 8).toInt()
@@ -1404,7 +1540,7 @@ class BlackBoxLoader {
                 for (j in 0 until count) params.add(typeAt(
                     u16(paramsOff + 4 + j * 2).toLong()))
             }
-            return name + "(" + params.joinToString("") + ")" + typeAt(u32(proto + 4))
+            name + "(" + params.joinToString("") + ")" + typeAt(u32(proto + 4))
         }
         // Method IDs are local to each DEX. Only actual constructor invokes
         // count; new-instance/type references or same-named methods do not.
@@ -1413,6 +1549,7 @@ class BlackBoxLoader {
         var i = 0L
         var truncated = false
         while (i < methodIdsSize) {
+            metadata.stage = DexFailureStage.method_table
             if (i % 8192L == 0L && i > 0 &&
                 System.currentTimeMillis() >= deadline) {
                 truncated = true
@@ -1431,6 +1568,7 @@ class BlackBoxLoader {
                 engineA0ARefs.add(i)
             }
             if (name.contains("Presence")) {
+                metadata.stage = DexFailureStage.proto_table
                 require(protoIdx in 0 until protoIdsSize)
                 val protoOff = protoIdsOff + (protoIdx * 12).toInt()
                 val returnType = typeAt(u32(protoOff + 4))
@@ -1482,6 +1620,7 @@ class BlackBoxLoader {
             return false
         }
         val targetIdx = HashMap<Long, String>()
+        metadata.stage = DexFailureStage.string_table
         var si = 0L
         while (si < stringIdsSize) {
             if (si % 8192L == 0L && si > 0 &&
@@ -1554,6 +1693,7 @@ class BlackBoxLoader {
         // strings. Opcode lengths are code units;
         // payload pseudo-instructions handled by ident.
         run {
+            metadata.stage = DexFailureStage.class_defs
             val classDefsSize = u32(96)
             val classDefsOff = u32(100)
             fun uleb(offIn: Int): Pair<Long, Int> {
@@ -1663,7 +1803,9 @@ class BlackBoxLoader {
                         g++
                         if (codeOff == 0L) continue
                         val dumpSignature = if (dumpClass)
-                            gatewaySignature(methodIdx, access) else null
+                            atDexStage(metadata, DexFailureStage.method_table) {
+                                gatewaySignature(methodIdx, access)
+                            } else null
                         val code = codeOff.toInt()
                         require(code + 16 <= b.size)
                         val insnsSize = u32(code + 12)
@@ -1723,6 +1865,7 @@ class BlackBoxLoader {
                                     ((b[p + 3].toInt() and 0xff)
                                         shl 8)).toLong()
                                 if (refIdx in 0 until methodIdsSize) {
+                                    metadata.stage = DexFailureStage.method_table
                                     val rBase = (methodIdsOff +
                                         refIdx * 8).toInt()
                                     val rClass = typeAt(
@@ -1763,6 +1906,7 @@ class BlackBoxLoader {
                                     }
                                 }
                             }
+                            metadata.stage = DexFailureStage.class_defs
                             var sIdx = -1L
                             if (op == 0x1a && p + 4 <= end) {
                                 sIdx = ((b[p + 2].toInt()
@@ -1821,11 +1965,13 @@ class BlackBoxLoader {
                             }
                         }
                         for (target in pendingTargets) {
+                            metadata.stage = DexFailureStage.method_table
                             val mBase = (methodIdsOff +
                                 methodIdx * 8).toInt()
                             require(mBase + 8 <= b.size)
                             val protoIdx = u16(mBase + 2).toLong()
                             val nameIdx = u32(mBase + 4)
+                            metadata.stage = DexFailureStage.proto_table
                             require(protoIdx in
                                 0 until protoIdsSize)
                             val protoOff = protoIdsOff +
@@ -1865,6 +2011,7 @@ class BlackBoxLoader {
                                 }
                             }
                         }
+                        metadata.stage = DexFailureStage.class_defs
                     }
                 }
             }
