@@ -1252,7 +1252,17 @@ public final class NotificationChecks {
             CC_GSF_RESULT_ERROR=60,
             CC_DNS_GOOGLE_OK=61, CC_DNS_GOOGLE_ERR=62,
             CC_DNS_CHECKIN_HOST=63,
-            CC_COUNT=64;
+            // 1.4.4: explicit SecretCode trigger sent/fail,
+            // Settings android_id presence categories (never
+            // the value), and cumulative GSF provider route
+            // as positive control for the 1.4.3 gservices
+            // zero (route guest/host/same/null).
+            CC_SECRET_SENT=64, CC_SECRET_FAIL=65,
+            CC_ANDROID_ID_PRESENT=66, CC_ANDROID_ID_ABSENT=67,
+            CC_ANDROID_ID_UNKNOWN=68,
+            CC_GSF_ROUTE_GUEST=69, CC_GSF_ROUTE_HOST=70,
+            CC_GSF_ROUTE_SAME=71, CC_GSF_ROUTE_NULL=72,
+            CC_COUNT=73;
     private static File checkinCountersFile(Context ctx) {
         return new File(ctx.getNoBackupFilesDir(),"checkin-counters-v1");
     }
@@ -1530,6 +1540,22 @@ public final class NotificationChecks {
         bumpCumulative(result == 0 ? CC_GSF_RESULT_NULL
                 : result == 1 ? CC_GSF_RESULT_NONNULL
                 : CC_GSF_RESULT_ERROR);
+    }
+    // 1.4.4: explicit SecretCode trigger outcome, counted
+    // apart from implicit CHECKIN sent. Sent proves the
+    // broadcast entered the guest send path, not delivery
+    // or checkin completion.
+    public static void probeSecretCodeTrigger(boolean sent) {
+        bumpCumulative(sent ? CC_SECRET_SENT : CC_SECRET_FAIL);
+    }
+    // 1.4.4: Settings android_id read presence only:
+    // 0 present (non-empty), 1 absent (null/empty/zero),
+    // 2 unknown (query path / unreadable result). The
+    // value itself is never recorded.
+    public static void probeAndroidIdPresence(int kind) {
+        bumpCumulative(kind == 0 ? CC_ANDROID_ID_PRESENT
+                : kind == 1 ? CC_ANDROID_ID_ABSENT
+                : CC_ANDROID_ID_UNKNOWN);
     }
     // Global svc checkin bind+start minus phenotype, for the
     // trigger's post-send activity check. Global, not
@@ -1888,6 +1914,15 @@ public final class NotificationChecks {
     // REG ring directly as P999 so route-not-triggered and
     // probe-dropped are distinguishable.
     public static void probeGsfRoute(int kind) {
+        // 1.4.4: cumulative copy as positive control: if
+        // route counts grow while gservices op stays zero,
+        // the provider is reached but not through
+        // ContentProviderStub query/write/call (same-process
+        // and host-fallback routes bypass that stub).
+        bumpCumulative(kind == 0 ? CC_GSF_ROUTE_GUEST
+                : kind == 1 ? CC_GSF_ROUTE_HOST
+                : kind == 3 ? CC_GSF_ROUTE_SAME
+                : CC_GSF_ROUTE_NULL);
         try {
             Client event = Client.values()[Client.reg_gsf_route_guest.ordinal()
                     + Math.max(0, Math.min(3, kind))];
@@ -2338,7 +2373,19 @@ public final class NotificationChecks {
             + cc[CC_DNS_GOOGLE_OK] + "/" + cc[CC_DNS_GOOGLE_ERR]
             + " · " + cc[CC_DNS_CHECKIN_HOST]
             + " (1.4.3+ observed only; zero = not observed "
-            + "through proxy, not proof of absence)";
+            + "through proxy, not proof of absence)"
+            + "\ncum secret_code sent/fail = "
+            + cc[CC_SECRET_SENT] + "/" + cc[CC_SECRET_FAIL]
+            + " · android_id present/missing/unknown = "
+            + cc[CC_ANDROID_ID_PRESENT] + "/"
+            + cc[CC_ANDROID_ID_ABSENT] + "/"
+            + cc[CC_ANDROID_ID_UNKNOWN]
+            + " · gsf route guest/host/same/null = "
+            + cc[CC_GSF_ROUTE_GUEST] + "/" + cc[CC_GSF_ROUTE_HOST]
+            + "/" + cc[CC_GSF_ROUTE_SAME] + "/"
+            + cc[CC_GSF_ROUTE_NULL]
+            + " (1.4.4+; gsf route is the positive control "
+            + "for gservices zero)";
         java.util.function.IntFunction<Integer> n =
                 code -> c[code];
         return "Checkin summary 24h ring counts (deduped probes undercount)"

@@ -100,7 +100,11 @@ public final class GmsCheckinTrigger {
     // (svc checkin bind/start delta, phenotype excluded;
     // global counter, so attribution is weak) = 6h,
     // 'c' sent cooldown = 30m, 'f' fail backoff = 10m.
-    private static final String MARKER_PREFIX = "checkin-trigger-v142-";
+    // 1.4.4: new marker prefix, so 1.4.3's 6h activity
+    // markers (written on implicit sent + svc start, which
+    // proved not to complete checkin) do not block the
+    // first SecretCode attempt for hours after upgrade.
+    private static final String MARKER_PREFIX = "checkin-trigger-v144-";
     private static final long ACTIVITY_MS = 6L * 60 * 60 * 1000;
     private static final long COOLDOWN_MS = 30L * 60 * 1000;
     private static final long FAIL_BACKOFF_MS = 10L * 60 * 1000;
@@ -191,8 +195,28 @@ public final class GmsCheckinTrigger {
         }
         int activityBefore =
                 NotificationChecks.svcCheckinActivityCount();
+        // 1.4.4: SecretCode first, implicit second. 1.4.3
+        // device log: implicit sent 4/4 and CheckinService
+        // started, but no gservices read/write and no DNS
+        // were observed -- the service exits before identity
+        // /network, consistent with a checkin_enabled gate.
+        // In clone implementations the SecretCode receiver
+        // writes checkin_enabled back to true and forces a
+        // checkin; the .98 explicit matrix never ran because
+        // implicit counted as sent. Send SecretCode
+        // explicitly first (gate), wait briefly, then the
+        // implicit force CHECKIN (trigger). Counted apart.
+        boolean secretSent = trySecretCode(context, userId);
+        NotificationChecks.probeSecretCodeTrigger(secretSent);
+        if (secretSent) {
+            try {
+                Thread.sleep(5000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         int failReason = tryImplicit(context, userId);
-        if (failReason < 0) {
+        if (failReason < 0 || secretSent) {
             afterSent(marker, activityBefore);
             NotificationChecks.probeCheckinTriggerResult(0);
             return;
@@ -291,12 +315,76 @@ public final class GmsCheckinTrigger {
             Intent shadow = BlackBoxCore.getBActivityManager()
                     .sendBroadcast(target, null, userId);
             if (shadow == null) return false;
+            // 1.4.4 (Codex review): the daemon shadow carries
+            // only the target action, no data/component, and
+            // reaches ProxyBroadcastReceiver only if a
+            // dynamically registered guest intent-filter
+            // matches it. The SecretCode filter requires
+            // android_secret_code data, which the shadow
+            // lacks, so it would never arrive. Point the
+            // shadow explicitly at the proxy receiver (same
+            // as the PendingIntent broadcast path); the stub
+            // extra still carries the real guest target.
+            shadow.setComponent(new android.content.ComponentName(
+                    BlackBoxCore.getHostPkg(),
+                    "top.niunaijun.blackbox.proxy"
+                            + ".ProxyBroadcastReceiver"));
             ProxyBroadcastRecord.saveStub(shadow, target, userId);
             context.sendBroadcast(shadow);
             return true;
         } catch (RuntimeException | LinkageError e) {
             return false;
         }
+    }
+
+    // 1.4.4: explicit SecretCode broadcast to the guest
+    // checkin SecretCodeReceiver (host manifest confirms
+    // com.google.android.gms.checkin
+    // .CheckinServiceSecretCodeReceiver, exported=true;
+    // guest existence verified via getReceiverInfo, process
+    // waited for, delivery through the guest broadcast
+    // path with guest identity). Explicit component
+    // resolves in guest PMS regardless of intent-filter,
+    // and component != null means ProxyBroadcastReceiver
+    // does not dynamic-rebroadcast it (no loop path).
+    private static boolean trySecretCode(Context context,
+            int userId) {
+        String[] pkgs = {"com.google.android.gms",
+                "com.google.android.gsf"};
+        String[] receivers = {
+                ".checkin.CheckinServiceSecretCodeReceiver",
+                ".checkin.CheckinService$SecretCodeReceiver"};
+        for (String pkg : pkgs) {
+            for (String cls : receivers) {
+                android.content.ComponentName comp =
+                        new android.content.ComponentName(pkg,
+                                pkg + cls);
+                android.content.pm.ActivityInfo info;
+                try {
+                    IBPackageManagerService pms = pms();
+                    if (pms == null) continue;
+                    info = pms.getReceiverInfo(comp,
+                            android.content.pm.PackageManager
+                                    .MATCH_DISABLED_COMPONENTS,
+                            userId);
+                } catch (RuntimeException | LinkageError
+                        | android.os.RemoteException e) {
+                    continue;
+                }
+                if (info == null) continue;
+                if (!waitProcess(pkg, info.processName, userId))
+                    continue;
+                Intent target = new Intent(
+                        "android.provider.Telephony.SECRET_CODE");
+                target.setComponent(comp);
+                target.setData(android.net.Uri.parse(
+                        "android_secret_code://2432546"));
+                target.putExtra("force", true);
+                if (sendGuestBroadcast(context, target, userId))
+                    return true;
+            }
+        }
+        return false;
     }
 
     private static boolean tryExplicit(Context context, int userId) {
