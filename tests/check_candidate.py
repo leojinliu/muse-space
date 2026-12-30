@@ -47,8 +47,9 @@ with zipfile.ZipFile(apk) as z:
     assert 'lib/arm64-v8a/libblackbox.so' in z.namelist()
     dex=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex'))
 print('PASS ZIP integrity, native library, alignment and no signature')
-for name in [b"markPresenceSurfaceVisible", b"musespace_presence", b"AuraAppLifecycleManager", b"skipPresence"]:
-    assert name not in dex, name
+for name in [b"markPresenceSurfaceVisible", b"musespace_presence", b"AuraAppLifecycleManager"]:
+    assert name in dex, name
+assert b"skipPresence" not in dex
 for method in (b"registerFrameCommitCallback", b"unregisterFrameCommitCallback"):
     assert method in dex, method
 print("PASS Space entrance frame commit and cancellation in release DEX")
@@ -58,7 +59,7 @@ for marker in (b"muse-source-v1", b"muse-background-v1", b"window_no_visible_res
     assert marker in dex, marker
 print('PASS notification evidence and extended sampling in release DEX')
 assert b"guest_lifecycle" in dex
-print('PASS no forced visibility in release DEX, native lifecycle marker present')
+print('PASS presence A/B markers in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
 for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','537'),('VERSION_NAME','"1.4.7"')]:
