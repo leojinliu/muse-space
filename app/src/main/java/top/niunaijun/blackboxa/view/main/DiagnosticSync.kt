@@ -27,6 +27,67 @@ internal object DiagnosticSync {
     private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
     private const val PERIOD = 15L * 60 * 1000
     private val lock = Any()
+    private const val MAX_REPORT_BYTES = 80 * 1024
+
+    // 1.5.0: never fail export with too_large because
+    // our own diagnostics grew (1.4.9 candidate names
+    // pushed a 78 KiB report over the limit and
+    // nothing reached Drive). Fit the report to the
+    // byte limit instead: the Presence candidates
+    // section is preserved whole (it is the current
+    // diagnostic target), prefix/suffix keep as much
+    // as fits, and the omission is stated in-band so
+    // a truncated report never reads as complete.
+    private fun utf8Size(text: String) =
+        text.toByteArray(Charsets.UTF_8).size
+
+    private fun takeBytes(text: String, maxBytes: Int): String {
+        if (maxBytes <= 0) return ""
+        if (utf8Size(text) <= maxBytes) return text
+        var end = minOf(text.length, maxBytes)
+        while (end > 0 && utf8Size(text.substring(0, end)) > maxBytes) {
+            end = (end * 9) / 10
+        }
+        val line = text.lastIndexOf('\n', end)
+        if (line > end / 2) end = line
+        return text.substring(0, end)
+    }
+
+    private fun fitReport(text: String): String {
+        if (utf8Size(text) <= MAX_REPORT_BYTES) return text
+        val marker = "\n[diagnostics truncated to fit export limit" +
+            "; lower-priority sections omitted]\n"
+        val start = text.indexOf("\nPresence candidates")
+        if (start < 0) {
+            return takeBytes(text, MAX_REPORT_BYTES - utf8Size(marker)) +
+                marker
+        }
+        val sectionStart = start + 1
+        var sectionEnd = text.length
+        for (endMark in listOf("\n\nMuse source", "\nMuse source",
+                "\n\nShare ·")) {
+            val idx = text.indexOf(endMark, sectionStart)
+            if (idx >= 0 && idx < sectionEnd) sectionEnd = idx
+        }
+        val section = takeBytes(
+            text.substring(sectionStart, sectionEnd), 26000)
+        val prefix = text.substring(0, start)
+        val suffix = text.substring(sectionEnd)
+        val budget = MAX_REPORT_BYTES - utf8Size(section) -
+            2 * utf8Size(marker) - 2
+        val suffixReserve = minOf(utf8Size(suffix), 16000)
+        val prefixTaken = takeBytes(prefix,
+            maxOf(0, budget - suffixReserve))
+        val suffixTaken = takeBytes(suffix,
+            maxOf(0, budget - utf8Size(prefixTaken)))
+        var fitted = prefixTaken + marker + section + "\n" +
+            suffixTaken + marker
+        while (utf8Size(fitted) > MAX_REPORT_BYTES &&
+                suffixTaken.isNotEmpty()) {
+            fitted = takeBytes(fitted, MAX_REPORT_BYTES)
+        }
+        return fitted
+    }
 
     enum class Issue(val message: String, val reconnect: Boolean = false) {
         destination("No export file is connected. Set up Auto export again."),
@@ -131,7 +192,7 @@ internal object DiagnosticSync {
         val share = runCatching { afterReset(ShareLaunch.diagnostics(ctx),time) }.getOrDefault("")
         val notifications = runCatching { afterReset(NotificationChecks.diagnostics(ctx),time) }.getOrDefault("Unavailable")
         val registration = runCatching { NotificationChecks.Registration.report(ctx,time) }.getOrDefault("Unavailable")
-        return "$TITLE · ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
+        return fitReport("$TITLE · ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
             "Android API ${android.os.Build.VERSION.SDK_INT} · UTC · $reason\n" +
             "Generated ${stamp(System.currentTimeMillis())}\n" +
             reset + "Destination ${destination(target(ctx))}\n" +
@@ -141,7 +202,7 @@ internal object DiagnosticSync {
             "Shortcuts · oldest first\nS icon · T attempt · elapsed from lookup · reset per process\n$shortcuts\n\n" +
             "Notifications · newest first\nP process · N request · labels reset on service restart\nSystem $enabled · Daemon setting $daemon\n" +
             "Host at export · background restricted $restricted · device idle $idle · power save mode $power · interactive $interactive · battery $battery · battery optimization exempt $exempt · data saver $data\n$notifications" +
-            if (share.isEmpty()) "" else "\n\nShare · oldest first · P process · A attempt\n$share"
+            if (share.isEmpty()) "" else "\n\nShare · oldest first · P process · A attempt\n$share")
     }
 
     // The selected URI stays in no-backup storage. Neither URI nor credentials
@@ -243,8 +304,8 @@ internal object DiagnosticSync {
         if (!granted(ctx,uri)) throw ExportFailure(Issue.permission)
         val canRead = readable(ctx,uri)
         val bytes = report(ctx,reason).toByteArray(Charsets.UTF_8)
-        // Up to 160 service events, 48 guest checks and the existing shortcut/share rings.
-        if (bytes.size !in 1..(80 * 1024)) throw ExportFailure(Issue.too_large)
+        // fitReport bounds the report; this stays as a guard.
+        if (bytes.size !in 1..MAX_REPORT_BYTES) throw ExportFailure(Issue.too_large)
         // Drive can expose a locally cached, seekable descriptor. Request a
         // truncating upload stream first, then verify through a separate read.
         // Only negotiate modes before a stream has been returned.

@@ -1708,8 +1708,10 @@ public final class NotificationChecks {
         // A truncated report is by definition partial:
         // downgrade complete so it cannot block or
         // overwrite a genuinely complete one.
-        final String text = report.length() > 60000
-                ? report.substring(0, 60000)
+        // 1.5.0: 30k cap (was 60k); the budgeted report
+        // is ~24k, this is only a guard.
+        final String text = report.length() > 30000
+                ? report.substring(0, 30000)
                         .replaceFirst("complete=1", "complete=0")
                         + "\n... truncated\n"
                 : report;
@@ -1725,9 +1727,18 @@ public final class NotificationChecks {
                         if (lock == null) return;
                         String existing = readPresenceCandidates(ctx);
                         if (text.equals(existing)) return;
+                        // A budgeted (1.5.0+) report replaces
+                        // an older unbudgeted one even when
+                        // its scan was partial: the old
+                        // report is what overflowed export.
+                        boolean budgetedUpgrade =
+                                text.contains("budgeted=1")
+                                && (existing == null
+                                    || !existing.contains("budgeted=1"));
                         if (existing != null
                                 && existing.contains("complete=1")
-                                && !text.contains("complete=1"))
+                                && !text.contains("complete=1")
+                                && !budgetedUpgrade)
                             return;
                         AtomicFile store = new AtomicFile(
                                 presenceCandidatesFile(ctx));
@@ -1773,8 +1784,27 @@ public final class NotificationChecks {
     }
     private static String presenceCandidatesForSummary(Context ctx) {
         String text = readPresenceCandidates(ctx);
-        return text != null ? text.trim()
-                : "(none recorded yet)";
+        if (text == null) return "(none recorded yet)";
+        text = text.trim();
+        // 1.5.0: cap what enters the export even when a
+        // pre-1.5.0 stored report is oversized, so an
+        // old file cannot keep breaking export before
+        // the next budgeted scan replaces it.
+        // Byte cap, not chars: multibyte names must not
+        // pass here and then be cut by the export fit.
+        if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                .length <= 24000) return text;
+        int cut = Math.min(text.length(), 24000);
+        while (cut > 0 && text.substring(0, cut)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                .length > 24000) {
+            cut = (cut * 9) / 10;
+        }
+        int line = text.lastIndexOf('\n', cut);
+        if (line > cut / 2) cut = line;
+        return text.substring(0, cut).trim()
+                + "\n... candidate report truncated for export"
+                + "; stored chars=" + text.length();
     }
     // Global svc checkin bind+start minus phenotype, for the
     // trigger's post-send activity check. Global, not
@@ -2666,7 +2696,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.4.9+; class/method"
+            + "\nPresence candidates (1.5.0 budgeted; class/method"
             + " names only, one deduped copy):\n"
             + presenceCandidatesForSummary(ctx);
         java.util.function.IntFunction<Integer> n =

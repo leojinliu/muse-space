@@ -319,7 +319,7 @@ class BlackBoxLoader {
         return out
     }
 
-    // 1.4.9: candidate report for diagnostics. Stable
+    // 1.4.9/1.5.0: candidate report for diagnostics. Ranked,
     // order, no timestamps (content compare dedupes
     // across profiles). Method filter is record-only
     // and wider than the try pattern. Own-declared
@@ -334,41 +334,91 @@ class BlackBoxLoader {
         loadFail: Map<String, String>,
         scanCapped: Boolean
     ): String {
+        // 1.5.0: the 1.4.9 report could reach 60k chars
+        // and pushed the whole diagnostic export over
+        // its 80 KiB limit (too_large, nothing reached
+        // Drive). Budget the details: describe every
+        // candidate, rank by relevance, keep full detail
+        // for the strongest ones within a byte budget, and
+        // list the rest by name only so no candidate
+        // name is lost. complete= still means the scan
+        // itself finished; details_omitted= says how
+        // many classes were name-only.
         val deadline = System.currentTimeMillis() + 2000
-        val body = StringBuilder()
-        // complete=1 only when the scan hit no cap and
-        // every candidate was described in time.
+        data class Entry(val name: String, val text: String, val score: Int)
+        val entries = ArrayList<Entry>()
         var complete = if (scanCapped) 0 else 1
-        for ((name, c) in loaded.sortedBy { it.first }) {
+        for (i in loaded.indices) {
+            val (name, c) = loaded[i]
             if (System.currentTimeMillis() > deadline) {
                 complete = 0
-                body.append("... report deadline, remaining classes omitted\n")
+                for (j in i until loaded.size) {
+                    entries.add(Entry(loaded[j].first, "", -2))
+                }
                 break
             }
             if (c == null) {
-                body.append(name).append(" load_fail=")
-                    .append(loadFail[name] ?: "other").append('\n')
+                entries.add(Entry(name,
+                    name + " load_fail=" +
+                        (loadFail[name] ?: "other") + "\n", -1))
                 continue
             }
             try {
-                body.append(describePresenceCandidate(c))
+                val (text, score) = describePresenceCandidate(c)
+                entries.add(Entry(name, text, score))
             } catch (t: Throwable) {
-                body.append(name).append(" describe_fail=")
-                    .append(if (t is LinkageError) "linkage" else "other")
-                    .append('\n')
+                entries.add(Entry(name,
+                    name + " describe_fail=" +
+                        (if (t is LinkageError) "linkage" else "other") +
+                        "\n", -1))
             }
         }
-        return "scan filter: class name contains aura + " +
-            "(lifecycle|presence), inner classes excluded; " +
-            "candidates=" + loaded.size +
+        entries.sortWith(compareByDescending<Entry> { it.score }
+            .thenBy { it.name })
+        val body = StringBuilder()
+        // Byte budget (not chars) with space reserved for
+        // the header and every candidate name, so the
+        // omitted-names tail can never be cut off by
+        // the display/export caps downstream.
+        fun utf8(text: String) =
+            text.toByteArray(Charsets.UTF_8).size
+        var reserve = 640
+        for (entry in entries) reserve += utf8(entry.name) + 1
+        val detailBudget = maxOf(0, 23500 - reserve)
+        var used = 0
+        val omitted = ArrayList<String>()
+        for (entry in entries) {
+            val entryBytes = utf8(entry.text)
+            if (entry.text.isNotEmpty() &&
+                used + entryBytes <= detailBudget) {
+                body.append(entry.text)
+                used += entryBytes
+            } else {
+                omitted.add(entry.name)
+            }
+        }
+        if (omitted.isNotEmpty()) {
+            body.append("details omitted for export budget")
+                .append(" (names only):\n")
+            for (name in omitted) body.append(name).append('\n')
+        }
+        return "scan=aura+(lifecycle|presence) inner excluded" +
+            " candidates=" + loaded.size +
             " complete=" + complete +
+            " budgeted=1 details_omitted=" + omitted.size +
             " original=" + PRESENCE_CLASS + ":" + originalState +
             "\n" + body.toString()
     }
 
-    private fun describePresenceCandidate(clazz: Class<*>): String {
+    private fun describePresenceCandidate(clazz: Class<*>): Pair<String, Int> {
         val sb = StringBuilder()
         val mods = clazz.modifiers
+        val lowName = clazz.name.lowercase()
+        var score = when {
+            lowName.contains("presence") -> 40
+            lowName.contains("lifecycle") -> 10
+            else -> 0
+        }
         sb.append(clazz.name)
         if (java.lang.reflect.Modifier.isInterface(mods)) sb.append(" interface")
         if (java.lang.reflect.Modifier.isAbstract(mods)) sb.append(" abstract")
@@ -392,6 +442,7 @@ class BlackBoxLoader {
                 if (fname != "INSTANCE" &&
                     !fname.lowercase().contains("instance") &&
                     f.type != clazz) continue
+                score += 20
                 sb.append("  field static ").append(fname)
                     .append(":").append(typeName(f.type))
                 if (c != clazz) sb.append(" @").append(c.name)
@@ -402,7 +453,7 @@ class BlackBoxLoader {
         val ctors = try { clazz.declaredConstructors } catch (t: Throwable) {
             sb.append("  ctors_unreadable\n"); emptyArray()
         }
-        for (ctor in ctors.sortedBy { it.parameterTypes.size }.take(3)) {
+        for (ctor in ctors.sortedBy { it.parameterTypes.size }.take(2)) {
             sb.append("  ctor (")
                 .append(ctor.parameterTypes.joinToString(",") { typeName(it) })
                 .append(")")
@@ -448,14 +499,19 @@ class BlackBoxLoader {
             depth++
         }
         methods.sortWith(compareBy({ it.depth }, { it.prio }, { it.sig }))
-        for (m in methods.take(20)) {
+        var methodScore = 0
+        for (m in methods) {
+            methodScore += when (m.prio) { 0 -> 30; 1 -> 10; else -> 2 }
+        }
+        score += minOf(methodScore, 120)
+        for (m in methods.take(12)) {
             sb.append("  method ").append(m.sig).append('\n')
         }
-        if (methods.size > 20) {
+        if (methods.size > 12) {
             sb.append("  methods matched=").append(methods.size)
-                .append(" omitted=").append(methods.size - 20).append('\n')
+                .append(" omitted=").append(methods.size - 12).append('\n')
         }
-        return sb.toString()
+        return sb.toString() to score
     }
 
     private fun typeName(t: Class<*>): String =

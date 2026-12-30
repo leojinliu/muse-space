@@ -55,6 +55,7 @@ stubs={
 'android.R':'class R {public static class drawable{public static int ic_dialog_info=1;}}',
 'android.util.AtomicFile':'''class AtomicFile {
  java.io.File f;public AtomicFile(java.io.File f){this.f=f;}
+ public java.io.FileInputStream openRead() throws Exception {return new java.io.FileInputStream(f);}
  public java.io.FileOutputStream startWrite() throws Exception {return new java.io.FileOutputStream(f+".tmp");}
  public void finishWrite(java.io.FileOutputStream out)throws Exception{out.close();assert new java.io.File(f+".tmp").renameTo(f);}
  public void failWrite(java.io.FileOutputStream out){throw new AssertionError();}
