@@ -69,6 +69,7 @@ stubs = {
   public android.app.Notification build(){return null;}
  }
 }""",
+"top.niunaijun.blackbox.core.system.notification.GmsComponentInventory":"class GmsComponentInventory { public static String report(android.content.Context context){return \"\";} }",
 "top.niunaijun.blackbox.core.system.user.BUserInfo":"class BUserInfo {public int id;}",
 "top.niunaijun.blackbox.core.system.user.BUserManagerService":"""class BUserManagerService {
  public static BUserManagerService get(){return new BUserManagerService();}
@@ -1719,7 +1720,7 @@ class Rewrite {
         "    static synchronized String hold()", "    public static synchronized String hold()").replace(
         "    static synchronized String current()", "    public static synchronized String current()"))
     subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"GuestWatch.java",current_core/"ColdWindowService.java",current_core/"SpaceEntrance.java",current_core/"SpaceScroll.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",current_core/"ColdStartGate.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
-                    core/"core/system/notification/NotificationChecks.java",core/"core/system/NotificationKeeper.java",
+                    core/"core/system/notification/MuseEvidence.java",core/"core/system/notification/NotificationChecks.java",core/"core/system/NotificationKeeper.java",
                     core/"DualPause.java",core/"core/system/DaemonService.java",root/"tests/PauseChecks.java",
                     core/"core/system/MuseProcesses.java",core/"core/system/KeepRecovery.java",root/"tests/OwnerChecks.java",
                     root/"tests/SourceChecks.java",root/"tests/GapChecks.java",root/"tests/StartupChecks.java",root/"tests/WindowChecks.java",root/"tests/PaceChecks.java",root/"tests/PermitChecks.java",root/"tests/RestartChecks.java",root/"tests/DirectChecks.java",root/"tests/TabChecks.java",root/"tests/ColdChecks.java",root/"tests/MarkChecks.java",app/"DualState.java",app/"DualBinding.java",app/"DualLedger.java",*t.glob("*.java")],check=True)

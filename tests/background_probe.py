@@ -10,6 +10,10 @@ inner=(b/'fake/delegate/InnerReceiverDelegate.java').read_text()
 perform=inner[inner.index('public void performReceive('):]
 code='''
 import java.util.*;
+class MuseEvidence {
+ enum Event {stop, sample15, sample90, sample300, sample600, sample1800, return_to_app, cancel_one, cancel_all}
+ static void mark(Event event){}
+}
 class Looper {static Looper getMainLooper(){return null;}}
 class BlackBoxCoreStub {static int backgrounds;static void onGuestBackground(){backgrounds++;}}
 class SystemClock {static long now;static long elapsedRealtime(){return now;}}
@@ -92,7 +96,7 @@ class Run {
     BackgroundProbe.transition(a,true);BackgroundProbe.transition(b,true);
     BackgroundProbe.transition(b,false);assert Handler.pending.isEmpty();
     BackgroundProbe.transition(a,false);BackgroundProbe.transition(a,false);
-    assert Handler.pending.size()==3;
+    assert Handler.pending.size()==5;
     var stale=Handler.pending.get(15000);
     BackgroundProbe.transition(b,true);assert Handler.pending.isEmpty();
     BackgroundProbe.transition(b,false);stale.run();assert events.isEmpty();
@@ -105,8 +109,17 @@ class Run {
     BackgroundProbe.transition(b,true);BackgroundProbe.transition(b,false);
     var late=Handler.pending.get(300000);BackgroundProbe.transition(b,true);late.run();
     assert events.size()==6;
+    BackgroundProbe.transition(b,true);BackgroundProbe.transition(b,false);
+    Handler.tick(600000,0);Handler.tick(1800000,5000);
+    assert events.get(6)==Client.background_600s && events.get(7)==Client.background_1800s;
+    BackgroundProbe.transition(b,true);BackgroundProbe.transition(b,false);
+    Handler.tick(600000,5001);Handler.tick(1800000,8000);
+    assert events.get(8)==Client.background_600s_late && events.get(9)==Client.background_1800s_late;
+    BackgroundProbe.transition(b,true);BackgroundProbe.transition(b,false);
+    var old=Handler.pending.get(1800000);
+    BackgroundProbe.transition(b,true);old.run();assert events.size()==10;
     BackgroundProbe.transition(a,true);assert Handler.pending.isEmpty();
-    System.out.println("PASS multiwindow, stale timer, duplicate stop, 15/90/300s, delayed wake and cancel");
+    System.out.println("PASS multiwindow, stale timer, duplicate stop, 15/90/300/600/1800s, delayed wake and cancel");
     var receiver=new ProxyBroadcastReceiver();var client=new Delegate();
     for(String action:List.of("com.google.android.c2dm.intent.RECEIVE","com.google.firebase.MESSAGING_EVENT",
             "com.google.android.c2dm.intent.REGISTRATION","com.google.android.c2dm.intent.REGISTER",

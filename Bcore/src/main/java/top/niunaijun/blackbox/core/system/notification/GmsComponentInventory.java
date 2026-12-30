@@ -52,7 +52,7 @@ public final class GmsComponentInventory {
 
     public static String report(Context context) {
         StringBuilder out = new StringBuilder();
-        out.append("\nGuest GMS/GSF component inventory (1.4.4; "
+        out.append("\nGuest GMS/GSF component inventory (1.4.5; "
                 + "hits = name contains checkin/gcm/c2dm/fcm/iid)");
         try {
             for (String pkg : PACKAGES) {
@@ -60,11 +60,14 @@ public final class GmsComponentInventory {
             }
             BlackBoxCore core = BlackBoxCore.get();
             List<BUserInfo> users = core == null ? null : core.getUsers();
+            // The same 60 component rows used to repeat for every profile.
+            // Deduplicate only byte-identical guest summaries in this export.
+            java.util.Map<String, Integer> seen = new java.util.HashMap<>();
             if (users != null) {
                 for (BUserInfo user : users) {
                     if (user == null || user.id < 0) continue;
                     for (String pkg : PACKAGES) {
-                        appendGuest(out, pkg, user.id);
+                        appendGuest(out, pkg, user.id, seen);
                     }
                 }
             }
@@ -95,7 +98,7 @@ public final class GmsComponentInventory {
     }
 
     private static void appendGuest(StringBuilder out, String pkg,
-            int userId) {
+            int userId, java.util.Map<String, Integer> seen) {
         IBPackageManagerService pms = null;
         try {
             // 1.4.2: bounded daemon-side summary. The 1.4.0/1.4.1
@@ -119,8 +122,11 @@ public final class GmsComponentInventory {
                         .append(pkg).append(" not installed");
                 return;
             }
+            String key = pkg + "\n" + summary;
+            Integer first = seen.get(key);
+            if (first == null) seen.put(key, userId);
             out.append("\nguest u").append(userId).append(' ')
-                    .append(pkg).append(' ').append(summary);
+                    .append(pkg).append(' ').append(first == null ? summary : "same inventory as u" + first);
         } catch (android.os.DeadObjectException e) {
             // Distinguish reply-too-large from real daemon
             // death: if the binder still pings, the daemon

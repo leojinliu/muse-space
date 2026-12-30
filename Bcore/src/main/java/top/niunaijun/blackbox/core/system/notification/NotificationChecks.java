@@ -138,7 +138,7 @@ public final class NotificationChecks {
         reg_lease_declared_other
     }
     private static final int MAX = 160;
-    private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
+    static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
     private static final ArrayDeque<Entry> queued = new ArrayDeque<>();
     private static boolean writing;
     // Short random labels correlate events only within a server lifetime.
@@ -769,7 +769,9 @@ public final class NotificationChecks {
         reg_checkin_trigger_thread_done,
         reg_checkin_heartbeat_ok, reg_checkin_heartbeat_slow,
         reg_checkin_trigger_explicit_sent,
-        reg_checkin_trigger_explicit_no_component
+        reg_checkin_trigger_explicit_no_component,
+        background_600s, background_600s_late, background_1800s, background_1800s_late,
+        reg_reply_request_forwarded, reg_reply_request_refused
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -781,6 +783,7 @@ public final class NotificationChecks {
     public static void identify(String pkg, int number, String label) {
         identify(pkg,number);
         if (label != null && label.matches("[0-9a-f]{6}")) traceLabel = Integer.parseInt(label,16);
+        MuseEvidence.identify(traceLabel, clientProcess);
     }
     public static final class Registration {
         // Append only. Ordinals are persisted.
@@ -795,7 +798,8 @@ public final class NotificationChecks {
             start_messenger_compat, start_token_request, start_register, start_other,
             broadcast_messenger_compat, broadcast_token_request, broadcast_register, broadcast_other,
             gms_grace_enter, gms_grace_rebind, gms_grace_destroy,
-            receive_other_target, receive_no_target, reply_other_target, reply_no_target
+            receive_other_target, receive_no_target, reply_other_target, reply_no_target,
+            window_no_visible_result, window_reply_only, window_refresh_only, window_reply_and_refresh
         }
         private static final int CAP = 128, SIZE = 40;
         private static final java.util.concurrent.atomic.AtomicInteger ids = new java.util.concurrent.atomic.AtomicInteger();
@@ -883,6 +887,12 @@ public final class NotificationChecks {
         private final long start = android.os.SystemClock.elapsedRealtime();
         private volatile long connected = -1;
         private static volatile Registration latest;
+        // Same-process observations during the bind interval, never a match
+        // to an individual request. Concurrent windows may overlap.
+        private static final java.util.concurrent.atomic.AtomicLong replies = new java.util.concurrent.atomic.AtomicLong();
+        private static final java.util.concurrent.atomic.AtomicLong refreshes = new java.util.concurrent.atomic.AtomicLong();
+        private final long replyBase = replies.get(), refreshBase = refreshes.get();
+        private final int owner = clientProcess, label = traceLabel;
         private Registration(String action) { note(Step.valueOf("bind_" + channel(action))); }
         public static synchronized Registration begin(String action) {
             if (clientProcess <= 0 || traceLabel < 0) return null;
@@ -905,11 +915,24 @@ public final class NotificationChecks {
         }
         public void note(Step s) {
             long now = android.os.SystemClock.elapsedRealtime();
+            if (owner != clientProcess || label != traceLabel) return;
             if (s == Step.connected) connected = now;
             long at = connected;
             appendStep(s,id,now-start,at < 0 ? -1 : now-at);
+            if (s == Step.release_client || s == Step.release_cleanup || s == Step.binder_death) {
+                boolean reply = replyBase != replies.get(), refresh = refreshBase != refreshes.get();
+                Step window = reply ? (refresh ? Step.window_reply_and_refresh : Step.window_reply_only)
+                        : (refresh ? Step.window_refresh_only : Step.window_no_visible_result);
+                appendStep(window, id, now-start, -1);
+            }
         }
-        static void signal(Step s) { appendStep(s,0,-1,-1); }
+        static void signal(Step s) {
+            if (s == Step.app_reply) replies.incrementAndGet();
+            if (s == Step.new_token_event) refreshes.incrementAndGet();
+            if (s == Step.app_receive || s == Step.app_dynamic) MuseEvidence.ingress(true);
+            if (s == Step.app_service) MuseEvidence.ingress(false);
+            appendStep(s,0,-1,-1);
+        }
         public static void outgoing(String action, String target, boolean service) {
             if (providerProcess == 0 || action == null) return;
             boolean receive = "com.google.android.c2dm.intent.RECEIVE".equals(action);
@@ -994,19 +1017,19 @@ public final class NotificationChecks {
             StringBuilder rows = new StringBuilder();
             java.util.Map<Integer,Stats> byProfile = new java.util.LinkedHashMap<>();
             Step[] values = Step.values();
-            try (RandomAccessFile f = new RandomAccessFile(journal(ctx),"r");
-                 java.nio.channels.FileLock lock = f.getChannel().tryLock(0,Long.MAX_VALUE,true)) {
-                if (lock == null || f.length() < 4) return "Trace busy";
-                int next = f.readInt();
+            try {
+                java.nio.ByteBuffer f = snapshot(journal(ctx), 4 + CAP * SIZE);
+                if (f == null || f.limit() < 4) return "Trace busy";
+                int next = f.getInt();
                 if (next < 0 || next >= CAP) return "Trace unavailable";
                 for (int i=0; i<CAP; i++) {
                     long off=4L+SIZE*((next+CAP-1-i)%CAP);
-                    if (off+SIZE > f.length()) continue;
-                    f.seek(off);
-                    long time=f.readLong();
+                    if (off+SIZE > f.limit()) continue;
+                    f.position((int)off);
+                    long time=f.getLong();
                     if (time<=since || time<now-86400000L || time>now) continue;
-                    int profile=f.readInt(), process=f.readInt(), id=f.readInt(), code=f.readInt();
-                    long age=f.readLong(), wait=f.readLong();
+                    int profile=f.getInt(), process=f.getInt(), id=f.getInt(), code=f.getInt();
+                    long age=f.getLong(), wait=f.getLong();
                     if (profile<0 || profile>0xffffff || process<1 || process>999999 ||
                             id<0 || id>999999 || code<0 || code>=values.length) continue;
                     Step s=values[code];
@@ -1048,6 +1071,7 @@ public final class NotificationChecks {
                 byProfile.computeIfAbsent(profile,k -> new Stats());
             if (rows.length()==0 && cumulative.isEmpty()) return "No observations";
             StringBuilder out = new StringBuilder("Observed callbacks only · newest 128 events / 24h · R per process · +ms from bind")
+                .append("\nwindow = same-process REGISTRATION/NEW_TOKEN during bind, may overlap, not proof of success")
                 .append("\nMessenger and network ingress unknown · counts may overlap · reply intents uncorrelated")
                 .append("\nStart/broadcast R is the most recent bind attempt within 60s and may be unrelated");
             for (java.util.Map.Entry<Integer,Stats> entry : byProfile.entrySet()) {
@@ -1103,6 +1127,9 @@ public final class NotificationChecks {
     private static final long[] lastClient = new long[Client.values().length];
     public static void identify(String pkg, int process) {
         traceLabel = -1;
+        MuseEvidence.identify(-1, 0);
+        Registration.latest = null;
+        lastReplyAt = -1;
         providerProcess = "com.google.android.gms".equals(pkg) && process > 0 && process <= 999999 ? process : 0;
         clientProcess = "com.facebook.aura".equals(pkg) && process > 0 && process <= 999999 ? process : 0;
         otherProcess = providerProcess == 0 && clientProcess == 0 && process > 0 && process <= 999999 ? process : 0;
@@ -1762,6 +1789,7 @@ public final class NotificationChecks {
     // now means a non-empty final answer, not merely a non-null
     // hook return.
     public static void probeDns(String hostname, int outcome) {
+        if (clientProcess > 0) MuseEvidence.dns(outcome);
         if (providerProcess == 0) return;
         try {
             String h = hostname == null ? "" : hostname.toLowerCase(java.util.Locale.US);
@@ -2204,7 +2232,7 @@ public final class NotificationChecks {
     }
     // Only on WRITER. A GMS callback and the guest frequently append at the
     // same instant. Limit contention waits and never block the UI or Binder.
-    private static java.nio.channels.FileLock writerLock(RandomAccessFile data)
+    static java.nio.channels.FileLock writerLock(RandomAccessFile data)
             throws java.io.IOException, InterruptedException {
         for (int i = 0; i < 4; i++) {
             if (i != 0) Thread.sleep(i);
@@ -2222,22 +2250,34 @@ public final class NotificationChecks {
     private static String guestReport(Context ctx) {
         return readRing(ctx,Ring.GUEST) + readRing(ctx,Ring.BACK) + readRing(ctx,Ring.DELIVERY) + readRing(ctx,Ring.PUSH) + readRing(ctx,Ring.REG);
     }
+    // Copy only the bounded journal under its lock. Formatting timestamps
+    // while holding it can outlast the writer's short contention budget.
+    static java.nio.ByteBuffer snapshot(File file, int max) throws IOException {
+        try (RandomAccessFile data = new RandomAccessFile(file, "r");
+             java.nio.channels.FileLock lock = data.getChannel().tryLock(0, Long.MAX_VALUE, true)) {
+            if (lock == null) return null;
+            byte[] bytes = new byte[(int) Math.min(data.length(), max)];
+            data.readFully(bytes);
+            return java.nio.ByteBuffer.wrap(bytes);
+        }
+    }
+
     private static String readRing(Context ctx, Ring ring) {
         long now = System.currentTimeMillis();
-        try (RandomAccessFile data = new RandomAccessFile(clientFile(ctx,ring),"r");
-             java.nio.channels.FileLock lock = data.getChannel().tryLock(0,Long.MAX_VALUE,true)) {
-            if (lock == null) return "";
-            int at = data.readInt();
+        try {
+            java.nio.ByteBuffer data = snapshot(clientFile(ctx,ring), 4 + 16 * ring.cap);
+            if (data == null || data.limit() < 4) return "";
+            int at = data.getInt();
             if (at < 0 || at >= ring.cap) return "";
             StringBuilder result = new StringBuilder();
             Client[] events = Client.values();
             int count = 0;
             for (int i=1; i<=ring.cap && count<ring.cap; i++) {
                 long pos = 4L+16L*((ring.cap+at-i)%ring.cap);
-                if (data.length() < pos+16) continue;
-                data.seek(pos);
-                long time = data.readLong();
-                int number = data.readInt(), code = data.readInt();
+                if (data.limit() < pos+16) continue;
+                data.position((int)pos);
+                long time = data.getLong();
+                int number = data.getInt(), code = data.getInt();
                 if (time <= now-86400000L || time>now || number<1 || number>999999 ||
                         code<0 || code>=events.length) continue;
                 if (count++ == 0) result.append("\n\n" + ring.title + " checks · newest recorded first");
@@ -2250,6 +2290,7 @@ public final class NotificationChecks {
 
     public static void attempted() {
         client(Client.notify_called);
+        MuseEvidence.post();
         try (FileOutputStream out = new FileOutputStream(attemptFile(BlackBoxCore.getContext()))) {
             out.write(1);
         } catch (Exception ignored) { }
@@ -2482,10 +2523,11 @@ public final class NotificationChecks {
         // 1.3.99: guest/host GMS component inventory right
         // after the checkin summary, before the event rings.
         return checkinSummary(context)
+                + MuseEvidence.report(context,true) + MuseEvidence.report(context,false) + "\n"
                 + GmsComponentInventory.report(context) + "\n"
                 + render(context,true) + guestReport(context);
     }
-    private static String stamp(long now,long time,boolean precise) {
+    static String stamp(long now,long time,boolean precise) {
         if (!precise) return Math.max(0L,now/60000L-time/60000L)+"m";
         java.text.SimpleDateFormat date = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",java.util.Locale.US);
         date.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));

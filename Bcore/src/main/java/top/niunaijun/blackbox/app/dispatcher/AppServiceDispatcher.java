@@ -393,6 +393,10 @@ public class AppServiceDispatcher {
                 try {
                     boolean ok = delegate.transact(code, data, reply, flags);
                     NotificationChecks.client(NotificationChecks.Client.reg_reply_transact_out);
+                    // Messenger SEND accepted by Binder, not a reply or a token.
+                    if (code == IBinder.FIRST_CALL_TRANSACTION && (flags & IBinder.FLAG_ONEWAY) != 0)
+                        NotificationChecks.client(ok ? NotificationChecks.Client.reg_reply_request_forwarded
+                                : NotificationChecks.Client.reg_reply_request_refused);
                     return ok;
                 } catch (RemoteException | RuntimeException e) {
                     NotificationChecks.client(NotificationChecks.Client.reg_reply_transact_error);

@@ -48,6 +48,7 @@ stubs={
 'android.os.Build':'class Build {public static class VERSION {public static int SDK_INT=37;} public static class VERSION_CODES{public static final int O=26,M=23;}}',
 'android.os.RemoteException':'class RemoteException extends Exception {}',
 'android.os.DeadObjectException':'class DeadObjectException extends RemoteException {}',
+'android.system.OsConstants':'class OsConstants {public static final int AF_INET=2, AF_INET6=10;}',
 'android.os.SystemClock':'class SystemClock {public static long now; public static long elapsedRealtime(){return now;}}',
 'android.os.IBinder':'interface IBinder {interface DeathRecipient {void binderDied();} void linkToDeath(DeathRecipient r,int flags) throws RemoteException; boolean unlinkToDeath(DeathRecipient r,int flags); boolean isBinderAlive(); boolean pingBinder();}',
 'android.os.Binder':'class Binder implements IBinder {public static int getCallingPid(){return 9;}public boolean live=true;public DeathRecipient watch;public void linkToDeath(DeathRecipient r,int flags) throws RemoteException {if (!live)throw new RemoteException();assert watch==null;watch=r;} public boolean unlinkToDeath(DeathRecipient r,int flags){if (watch!=r)return false;watch=null;return true;} public boolean isBinderAlive(){return live;} public boolean pingBinder(){return live;}}',
@@ -169,7 +170,7 @@ stubs={
  public static android.os.IBinder binder;
  public android.os.IBinder getService(String name){return binder;}
  static android.content.Context app=new android.content.Context();public static android.content.Context getContext(){return app;}
- public static String getHostPkg(){return "host";} public static BlackBoxCore getBActivityManager(){return new BlackBoxCore();} public static top.niunaijun.blackbox.fake.frameworks.BPackageManager getBPackageManager(){return new top.niunaijun.blackbox.fake.frameworks.BPackageManager();} public void onGuestBackground(){} public java.util.List<top.niunaijun.blackbox.core.system.user.BUserInfo> getUsers(){return java.util.List.of();}}''',
+ public static String getHostPkg(){return "host";} public static BlackBoxCore getBActivityManager(){return new BlackBoxCore();} public static top.niunaijun.blackbox.fake.frameworks.BPackageManager getBPackageManager(){return new top.niunaijun.blackbox.fake.frameworks.BPackageManager();} public void onGuestBackground(){} public java.util.List<top.niunaijun.blackbox.core.system.user.BUserInfo> getUsers(){return inventoryUsers;} public static final java.util.List<top.niunaijun.blackbox.core.system.user.BUserInfo> inventoryUsers = new java.util.ArrayList<>();}''',
 'top.niunaijun.blackbox.utils.compat.BuildCompat':'class BuildCompat {public static boolean isOreo(){return true;}}',
 'top.niunaijun.blackbox.proxy.ProxyManifest':'class ProxyManifest {public static String getProxyService(int slot){return "p"+slot;}}',
 'top.niunaijun.blackbox.proxy.ProxyService':'class ProxyService {public static final String ACTION_KEEP_ALIVE="keep";public static final String ACTION_REG_HOLD="hold";public static final String ACTION_REG_HOLD_FGS="hold_fgs";public static final String ACTION_REG_HOLD_STOP="hold_stop";}',
@@ -202,6 +203,7 @@ pkg+'.user.BUserManagerService':'''class BUserManagerService {
     pi.services=new android.content.pm.ServiceInfo[]{};
     return pi;}
    public String getComponentInventory(String p,int u){
+    if(u==2)return "version=different";
     return "version=stub receivers=1 services=0\\n  recv "+p+".checkin.CheckinServiceTriggerReceiver enabled=true exported=true process="+p+"\\n  hits=1";}
    public android.os.IBinder asBinder(){return new android.os.Binder();}};}}''',
 pkg+'.pm.IBPackageManagerService':'interface IBPackageManagerService {android.content.pm.PackageInfo getPackageInfo(String p,int f,int u) throws android.os.RemoteException; String getComponentInventory(String p,int u) throws android.os.RemoteException; android.os.IBinder asBinder();}',
@@ -245,7 +247,9 @@ with TemporaryDirectory() as folder:
   namespace,cls=name.rsplit('.',1)
   (t/(cls+'.java')).write_text('package '+namespace+';\n'+imports+'\npublic '+body)
  (t/'PresenceFixture.java').write_text('package top.niunaijun.blackbox.core.system.notification; public class PresenceFixture {public static String key(String tag){return NotificationRoute.tag("com.facebook.aura",1,tag);} public static BNotificationManagerService make(java.util.concurrent.ScheduledExecutorService timer){return new BNotificationManagerService(new NotificationPresence(timer));}}')
- files=[n/(c+'.java') for c in ['BackgroundProbe','BNotificationManagerService','NotificationPresence','NotificationRoute','NotificationRecord','NotificationChecks','GmsComponentInventory']]
- subprocess.run(['javac','-d',t,core/'NotificationKeeper.java',base/'GuestWatch.java',*files,base/'fake/frameworks/BNotificationManager.java',root/'tests/NotificationTests.java',*t.glob('*.java')],check=True)
+ files=[n/(c+'.java') for c in ['MuseEvidence','BackgroundProbe','BNotificationManagerService','NotificationPresence','NotificationRoute','NotificationRecord','NotificationChecks','GmsComponentInventory']]
+ subprocess.run(['javac','-d',t,core/'NotificationKeeper.java',base/'GuestWatch.java',*files,base/'fake/frameworks/BNotificationManager.java',root/'tests/NotificationTests.java',root/'tests/EvidenceTests.java',*t.glob('*.java')],check=True)
+ (t/'evidence').mkdir()
+ subprocess.run(['java','-ea','-cp',t,pkg+'.notification.EvidenceTests'],cwd=t/'evidence',check=True,timeout=20)
  subprocess.run(['java','-ea','-cp',t,pkg+'.NotificationTests'],cwd=t,check=True,timeout=20)
  subprocess.run(['java','-ea','-cp',t,pkg+'.NotificationTests','counters-read'],cwd=t,check=True,timeout=20)

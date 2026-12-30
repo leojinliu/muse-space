@@ -110,6 +110,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
     }
 
     public void cancelAllForCaller() {
+        BackgroundProbe.cancellation(true);
         int visibility = BackgroundProbe.notification(true);
         try {
             serviceForCall().cancelAllForCaller(BActivityThread.getUserId(), visibility);
@@ -119,6 +120,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
     }
 
     public void cancelNotificationWithTag(int id, String tag) {
+        BackgroundProbe.cancellation(false);
         int visibility = BackgroundProbe.notification(true);
         try {
             serviceForCall().cancelNotificationWithTag(id, tag, BActivityThread.getUserId(), visibility);

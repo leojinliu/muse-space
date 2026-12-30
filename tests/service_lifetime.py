@@ -16,10 +16,13 @@ stubs = {
  public void linkToDeath(DeathRecipient d,int flags)throws RemoteException {}
  public void unlinkToDeath(DeathRecipient d,int flags){}
  public static final int FLAG_ONEWAY=1,FIRST_CALL_TRANSACTION=1,PING_TRANSACTION=1599098439;
- public boolean transact(int c,Parcel d,Parcel r,int f)throws RemoteException {return true;}
+ public static boolean accept=true;
+ public static Parcel seen;
+ public boolean transact(int c,Parcel d,Parcel r,int f)throws RemoteException {seen=d;return accept;}
 }''',
 'android.os.Parcel':'class Parcel {}',
 'android.os.Binder':'''class Binder extends IBinder {
+ public boolean transact(int c,Parcel d,Parcel r,int f)throws RemoteException {return onTransact(c,d,r,f);}
  protected boolean onTransact(int c,Parcel d,Parcel r,int f)throws RemoteException {return false;}
 }''',
 'android.os.RemoteException':'class RemoteException extends Exception {}',
@@ -83,7 +86,7 @@ pkg+'core.system.notification.NotificationChecks':'''class NotificationChecks {
  public enum Client {push_bind,push_bound,push_bind_failed,gms_bind_enter,gms_bind_ready,gms_bind_failed,
  gms_bind_service,gms_bind_cached,gms_bind_null,gms_bind_shared,gms_bind_last,gms_bind_setup_slow,gms_bind_call_slow,
  gms_bind_unbound,gms_bind_destroying,gms_bind_destroyed,gms_bind_retained,
- gms_bind_release_failed,gms_bind_detached,gms_bind_release_slow,gms_grace_enter,gms_grace_rebind,gms_grace_destroy,gms_grace_cancel_start,gms_grace_cancel_stop,gms_grace_cancel_replaced,gms_grace_skip_record,gms_grace_skip_started,gms_grace_skip_connected,reg_reply_transact_in,reg_reply_transact_out,reg_reply_transact_error,reg_reply_oneway,reg_reply_code_first,reg_reply_code_ping,reg_reply_code_other}
+ gms_bind_release_failed,gms_bind_detached,gms_bind_release_slow,gms_grace_enter,gms_grace_rebind,gms_grace_destroy,gms_grace_cancel_start,gms_grace_cancel_stop,gms_grace_cancel_replaced,gms_grace_skip_record,gms_grace_skip_started,gms_grace_skip_connected,reg_reply_transact_in,reg_reply_transact_out,reg_reply_transact_error,reg_reply_oneway,reg_reply_code_first,reg_reply_code_ping,reg_reply_code_other,reg_reply_request_forwarded,reg_reply_request_refused}
  public static String history="";
  public static Client last;
  public static int slowSetup,slowCall;
@@ -107,12 +110,22 @@ import top.niunaijun.blackbox.entity.UnbindRecord;
 import top.niunaijun.blackbox.app.dispatcher.AppServiceDispatcher;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
 class Lifetime {
- public static void main(String[] args){
+ public static void main(String[] args)throws Exception{
     var d=AppServiceDispatcher.get();
     Intent a=new Intent("register-a"), b=new Intent("register-b");
     android.os.SystemClock.setup=5000;android.os.SystemClock.call=4999;
     var first=d.onBind(a);
     assert first!=null && first==d.onBind(b) && binds==1;
+    var parcel=new android.os.Parcel();
+    assert first.transact(1,parcel,null,1) && android.os.IBinder.seen==parcel;
+    assert NotificationChecks.last==NotificationChecks.Client.reg_reply_request_forwarded;
+    android.os.IBinder.accept=false;
+    assert !first.transact(1,parcel,null,1);
+    assert NotificationChecks.last==NotificationChecks.Client.reg_reply_request_refused;
+    android.os.IBinder.accept=true;
+    first.transact(1599098439,parcel,null,0);
+    assert NotificationChecks.last==NotificationChecks.Client.reg_reply_transact_out;
+    System.out.println("PASS registration one-way forward/refusal vs ping, original parcel preserved");
     assert NotificationChecks.slowSetup==1 && NotificationChecks.slowCall==0;
     android.os.SystemClock.setup=4999;android.os.SystemClock.call=5000;
     d.onUnbind(a);

@@ -8,6 +8,7 @@ import black.libcore.io.BRLibcore;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.core.IOCore;
+import top.niunaijun.blackbox.core.system.notification.MuseEvidence;
 import top.niunaijun.blackbox.fake.hook.ClassInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
@@ -56,7 +57,20 @@ public class OsStub extends ClassInvocationStub {
                 }
             }
         }
-        return super.invoke(proxy, method, args);
+        Object result = null;
+        boolean failed = true;
+        try {
+            result = super.invoke(proxy, method, args);
+            failed = false;
+            return result;
+        } finally {
+            // First argument is a family or descriptor. Never pass a buffer or address.
+            if (args != null && args.length > 0 &&
+                    (args[0] instanceof java.io.FileDescriptor || "socket".equals(method.getName()))) {
+                try { MuseEvidence.io(method.getName(), args[0], result, failed); }
+                catch (RuntimeException | LinkageError ignored) {}
+            }
+        }
     }
 
     @ProxyMethod("getuid")
