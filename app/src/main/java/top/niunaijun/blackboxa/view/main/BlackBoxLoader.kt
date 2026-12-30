@@ -146,13 +146,38 @@ class BlackBoxLoader {
             presenceScanDone = true
             val candidates = scanPresenceCandidates(loader)
             NotificationChecks.probePresenceScan(candidates.size)
+            // 1.4.9: record candidate class/method names
+            // to diagnostics before trying, so the report
+            // exists even if a try succeeds. 1.4.8 found
+            // 24 candidates, none matched the flexible
+            // pattern, and names were never recorded --
+            // the current entry cannot be identified
+            // without them. Names/signatures only, no
+            // field values, no invocation from the
+            // recorder. Record-only build: no blind call
+            // to a semantically unclear method.
+            val loaded = ArrayList<Pair<String, Class<*>?>>()
+            val loadFail = HashMap<String, String>()
             for (name in candidates) {
                 if (name == PRESENCE_CLASS) continue
-                val c = try {
-                    loader.loadClass(name)
+                try {
+                    loaded.add(name to loader.loadClass(name))
                 } catch (t: Throwable) {
-                    continue
+                    loaded.add(name to null)
+                    loadFail[name] = when (t) {
+                        is ClassNotFoundException -> "cnf"
+                        is NoClassDefFoundError -> "ncdf"
+                        is LinkageError -> "linkage"
+                        else -> "other"
+                    }
                 }
+            }
+            NotificationChecks.recordPresenceCandidates(
+                presenceCandidateReport(
+                    if (clazz == null) "cnf" else "loaded",
+                    loaded, loadFail, candidates.size >= 40))
+            for ((_, c) in loaded) {
+                if (c == null) continue
                 val r = tryPresenceOn(c)
                 if (r == -1) {
                     presenceAppliedUsers.add(userId)
@@ -293,6 +318,148 @@ class BlackBoxLoader {
         }
         return out
     }
+
+    // 1.4.9: candidate report for diagnostics. Stable
+    // order, no timestamps (content compare dedupes
+    // across profiles). Method filter is record-only
+    // and wider than the try pattern. Own-declared
+    // methods first, then keyword priority, then
+    // signature; matched/omitted counts recorded so
+    // the 20 cap cannot silently hide the entry.
+    // Bounded by a deadline checked between classes;
+    // complete=0 marks a partial report.
+    private fun presenceCandidateReport(
+        originalState: String,
+        loaded: List<Pair<String, Class<*>?>>,
+        loadFail: Map<String, String>,
+        scanCapped: Boolean
+    ): String {
+        val deadline = System.currentTimeMillis() + 2000
+        val body = StringBuilder()
+        // complete=1 only when the scan hit no cap and
+        // every candidate was described in time.
+        var complete = if (scanCapped) 0 else 1
+        for ((name, c) in loaded.sortedBy { it.first }) {
+            if (System.currentTimeMillis() > deadline) {
+                complete = 0
+                body.append("... report deadline, remaining classes omitted\n")
+                break
+            }
+            if (c == null) {
+                body.append(name).append(" load_fail=")
+                    .append(loadFail[name] ?: "other").append('\n')
+                continue
+            }
+            try {
+                body.append(describePresenceCandidate(c))
+            } catch (t: Throwable) {
+                body.append(name).append(" describe_fail=")
+                    .append(if (t is LinkageError) "linkage" else "other")
+                    .append('\n')
+            }
+        }
+        return "scan filter: class name contains aura + " +
+            "(lifecycle|presence), inner classes excluded; " +
+            "candidates=" + loaded.size +
+            " complete=" + complete +
+            " original=" + PRESENCE_CLASS + ":" + originalState +
+            "\n" + body.toString()
+    }
+
+    private fun describePresenceCandidate(clazz: Class<*>): String {
+        val sb = StringBuilder()
+        val mods = clazz.modifiers
+        sb.append(clazz.name)
+        if (java.lang.reflect.Modifier.isInterface(mods)) sb.append(" interface")
+        if (java.lang.reflect.Modifier.isAbstract(mods)) sb.append(" abstract")
+        clazz.superclass?.let { sb.append(" extends ").append(it.name) }
+        val ifaces = try { clazz.interfaces } catch (t: Throwable) { emptyArray() }
+        if (ifaces.isNotEmpty()) {
+            sb.append(" implements ")
+                .append(ifaces.joinToString(",") { it.name })
+        }
+        sb.append('\n')
+        // Singleton-ish static fields: name/type only,
+        // values never read here.
+        var c: Class<*>? = clazz
+        while (c != null && c != Any::class.java) {
+            val fields = try { c.declaredFields } catch (t: Throwable) {
+                sb.append("  fields_unreadable\n"); emptyArray()
+            }
+            for (f in fields) {
+                if (!java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+                val fname = f.name
+                if (fname != "INSTANCE" &&
+                    !fname.lowercase().contains("instance") &&
+                    f.type != clazz) continue
+                sb.append("  field static ").append(fname)
+                    .append(":").append(typeName(f.type))
+                if (c != clazz) sb.append(" @").append(c.name)
+                sb.append('\n')
+            }
+            c = c.superclass
+        }
+        val ctors = try { clazz.declaredConstructors } catch (t: Throwable) {
+            sb.append("  ctors_unreadable\n"); emptyArray()
+        }
+        for (ctor in ctors.sortedBy { it.parameterTypes.size }.take(3)) {
+            sb.append("  ctor (")
+                .append(ctor.parameterTypes.joinToString(",") { typeName(it) })
+                .append(")")
+            if (java.lang.reflect.Modifier.isPublic(ctor.modifiers)) sb.append(" public")
+            sb.append('\n')
+        }
+        // Related methods, own class first then parents.
+        data class M(val depth: Int, val prio: Int, val sig: String)
+        val seen = HashSet<String>()
+        val methods = ArrayList<M>()
+        var depth = 0
+        c = clazz
+        while (c != null && c != Any::class.java && depth < 6) {
+            val declared = try { c.declaredMethods } catch (t: Throwable) {
+                sb.append("  methods_unreadable @").append(c.name).append('\n')
+                emptyArray()
+            }
+            for (m in declared) {
+                if (m.isSynthetic || m.isBridge) continue
+                val low = m.name.lowercase()
+                val prio = when {
+                    low.contains("presence") || low.contains("surface") ||
+                        low.contains("visibility") -> 0
+                    low.contains("foreground") || low.contains("background") ||
+                        low.contains("visible") -> 1
+                    low.contains("lifecycle") || low.contains("active") ||
+                        low.contains("resume") || low.contains("pause") ||
+                        low.contains("state") -> 2
+                    else -> continue
+                }
+                val params = m.parameterTypes.joinToString(",") { typeName(it) }
+                val key = m.name + "(" + params + ")"
+                if (!seen.add(key)) continue
+                val sig = (if (java.lang.reflect.Modifier.isStatic(m.modifiers))
+                    "static " else "") +
+                    (if (java.lang.reflect.Modifier.isPublic(m.modifiers))
+                        "public " else "") +
+                    m.name + "(" + params + "):" + typeName(m.returnType) +
+                    (if (c != clazz) " @" + c.name else "")
+                methods.add(M(depth, prio, sig))
+            }
+            c = c.superclass
+            depth++
+        }
+        methods.sortWith(compareBy({ it.depth }, { it.prio }, { it.sig }))
+        for (m in methods.take(20)) {
+            sb.append("  method ").append(m.sig).append('\n')
+        }
+        if (methods.size > 20) {
+            sb.append("  methods matched=").append(methods.size)
+                .append(" omitted=").append(methods.size - 20).append('\n')
+        }
+        return sb.toString()
+    }
+
+    private fun typeName(t: Class<*>): String =
+        t.name.removePrefix("java.lang.")
 
     private fun findField(
         clazz: Class<*>,

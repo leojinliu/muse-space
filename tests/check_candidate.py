@@ -8,7 +8,7 @@ def run(tool,*args):
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='538' versionName='1.4.8'" in info
+assert "package: name='com.local.musespace' versionCode='539' versionName='1.4.9'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -47,7 +47,9 @@ with zipfile.ZipFile(apk) as z:
     assert 'lib/arm64-v8a/libblackbox.so' in z.namelist()
     dex=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex'))
 print('PASS ZIP integrity, native library, alignment and no signature')
-for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycleManager"]:
+for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycleManager",
+             b"presence-candidates-v1", b"Presence candidates", b"recordPresenceCandidates",
+             b"checkin-trigger-v149-"]:
     assert name in dex, name
 assert b"skipPresence" not in dex
 for method in (b"registerFrameCommitCallback", b"unregisterFrameCommitCallback"):
@@ -62,7 +64,7 @@ assert b"guest_lifecycle" in dex
 print('PASS presence A/B markers in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','538'),('VERSION_NAME','"1.4.8"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','539'),('VERSION_NAME','"1.4.9"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:

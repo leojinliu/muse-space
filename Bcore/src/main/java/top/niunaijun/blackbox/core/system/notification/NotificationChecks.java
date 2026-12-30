@@ -1690,6 +1690,92 @@ public final class NotificationChecks {
         for (int i = 0; i < Math.max(0, candidates); i++)
             bumpCumulative(CC_PRESENCE_SCAN_CANDIDATES);
     }
+    // 1.4.9: presence candidate class/method names for
+    // diagnostics (1.4.8 scan found 24 candidates, none
+    // matched, names never recorded). Names/signatures
+    // only -- no field values, no user data. One shared
+    // file, compare-and-replace under the journal lock
+    // so multiple profiles dedupe to a single copy; a
+    // partial report (complete=0) never overwrites a
+    // complete one. Private no-backup storage, shown
+    // only in the diagnostic export.
+    private static File presenceCandidatesFile(Context ctx) {
+        return new File(ctx.getNoBackupFilesDir(),
+                "presence-candidates-v1");
+    }
+    public static void recordPresenceCandidates(String report) {
+        if (report == null || report.isEmpty()) return;
+        // A truncated report is by definition partial:
+        // downgrade complete so it cannot block or
+        // overwrite a genuinely complete one.
+        final String text = report.length() > 60000
+                ? report.substring(0, 60000)
+                        .replaceFirst("complete=1", "complete=0")
+                        + "\n... truncated\n"
+                : report;
+        try {
+            WRITER.execute(() -> {
+                try {
+                    Context ctx = BlackBoxCore.getContext();
+                    if (ctx == null) return;
+                    try (RandomAccessFile f = new RandomAccessFile(
+                            Registration.journal(ctx), "rw");
+                         java.nio.channels.FileLock lock =
+                                 writerLock(f)) {
+                        if (lock == null) return;
+                        String existing = readPresenceCandidates(ctx);
+                        if (text.equals(existing)) return;
+                        if (existing != null
+                                && existing.contains("complete=1")
+                                && !text.contains("complete=1"))
+                            return;
+                        AtomicFile store = new AtomicFile(
+                                presenceCandidatesFile(ctx));
+                        FileOutputStream stream = store.startWrite();
+                        try {
+                            stream.write(text.getBytes(
+                                    java.nio.charset.StandardCharsets.UTF_8));
+                            stream.flush();
+                            store.finishWrite(stream);
+                        } catch (Exception failure) {
+                            store.failWrite(stream);
+                        }
+                    }
+                } catch (Exception | LinkageError ignored) { }
+            });
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+    // Bounded read; null when absent/unreadable. Caller
+    // either holds the journal lock or accepts a racy
+    // display read (AtomicFile keeps writes whole).
+    private static String readPresenceCandidates(Context ctx) {
+        try {
+            File file = presenceCandidatesFile(ctx);
+            if (!file.isFile()) return null;
+            byte[] buf = new byte[65536];
+            int total = 0;
+            // AtomicFile.openRead recovers the backup if a
+            // write was interrupted mid-replace.
+            try (FileInputStream in =
+                    new AtomicFile(file).openRead()) {
+                int r;
+                while (total < buf.length
+                        && (r = in.read(buf, total,
+                                buf.length - total)) > 0)
+                    total += r;
+            }
+            if (total == 0) return null;
+            return new String(buf, 0, total,
+                    java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception | LinkageError e) {
+            return null;
+        }
+    }
+    private static String presenceCandidatesForSummary(Context ctx) {
+        String text = readPresenceCandidates(ctx);
+        return text != null ? text.trim()
+                : "(none recorded yet)";
+    }
     // Global svc checkin bind+start minus phenotype, for the
     // trigger's post-send activity check. Global, not
     // per-profile: a delta proves checkin activity happened
@@ -2579,7 +2665,10 @@ public final class NotificationChecks {
             + cc[CC_PRESENCE_FAIL_OTHER]
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
-            + " (1.4.8+; flexible reflection + dex scan)";
+            + " (1.4.8+; flexible reflection + dex scan)"
+            + "\nPresence candidates (1.4.9+; class/method"
+            + " names only, one deduped copy):\n"
+            + presenceCandidatesForSummary(ctx);
         java.util.function.IntFunction<Integer> n =
                 code -> c[code];
         return "Checkin summary 24h ring counts (deduped probes undercount)"

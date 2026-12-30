@@ -109,7 +109,10 @@ public final class GmsCheckinTrigger {
     // block the fixed SecretCode retry.
     // 1.4.7: prefix again for the delivery-probe retry
     // (1.4.6 secret sent 4/4, completion still zero).
-    private static final String MARKER_PREFIX = "checkin-trigger-v148-";
+    // 1.4.9: prefix again so the presence-candidate
+    // recording build also re-runs the checkin trigger
+    // instead of sitting out a 1.4.8 cooldown.
+    private static final String MARKER_PREFIX = "checkin-trigger-v149-";
     private static final long ACTIVITY_MS = 6L * 60 * 60 * 1000;
     private static final long COOLDOWN_MS = 30L * 60 * 1000;
     private static final long FAIL_BACKOFF_MS = 10L * 60 * 1000;
