@@ -37,10 +37,25 @@ public final class EvidenceTests {
                 assert java.nio.file.Files.readString(file).equals(next);
             }
         }
-        String complete = candidateReport(24, true, false, true);
+        // 1.5.9 independently supersedes a 1.5.8 report that already has
+        // method_dump, even with fewer candidates or a partial scan.
+        String callerMarker = "caller_xref lifecycle_constructors_v1 hits=1 dropped=0 deadline_hit=";
+        for (int oldCount : new int[]{6, 24}) {
+            for (boolean deadline : new boolean[]{false, true}) {
+                String old = candidateReport(oldCount, true, false, true);
+                String next = candidateReport(6, false, deadline, true)
+                        + callerMarker + (deadline ? 1 : 0) + "\n";
+                java.nio.file.Files.writeString(file, old);
+                NotificationChecks.recordPresenceCandidates(next);
+                NotificationChecks.WRITER.submit(() -> {}).get();
+                assert java.nio.file.Files.readString(file).equals(next);
+            }
+        }
+        String complete = candidateReport(24, true, false, true) + callerMarker + "0\n";
         java.nio.file.Files.writeString(file, complete);
-        for (String partial : new String[]{candidateReport(6, false, true, true),
-                candidateReport(6, true, false, true), candidateReport(24, false, false, true)}) {
+        for (String partial : new String[]{candidateReport(6, false, true, true) + callerMarker + "1\n",
+                candidateReport(6, true, false, true) + callerMarker + "0\n",
+                candidateReport(24, false, false, true) + callerMarker + "0\n"}) {
             NotificationChecks.recordPresenceCandidates(partial);
             NotificationChecks.WRITER.submit(() -> {}).get();
             assert java.nio.file.Files.readString(file).equals(complete);
@@ -76,7 +91,7 @@ public final class EvidenceTests {
         assert exported.contains("candidate report truncated for export");
         assert exported.contains("complete=0");
         java.nio.file.Files.delete(file);
-        System.out.println("PASS 1.5.8 candidate retention upgrade and UTF-8 storage/export budgets");
+        System.out.println("PASS 1.5.8/1.5.9 candidate retention upgrades and UTF-8 storage/export budgets");
     }
     static void run() throws Exception {
         candidateRetention();
