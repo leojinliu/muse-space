@@ -14,6 +14,10 @@ A lightweight, minimal-permission, open-source Android virtual container tailore
 
 <img src="docs/screenshots/ai-folder.jpg" width="360" alt="手机上五个 Muse 分身">
 
+一个容器里切分身：
+
+<img src="docs/screenshots/spaces-picker.jpg" width="360" alt="Spaces 切换分身">
+
 ---
 
 ## Features / 核心特性
