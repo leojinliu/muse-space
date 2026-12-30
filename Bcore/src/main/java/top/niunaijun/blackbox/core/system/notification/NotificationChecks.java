@@ -1757,8 +1757,26 @@ public final class NotificationChecks {
                             // and method hits must not be
                             // discarded with it.
                             boolean methodUpgrade =
-                                    text.contains("method_scan")
-                                    && !existing.contains("method_scan");
+                                    (text.contains("method_scan")
+                                        && !existing.contains("method_scan"))
+                                    || (text.contains("string_scan")
+                                        && !existing.contains("string_scan"));
+                            // A complete string scan is not
+                            // replaced by a deadline-truncated
+                            // one; a complete new scan replaces
+                            // a truncated stored one.
+                            boolean existingStringComplete =
+                                    stringScanComplete(existing);
+                            boolean newStringComplete =
+                                    stringScanComplete(text);
+                            if (existingStringComplete
+                                    && !newStringComplete
+                                    && text.contains("string_scan"))
+                                return;
+                            if (newStringComplete
+                                    && !existingStringComplete
+                                    && existing.contains("string_scan"))
+                                methodUpgrade = true;
                             if (existingCount > newCount
                                     && !methodUpgrade
                                     && !(existingTruncated
@@ -1810,6 +1828,16 @@ public final class NotificationChecks {
             i++;
         }
         return any ? value : -1;
+    }
+    // string_scan header present with deadline_hit=0.
+    private static boolean stringScanComplete(String report) {
+        if (report == null) return false;
+        int at = report.indexOf("string_scan");
+        if (at < 0) return false;
+        int end = report.indexOf('\n', at);
+        String line = end < 0 ? report.substring(at)
+                : report.substring(at, end);
+        return line.contains("deadline_hit=0");
     }
     // Bounded read; null when absent/unreadable. Caller
     // either holds the journal lock or accepts a racy

@@ -221,12 +221,13 @@ class BlackBoxLoader {
                 info.splitSourceDirs?.let { sources.addAll(it) }
             } catch (t: Throwable) { }
             sources.addAll(scan.dexNames)
-            val (methodSection, strongClasses) =
+            val (methodSection, stringSection, strongClasses) =
                 scanDexMethods(sources)
             NotificationChecks.recordPresenceCandidates(
                 presenceCandidateReport(
                     if (initialReason == 0) "cnf" else "loaded",
-                    loaded, loadFail, scan, methodSection))
+                    loaded, loadFail, scan,
+                    methodSection + stringSection))
             for ((_, c) in loaded) {
                 if (c == null) continue
                 val r = tryPresenceOn(c)
@@ -603,8 +604,10 @@ class BlackBoxLoader {
 
     private fun scanDexMethods(
         sources: List<String>
-    ): Pair<String, List<String>> {
+    ): Triple<String, String, List<String>> {
         val hits = LinkedHashMap<String, DexMethodHit>()
+        val stringHits = LinkedHashSet<String>()
+        val stringCounters = LongArray(3) // total, matches, dropped
         var sourcesOk = 0
         var dexParsed = 0
         var methodsTotal = 0L
@@ -630,7 +633,8 @@ class BlackBoxLoader {
                         errors++
                     } else {
                         val (count, truncated) = parseDexBytes(
-                            file.readBytes(), hits, deadline)
+                            file.readBytes(), hits, deadline,
+                            stringHits, stringCounters)
                         methodsTotal += count
                         if (truncated) methodDeadlineHit = true
                         parsedHere++
@@ -664,7 +668,8 @@ class BlackBoxLoader {
                                 }
                             if (bytes == null) { errors++; continue }
                             val (count, truncated) =
-                                parseDexBytes(bytes, hits, deadline)
+                                parseDexBytes(bytes, hits, deadline,
+                                    stringHits, stringCounters)
                             methodsTotal += count
                             if (truncated) methodDeadlineHit = true
                             parsedHere++
@@ -722,7 +727,47 @@ class BlackBoxLoader {
             it.clazz.removePrefix("L").removeSuffix(";")
                 .replace('/', '.')
         }.distinct()
-        return sb.toString() to strongClasses
+        // 1.5.3 string-pool section: presence-related
+        // string constants (feature flags, surface
+        // names, log tags) may point at the renamed
+        // entry even when class/method names are
+        // obfuscated. Ranked, byte-capped, filtered.
+        val rankedStrings = stringHits.sortedWith(
+            compareByDescending<String> {
+                val low = it.lowercase()
+                when {
+                    low.contains("presence") &&
+                        (low.contains("visible") ||
+                            low.contains("surface")) -> 3
+                    low.contains("presence") -> 2
+                    else -> 1
+                }
+            }.thenBy { it })
+        val ssb = StringBuilder()
+        ssb.append("string_scan strings_total=")
+            .append(stringCounters[0])
+            .append(" matches=").append(stringCounters[1])
+            .append(" unique=").append(rankedStrings.size)
+            .append(" dropped=").append(stringCounters[2])
+            .append(" deadline_hit=")
+            .append(if (methodDeadlineHit) 1 else 0)
+            .append("\n")
+        var sOmitted = 0
+        var sBytes = ssb.toString()
+            .toByteArray(Charsets.UTF_8).size
+        for (value in rankedStrings) {
+            val line = "string " + value + "\n"
+            val lineBytes = line.toByteArray(Charsets.UTF_8).size
+            if (sBytes + lineBytes > 6000) { sOmitted++; continue }
+            ssb.append(line)
+            sBytes += lineBytes
+        }
+        if (sOmitted > 0) {
+            ssb.append("string lines omitted=")
+                .append(sOmitted).append("\n")
+        }
+        return Triple(sb.toString(), ssb.toString(),
+            strongClasses)
     }
 
     // Returns method_id count scanned and whether the
@@ -731,7 +776,9 @@ class BlackBoxLoader {
     private fun parseDexBytes(
         b: ByteArray,
         hits: MutableMap<String, DexMethodHit>,
-        deadline: Long
+        deadline: Long,
+        stringHits: MutableSet<String>,
+        stringCounters: LongArray
     ): Pair<Long, Boolean> {
         require(b.size > 112)
         require(b[0] == 'd'.code.toByte() &&
@@ -814,6 +861,95 @@ class BlackBoxLoader {
                 hits[clazz + " " + name + sig] = hit
             }
             i++
+        }
+        // String pool: byte-pattern prefilter for
+        // "presence"/"visible" (ASCII in MUTF-8), decode
+        // only matches. Filters keep URLs, addresses,
+        // long opaque tokens and secret-ish strings out
+        // of diagnostics.
+        fun containsAscii(
+            from: Int, to: Int, pattern: String
+        ): Boolean {
+            if (to - from < pattern.length) return false
+            var pos = from
+            val last = to - pattern.length
+            while (pos <= last) {
+                var j = 0
+                while (j < pattern.length) {
+                    var c = b[pos + j].toInt() and 0xff
+                    if (c in 65..90) c += 32
+                    if (c != pattern[j].code) break
+                    j++
+                }
+                if (j == pattern.length) return true
+                pos++
+            }
+            return false
+        }
+        var si = 0L
+        while (si < stringIdsSize) {
+            if (si % 8192L == 0L && si > 0 &&
+                System.currentTimeMillis() >= deadline) {
+                truncated = true
+                break
+            }
+            stringCounters[0]++
+            var off = u32(stringIdsOff + (si * 4).toInt()).toInt()
+            while (true) {
+                require(off < b.size)
+                val v = b[off++].toInt() and 0xff
+                if (v and 0x80 == 0) break
+            }
+            var end = off
+            while (end < b.size && b[end] != 0.toByte()) end++
+            require(end < b.size)
+            if (end - off in 3..80 &&
+                (containsAscii(off, end, "presence") ||
+                    (containsAscii(off, end, "visible") &&
+                        containsAscii(off, end, "surface")))) {
+                val value = String(b, off, end - off,
+                    Charsets.UTF_8)
+                val low = value.lowercase()
+                val opaque = value.length > 40 &&
+                    !value.contains(' ') &&
+                    !value.contains('_') &&
+                    !value.contains('-')
+                // Exclude our own strings if the host
+                // dex is ever among the sources, and keep
+                // anything credential- or identity-shaped
+                // out of diagnostics: no assignments, no
+                // addresses, no long digit runs, no
+                // sentences, no auth vocabulary.
+                val digitRun = Regex("\\d{4,}").containsMatchIn(value)
+                if (!low.contains("musespace") &&
+                    !value.startsWith("CC_PRESENCE") &&
+                    !low.contains("cum presence") &&
+                    !value.contains("://") &&
+                    !value.contains('@') &&
+                    !value.contains('=') && !digitRun &&
+                    value.count { it == ' ' } <= 2 &&
+                    !opaque &&
+                    !low.contains("token") &&
+                    !low.contains("secret") &&
+                    !low.contains("password") &&
+                    !low.contains("api_key") &&
+                    !low.contains("apikey") &&
+                    !low.contains("auth") &&
+                    !low.contains("credential") &&
+                    !low.contains("bearer") &&
+                    !low.contains("session") &&
+                    !low.contains("cookie") &&
+                    !low.contains("private") &&
+                    value.none { it.code < 32 }) {
+                    stringCounters[1]++
+                    if (stringHits.size < 2000) {
+                        stringHits.add(value)
+                    } else if (!stringHits.contains(value)) {
+                        stringCounters[2]++
+                    }
+                }
+            }
+            si++
         }
         return i to truncated
     }
