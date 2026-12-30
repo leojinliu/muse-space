@@ -214,13 +214,13 @@ class BlackBoxLoader {
             // If the method name survived, this finds it
             // directly; if not, zero strong hits is the
             // evidence that it was obfuscated too.
-            val sources = ArrayList<String>()
+            val sources = ArrayList<DexScanSource>()
             try {
                 val info = application.applicationInfo
-                info.sourceDir?.let { sources.add(it) }
-                info.splitSourceDirs?.let { sources.addAll(it) }
+                info.sourceDir?.let { sources.add(DexScanSource(it, DexSourceKind.sourceDir)) }
+                info.splitSourceDirs?.forEach { sources.add(DexScanSource(it, DexSourceKind.split)) }
             } catch (t: Throwable) { }
-            sources.addAll(scan.dexNames)
+            sources.addAll(scan.dexNames.map { DexScanSource(it, DexSourceKind.dexfile) })
             val xrefCandidates = mutableListOf<XrefCandidate>()
             val methodDumps = LinkedHashMap<String, GatewayMethodDump>()
             val (methodSection, stringSection, strongClasses) =
@@ -1008,8 +1008,15 @@ class BlackBoxLoader {
     private val xrefDropped = LongArray(1)
     private val packageClasses = LinkedHashSet<String>()
 
+    // 1.6.1: preserve source provenance without exporting paths or exception text.
+    private enum class DexSourceKind { sourceDir, split, dexfile }
+    private data class DexScanSource(val path: String, val kind: DexSourceKind)
+    private enum class DexSourceFailure {
+        missing_file, unreadable, not_zip, no_dex, parse_error, other
+    }
+
     private fun scanDexMethods(
-        sources: List<String>,
+        sources: List<DexScanSource>,
         xrefCandidates: MutableList<XrefCandidate>,
         methodDumps: MutableMap<String, GatewayMethodDump>
     ): Triple<String, String, List<String>> {
@@ -1025,33 +1032,52 @@ class BlackBoxLoader {
         var errors = 0
         var methodDeadlineHit = false
         val deadline = System.currentTimeMillis() + 60000
-        val unique = sources.distinct()
+        // Same path deduplication/order as before; application sources take
+        // precedence over duplicate DexFile names. Resolution is unchanged.
+        val unique = sources.distinctBy { it.path }
+        val sourceFailures = ArrayList<String>()
+        var sourceFailuresOmitted = 0
         for (source in unique) {
             if (System.currentTimeMillis() >= deadline) {
                 methodDeadlineHit = true
                 break
             }
+            // First failure per attempted source, including partially read ZIPs.
+            var failure: DexSourceFailure? = null
+            var stage = DexSourceFailure.other
             try {
-                var file = File(source)
-                if (!file.isFile && source.contains(":")) {
-                    val prefix = source.substringBeforeLast(":")
+                var file = File(source.path)
+                if (!file.isFile && source.path.contains(":")) {
+                    val prefix = source.path.substringBeforeLast(":")
                     if (File(prefix).isFile) file = File(prefix)
                 }
-                if (!file.isFile) { errors++; continue }
+                if (!file.isFile) {
+                    failure = if (!file.exists()) DexSourceFailure.missing_file
+                        else DexSourceFailure.other
+                    errors++
+                    continue
+                }
                 var parsedHere = 0
                 if (file.name.endsWith(".dex")) {
                     if (file.length() > 67108864L) {
                         errors++
+                        failure = DexSourceFailure.other
                     } else {
+                        stage = DexSourceFailure.unreadable
+                        val bytes = file.readBytes()
+                        stage = DexSourceFailure.parse_error
                         val (count, truncated) = parseDexBytes(
-                            file.readBytes(), hits, deadline,
+                            bytes, hits, deadline,
                             stringHits, stringCounters, xrefCandidates, methodDumps, callerXrefs)
                         methodsTotal += count
                         if (truncated) methodDeadlineHit = true
                         parsedHere++
                     }
                 } else {
+                    stage = DexSourceFailure.not_zip
                     java.util.zip.ZipFile(file).use { zip ->
+                        stage = DexSourceFailure.unreadable
+                        var sawDex = false
                         val entries = zip.entries()
                         while (entries.hasMoreElements()) {
                             if (System.currentTimeMillis() >= deadline) {
@@ -1061,7 +1087,12 @@ class BlackBoxLoader {
                             val entry = entries.nextElement()
                             if (!entry.name.matches(
                                     Regex("classes\\d*\\.dex"))) continue
-                            if (entry.size > 67108864L) { errors++; continue }
+                            sawDex = true
+                            if (entry.size > 67108864L) {
+                                errors++
+                                if (failure == null) failure = DexSourceFailure.other
+                                continue
+                            }
                             val bytes = zip.getInputStream(entry)
                                 .use { input ->
                                     val buf = java.io.ByteArrayOutputStream()
@@ -1077,22 +1108,49 @@ class BlackBoxLoader {
                                     if (total > 67108864L) null
                                     else buf.toByteArray()
                                 }
-                            if (bytes == null) { errors++; continue }
+                            if (bytes == null) {
+                                errors++
+                                if (failure == null) failure = DexSourceFailure.other
+                                continue
+                            }
+                            stage = DexSourceFailure.parse_error
                             val (count, truncated) =
                                 parseDexBytes(bytes, hits, deadline,
                                     stringHits, stringCounters, xrefCandidates, methodDumps, callerXrefs)
+                            stage = DexSourceFailure.unreadable
                             methodsTotal += count
                             if (truncated) methodDeadlineHit = true
                             parsedHere++
                         }
+                        if (!sawDex && !methodDeadlineHit) failure = DexSourceFailure.no_dex
                     }
                 }
                 if (parsedHere > 0) {
                     sourcesOk++
                     dexParsed += parsedHere
-                } else errors++
+                } else {
+                    errors++
+                    if (failure == null) failure = DexSourceFailure.other
+                }
             } catch (t: Throwable) {
                 errors++
+                if (failure == null) failure = when {
+                    t is SecurityException -> DexSourceFailure.unreadable
+                    stage == DexSourceFailure.not_zip && t is java.util.zip.ZipException ->
+                        DexSourceFailure.not_zip
+                    stage == DexSourceFailure.parse_error || t is java.util.zip.ZipException ->
+                        DexSourceFailure.parse_error
+                    t is java.io.IOException -> DexSourceFailure.unreadable
+                    else -> DexSourceFailure.other
+                }
+            } finally {
+                if (failure != null) {
+                    // Fixed enums only; never append source/path/entry/throwable.
+                    if (sourceFailures.size < 16) {
+                        sourceFailures.add("method_scan source_failure kind=" + source.kind +
+                            " category=" + failure + "\n")
+                    } else sourceFailuresOmitted++
+                }
             }
         }
         // Exclude our own classes: parent loaders can
@@ -1115,6 +1173,11 @@ class BlackBoxLoader {
             .append(" deadline_hit=")
             .append(if (methodDeadlineHit) 1 else 0)
             .append("\n")
+        for (line in sourceFailures) sb.append(line)
+        if (sourceFailuresOmitted > 0) {
+            sb.append("method_scan source_failures_omitted=")
+                .append(sourceFailuresOmitted).append("\n")
+        }
         var omitted = 0
         var sectionBytes = sb.toString()
             .toByteArray(Charsets.UTF_8).size

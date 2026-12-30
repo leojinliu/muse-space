@@ -1707,6 +1707,19 @@ public final class NotificationChecks {
     // DiagnosticSync preserves this plus its small section heading in 80 KiB.
     public static final int PRESENCE_CANDIDATE_MAX_BYTES = 60000;
 
+    // 1.6.1: only positive counts on scan summary lines are DEX evidence.
+    // A marker, source denominator, class count or error count is not evidence.
+    // Match digits without integer conversion so large counts cannot overflow.
+    private static final java.util.regex.Pattern PRESENCE_SCAN_EVIDENCE =
+            java.util.regex.Pattern.compile(
+                    "(?m)^(?:method_scan(?: [^\\r\\n]*)? (?:sources=0*[1-9][0-9]*/[0-9]+|dex_parsed=0*[1-9][0-9]*)"
+                    + "|caller_xref(?: [^\\r\\n]*)? hits=0*[1-9][0-9]*"
+                    + "|method_dump(?: [^\\r\\n]*)? found=0*[1-9][0-9]*)(?=[ \\t\\r\\n]|$)");
+
+    private static boolean presenceScanHasEvidence(String report) {
+        return report != null && PRESENCE_SCAN_EVIDENCE.matcher(report).find();
+    }
+
     private static String capPresenceReport(String text, String marker) {
         if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8)
                 .length <= PRESENCE_CANDIDATE_MAX_BYTES) return text;
@@ -1756,7 +1769,11 @@ public final class NotificationChecks {
                         // old oversized report from breaking
                         // export. Equal counts: a complete
                         // report beats a partial one.
-                        if (existing != null) {
+                        // 1.6.1: evidence outranks every marker/count upgrade.
+                        // Empty stored reports may always be refreshed, including
+                        // by another empty scan with newer failure categories.
+                        if (existing != null && presenceScanHasEvidence(existing)) {
+                            if (!presenceScanHasEvidence(text)) return;
                             int existingCount =
                                     presenceCandidateCount(existing);
                             int newCount =
@@ -2831,7 +2848,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.6.0 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.6.1 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + presenceCandidatesForSummary(ctx);
         java.util.function.IntFunction<Integer> n =

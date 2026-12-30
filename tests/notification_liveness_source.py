@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 550' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.6.0"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 551' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.6.1"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.6.0'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.6.1'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -598,7 +598,7 @@ assert 'CC_TRIGGER_SENT=30' in checks
 assert 'cum checkin trigger sent/fail/skip' in checks
 trigger = (base / 'core/system/notification/GmsCheckinTrigger.java').read_text()
 assert 'android.server.checkin.CHECKIN' in trigger
-assert 'checkin-trigger-v160-' in trigger
+assert 'checkin-trigger-v161-' in trigger
 assert 'probeCheckinTriggerResult(0)' in trigger
 loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
 assert 'GmsCheckinTrigger.runOnceAsync()' in loader
@@ -667,7 +667,7 @@ assert 'getComponentInventory(pkg, userId)' in inventory
 assert 'parcel_too_large binder_alive' in inventory
 assert 'probeInventoryParcelTooLarge' in checks
 assert 'CC_COUNT=102' in checks
-assert 'checkin-trigger-v160-' in trigger
+assert 'checkin-trigger-v161-' in trigger
 assert 'COOLDOWN_MS = 30L' in trigger and 'ACTIVITY_MS = 6L' in trigger
 assert 'svcCheckinActivityCount' in trigger and 'svcCheckinActivityCount' in checks
 assert 'probeTriggerSkipReason(true)' in trigger
@@ -713,7 +713,7 @@ print('1.4.4 shadow explicit proxy component check passed')
 assert '".stub_receiver"' in trigger
 assert 'catch (SecurityException e)' in trigger
 assert 'probeSecretCodeFailReason(failReason)' in trigger
-assert 'checkin-trigger-v160-' in trigger
+assert 'checkin-trigger-v161-' in trigger
 assert 'CC_SECRET_FAIL_SECURITY=76' in checks
 assert 'cum secret_code fail reason' in checks
 print('1.4.6 secret carrier + fail reason source checks passed')
@@ -724,7 +724,7 @@ assert 'probeCheckinDelivery' in checks
 assert 'CC_SECRET_CARRIER=78' in checks
 assert 'CC_IMPLICIT_DAEMON_QUEUED=88' in checks
 assert 'cum secret delivery carrier' in checks
-assert 'checkin-trigger-v160-' in trigger
+assert 'checkin-trigger-v161-' in trigger
 proxy_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/proxy/ProxyBroadcastReceiver.java').read_text()
 assert 'probeCheckinDelivery(a, c, 0)' in proxy_src
 ams_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/am/BActivityManagerService.java').read_text()
@@ -750,7 +750,7 @@ assert 'CC_PRESENCE_FAIL_CNF=95' in checks
 assert 'cum presence fail reason' in checks
 assert 'scanPresenceCandidates' in loader_src
 assert 'tryPresenceOn' in loader_src
-assert 'checkin-trigger-v160-' in trigger
+assert 'checkin-trigger-v161-' in trigger
 print('1.4.8 presence flexible reflection source checks passed')
 
 # 1.4.9: presence candidate names recorded to diagnostics
@@ -1057,8 +1057,8 @@ assert f'!existing.contains("{caller_marker}")' in caller_upgrade
 assert '|| callerXrefUpgrade' in method_upgrade
 assert '&& !callerXrefUpgrade' in string_guard
 assert 'checkin-trigger-v158-' not in trigger
-assert 'checkin-trigger-v160-' in trigger
-assert 'Presence candidates (1.6.0 budgeted;' in checks
+assert 'checkin-trigger-v161-' in trigger
+assert 'Presence candidates (1.6.1 budgeted;' in checks
 print('1.5.9 constructor callers, engine dumps, describe priorities + retention source checks passed')
 
 
@@ -1143,6 +1143,66 @@ assert f'!existing.contains("{engine_marker}")' in engine_upgrade
 assert '|| engineCallerUpgrade' in method_upgrade
 assert '&& !engineCallerUpgrade' in string_guard
 assert 'checkin-trigger-v159-' not in trigger
-assert 'checkin-trigger-v160-' in trigger
-assert 'Presence candidates (1.6.0 budgeted;' in checks
+assert 'checkin-trigger-v161-' in trigger
+assert 'Presence candidates (1.6.1 budgeted;' in checks
 print('1.6.0 state metadata/clinit, exact A0A dump/callers, bounded priorities + retention source checks passed')
+
+# 1.6.1: DEX evidence takes precedence over every marker/count upgrade. Empty
+# storage may refresh; positive stored evidence requires positive new evidence.
+evidence_guard = retention.split('// 1.6.1: evidence outranks', 1)[1].split(
+    'int existingCount =', 1)[0]
+assert 'existing != null && presenceScanHasEvidence(existing)' in evidence_guard
+assert 'if (!presenceScanHasEvidence(text)) return;' in evidence_guard
+assert retention.index(evidence_guard) < retention.index('boolean gatewayUpgrade =')
+evidence = checks.split('private static final java.util.regex.Pattern PRESENCE_SCAN_EVIDENCE', 1)[1].split(
+    'private static String capPresenceReport(', 1)[0]
+for fragment in ('(?m)^', 'method_scan', 'sources=', 'dex_parsed=',
+                 'caller_xref', 'hits=', 'method_dump', 'found=', '0*[1-9][0-9]*',
+                 'report != null && PRESENCE_SCAN_EVIDENCE.matcher(report).find()'):
+    assert fragment in evidence, fragment
+
+# Source provenance follows existing resolution and path deduplication. Only
+# fixed kind/category enums are emitted, at most 16 rows plus an omission tail.
+kinds = loader_src.split('private enum class DexSourceKind {', 1)[1].split('}', 1)[0]
+assert {s.strip() for s in kinds.split(',')} == {'sourceDir', 'split', 'dexfile'}
+categories = loader_src.split('private enum class DexSourceFailure {', 1)[1].split('}', 1)[0]
+assert {s.strip() for s in categories.split(',')} == {
+    'missing_file', 'unreadable', 'not_zip', 'no_dex', 'parse_error', 'other'}
+sources = loader_src.split('val sources = ArrayList<DexScanSource>()', 1)[1].split(
+    'val xrefCandidates =', 1)[0]
+for fragment in ('info.sourceDir?', 'info.splitSourceDirs?', 'scan.dexNames.map',
+                 'DexScanSource(it, DexSourceKind.sourceDir)',
+                 'DexScanSource(it, DexSourceKind.split)',
+                 'DexScanSource(it, DexSourceKind.dexfile)'):
+    assert fragment in sources, fragment
+for fragment in ('sources: List<DexScanSource>', 'sources.distinctBy { it.path }',
+                 'File(source.path)', 'source.path.substringBeforeLast(":")',
+                 'if (File(prefix).isFile) file = File(prefix)',
+                 'if (!file.exists()) DexSourceFailure.missing_file',
+                 't is SecurityException -> DexSourceFailure.unreadable',
+                 't is java.io.IOException -> DexSourceFailure.unreadable',
+                 'stage == DexSourceFailure.not_zip && t is java.util.zip.ZipException',
+                 'stage == DexSourceFailure.parse_error || t is java.util.zip.ZipException',
+                 'if (!sawDex && !methodDeadlineHit) failure = DexSourceFailure.no_dex'):
+    assert fragment in scan, fragment
+assert scan.count('stage = DexSourceFailure.parse_error') == 2
+assert scan.index('val bytes = file.readBytes()') < scan.index('stage = DexSourceFailure.parse_error')
+failure_output = scan.split('} finally {', 1)[1].split('// Exclude our own classes:', 1)[0]
+for fragment in ('if (failure != null)', 'sourceFailures.size < 16',
+                 '"method_scan source_failure kind=" + source.kind',
+                 '" category=" + failure + "\\n"', 'else sourceFailuresOmitted++'):
+    assert fragment in failure_output, fragment
+for operation in ('source.path', 'file.', 'entry.', 't.', 'toString()', 'Log.'):
+    assert operation not in failure_output, operation
+assert scan.count('errors++') == 6  # Same error increments as 1.6.0.
+assert scan.count('sourcesOk++') == scan.count('dexParsed += parsedHere') == 1
+# Failure lines count toward the existing 4k method section, not a new budget.
+assert scan.index('for (line in sourceFailures) sb.append(line)') < scan.index('var sectionBytes =')
+assert scan.index('"method_scan source_failures_omitted="') < scan.index('var sectionBytes =')
+assert 'sectionBytes + lineBytes > 4000 - 64' in scan
+assert 16 * 80 + 80 + 512 < 4000  # enum-only rows + omission + scan header
+assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
+assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
+assert 'checkin-trigger-v160-' not in trigger
+assert 'checkin-trigger-v161-' in trigger
+print('1.6.1 evidence-first retention, capped category-only source failures + export budgets passed')

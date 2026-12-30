@@ -22,6 +22,71 @@ public final class EvidenceTests {
                 + (dump ? "method_dump gateway_entry_v1 targets=7 found=7\n" : "")
                 + "class_describe classes=6\n";
     }
+    static void assertCandidateRetention(String old, String next, String expected) throws Exception {
+        var file = new java.io.File(BlackBoxCore.getContext().getNoBackupFilesDir(),
+                "presence-candidates-v1").toPath();
+        java.nio.file.Files.writeString(file, old);
+        NotificationChecks.recordPresenceCandidates(next);
+        NotificationChecks.WRITER.submit(() -> {}).get();
+        assert java.nio.file.Files.readString(file).equals(expected) : next;
+    }
+    static void emptyScanRetention() throws Exception {
+        String engine = "caller_xref engine_a0a_v1 hits=0 dropped=0 deadline_hit=0\n";
+        String caller = "caller_xref lifecycle_constructors_v1 hits=0 dropped=0 deadline_hit=0\n";
+        String empty = candidateReport(120, true, false, true)
+                .replace("sources=1/1", "sources=0/2 dex_parsed=0 methods=0 errors=2")
+                .replace("found=7", "found=0") + engine + caller;
+        String nextEmpty = empty.replace("candidates=120", "candidates=0")
+                .replace("complete=1", "complete=0")
+                + "method_scan source_failure kind=sourceDir category=missing_file\n";
+        String old = candidateReport(24, true, false, true) + caller.replace("hits=0", "hits=1");
+        // Actual 1.6.0 regression: a new A0A marker plus all-zero summaries
+        // must not displace a good 1.5.9 report, even with more candidates.
+        assertCandidateRetention(old, empty, old);
+        assertCandidateRetention(old, nextEmpty, old);
+        // Every evidence signal independently protects storage. Neither a
+        // deadline nor incomplete class coverage invalidates positive evidence.
+        for (String evidence : new String[]{
+                "method_scan sources=1/2 dex_parsed=0 errors=1 deadline_hit=1\n",
+                "method_scan sources=0/2 dex_parsed=1 errors=1 deadline_hit=1\n",
+                "caller_xref lifecycle_constructors_v1 hits=1 dropped=0 deadline_hit=1\n",
+                "caller_xref engine_a0a_v1 hits=12 dropped=0 deadline_hit=1\n",
+                "method_dump gateway_entry_v1 targets=9 found=1 deadline_hit=1\n",
+                "method_scan sources=0001/2\r\n",
+                "method_scan dex_parsed=99999999999999999999"}) {
+            String stored = "scan=fixture candidates=0 complete=0 budgeted=1\n" + evidence;
+            assertCandidateRetention(stored, empty, stored);
+            assertCandidateRetention(empty, stored, stored);
+        }
+        // Positive new evidence still enables the existing marker upgrade,
+        // with fewer candidates/partial scans and each signal in isolation.
+        for (String next : new String[]{
+                nextEmpty.replace("sources=0/2", "sources=1/2"),
+                nextEmpty.replace("dex_parsed=0", "dex_parsed=1"),
+                nextEmpty.replace(caller, caller.replace("hits=0", "hits=1")),
+                nextEmpty.replace(engine, engine.replace("hits=0", "hits=1")),
+                nextEmpty.replace("found=0", "found=1")}) {
+            assertCandidateRetention(old, next, next);
+        }
+        // Empty stored scans can refresh despite inflated candidate counts,
+        // complete=1 or newer markers. Non-summary and malformed numbers do
+        // not establish evidence; source totals and omission counts never do.
+        for (String noEvidence : new String[]{
+                "", "method_scan sources=0/99 dex_parsed=0 errors=99\n",
+                "method_scan sources=0/1\ndex_parsed=1\nhits=1 found=1\n",
+                "class_describe classes=12\nmethod_scan source_failures_omitted=9\n",
+                "method_scan sources=-1/2 dex_parsed=-1\ncaller_xref hits=-1\nmethod_dump found=-1\n",
+                "method_scan sources=1x/2 dex_parsed=1x\ncaller_xref hits=1x\nmethod_dump found=1x\n",
+                "method_scan sources=1.5/2 dex_parsed=1.5\ncaller_xref hits=1.5\nmethod_dump found=1.5\n",
+                "  method_scan sources=1/2\nmethod Example caller_xref hits=1\n  const-string method_dump found=1\n"}) {
+            String stored = empty + noEvidence;
+            assertCandidateRetention(stored, nextEmpty, nextEmpty);
+            assertCandidateRetention(old, stored, old);
+        }
+        java.nio.file.Files.delete(new java.io.File(BlackBoxCore.getContext().getNoBackupFilesDir(),
+                "presence-candidates-v1").toPath());
+        System.out.println("PASS 1.6.1 scan evidence retention, empty refresh and marker upgrade guards");
+    }
     static void candidateRetention() throws Exception {
         var context = BlackBoxCore.getContext();
         var file = new java.io.File(context.getNoBackupFilesDir(), "presence-candidates-v1").toPath();
@@ -117,6 +182,7 @@ public final class EvidenceTests {
     }
     static void run() throws Exception {
         candidateRetention();
+        emptyScanRetention();
         var fcm = frame("com.google.firebase.messaging.FirebaseMessagingService", "dispatchMessage");
         var sync = frame("android.content.AbstractThreadedSyncAdapter$SyncThread", "run");
         var ws = frame("okhttp3.internal.ws.RealWebSocket", "onReadMessage");
