@@ -1710,8 +1710,8 @@ public final class NotificationChecks {
         // overwrite a genuinely complete one.
         // 1.5.0: 30k cap (was 60k); the budgeted report
         // is ~24k, this is only a guard.
-        final String text = report.length() > 30000
-                ? report.substring(0, 30000)
+        final String text = report.length() > 45000
+                ? report.substring(0, 45000)
                         .replaceFirst("complete=1", "complete=0")
                         + "\n... truncated\n"
                 : report;
@@ -1762,7 +1762,9 @@ public final class NotificationChecks {
                                     || (text.contains("string_scan")
                                         && !existing.contains("string_scan"))
                                     || (text.contains("xref_scan")
-                                        && !existing.contains("xref_scan"));
+                                        && !existing.contains("xref_scan"))
+                                    || (text.contains("class_describe")
+                                        && !existing.contains("class_describe"));
                             // A complete string scan is not
                             // replaced by a deadline-truncated
                             // one; a complete new scan replaces
@@ -1774,7 +1776,10 @@ public final class NotificationChecks {
                             if (existingStringComplete
                                     && !newStringComplete
                                     && existing.contains("xref_scan")
-                                    && text.contains("string_scan"))
+                                    && text.contains("string_scan")
+                                    && (!text.contains("class_describe")
+                                        || existing.contains(
+                                            "class_describe")))
                                 return;
                             if (newStringComplete
                                     && !existingStringComplete
@@ -1885,11 +1890,11 @@ public final class NotificationChecks {
         // Byte cap, not chars: multibyte names must not
         // pass here and then be cut by the export fit.
         if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8)
-                .length <= 24000) return text;
-        int cut = Math.min(text.length(), 24000);
+                .length <= 38000) return text;
+        int cut = Math.min(text.length(), 38000);
         while (cut > 0 && text.substring(0, cut)
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8)
-                .length > 24000) {
+                .length > 38000) {
             cut = (cut * 9) / 10;
         }
         int line = text.lastIndexOf('\n', cut);

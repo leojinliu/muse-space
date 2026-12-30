@@ -224,11 +224,14 @@ class BlackBoxLoader {
             val xrefCandidates = mutableListOf<XrefCandidate>()
             val (methodSection, stringSection, strongClasses) =
                 scanDexMethods(sources, xrefCandidates)
+            val describeSection = describeXrefClasses(
+                loader, xrefCandidates)
             NotificationChecks.recordPresenceCandidates(
                 presenceCandidateReport(
                     if (initialReason == 0) "cnf" else "loaded",
                     loaded, loadFail, scan,
-                    methodSection + stringSection))
+                    methodSection + stringSection +
+                        describeSection))
             for ((_, c) in loaded) {
                 if (c == null) continue
                 val r = tryPresenceOn(c)
@@ -622,7 +625,7 @@ class BlackBoxLoader {
             text.toByteArray(Charsets.UTF_8).size
         var reserve = 900 + utf8(methodSection)
         for (entry in entries) reserve += utf8(entry.name) + 1
-        val detailBudget = maxOf(0, 23500 - reserve)
+        val detailBudget = maxOf(0, 14000 - reserve)
         var used = 0
         val omitted = ArrayList<String>()
         for (entry in entries) {
@@ -664,13 +667,88 @@ class BlackBoxLoader {
         val params: List<String>,
         val returnDesc: String,
         val access: Int,
-        val target: String
+        val target: String,
+        val invokes: List<String> = emptyList()
     )
 
     private data class DexMethodHit(
         val clazz: String, val name: String,
         val sig: String, val strong: Boolean
     )
+
+    // 1.5.5: describe xref classes (and parameter
+    // types) so the presence entry can be identified
+    // from fields/methods around the reference point.
+    private fun describeXrefClasses(
+        loader: ClassLoader,
+        xrefCandidates: List<XrefCandidate>
+    ): String {
+        val names = LinkedHashSet<String>()
+        for (cand in xrefCandidates) {
+            names.add(cand.className)
+            for (param in cand.params) {
+                if (param.startsWith("L") &&
+                    param.endsWith(";")) {
+                    names.add(param.removePrefix("L")
+                        .removeSuffix(";").replace('/', '.'))
+                }
+            }
+        }
+        if (names.isEmpty()) return ""
+        val sb = StringBuilder()
+        sb.append("class_describe classes=")
+            .append(names.size).append("\n")
+        var bytes = sb.toString().toByteArray(
+            Charsets.UTF_8).size
+        var omitted = 0
+        fun addLine(line: String) {
+            val lb = line.toByteArray(Charsets.UTF_8).size
+            if (bytes + lb > 9000) { omitted++; return }
+            sb.append(line)
+            bytes += lb
+        }
+        for (name in names) {
+            val clazz = try {
+                loader.loadClass(name)
+            } catch (t: Throwable) {
+                addLine("class " + name + " load_fail " +
+                    t.javaClass.simpleName + "\n")
+                continue
+            }
+            addLine("class " + name + " super=" +
+                (clazz.superclass?.name ?: "none") + "\n")
+            try {
+                for (f in clazz.declaredFields) {
+                    addLine("  field " + f.name + ":" +
+                        f.type.name + " static=" +
+                        java.lang.reflect.Modifier
+                            .isStatic(f.modifiers) + "\n")
+                }
+            } catch (t: Throwable) {
+                addLine("  fields_fail " +
+                    t.javaClass.simpleName + "\n")
+            }
+            try {
+                for (m in clazz.declaredMethods) {
+                    val ps = m.parameterTypes.joinToString(",") {
+                        it.name
+                    }
+                    addLine("  method " + m.name + "(" + ps +
+                        ")" + m.returnType.name + " static=" +
+                        java.lang.reflect.Modifier
+                            .isStatic(m.modifiers) + "\n")
+                }
+            } catch (t: Throwable) {
+                addLine("  methods_fail " +
+                    t.javaClass.simpleName + "\n")
+            }
+        }
+        if (omitted > 0) {
+            sb.append("describe lines omitted=")
+                .append(omitted).append("\n")
+        }
+        return sb.toString()
+    }
 
     private val xrefDropped = LongArray(1)
 
@@ -856,9 +934,17 @@ class BlackBoxLoader {
                 "(" + cand.params.joinToString(",") + ")" +
                 cand.returnDesc + " access=" + cand.access + "\n"
             val lineBytes = line.toByteArray(Charsets.UTF_8).size
-            if (xBytes + lineBytes > 6000) { xOmitted++; continue }
+            if (xBytes + lineBytes > 9000) { xOmitted++; continue }
             xsb.append(line)
             xBytes += lineBytes
+            for (inv in cand.invokes) {
+                val iline = "  invoke " + inv + "\n"
+                val iBytes = iline.toByteArray(
+                    Charsets.UTF_8).size
+                if (xBytes + iBytes > 9000) { xOmitted++; continue }
+                xsb.append(iline)
+                xBytes += iBytes
+            }
         }
         if (xOmitted > 0) {
             xsb.append("xref lines omitted=")
@@ -1141,6 +1227,8 @@ class BlackBoxLoader {
                         var p = code + 16
                         val end = p + (insnsSize * 2).toInt()
                         require(end <= b.size)
+                        val methodInvokes = ArrayList<String>()
+                        val pendingTargets = ArrayList<String>()
                         while (p + 2 <= end) {
                             val unit = (b[p].toInt() and 0xff) or
                                 ((b[p + 1].toInt() and 0xff) shl 8)
@@ -1174,6 +1262,37 @@ class BlackBoxLoader {
                                 }
                                 continue
                             }
+                            if ((op in 0x6e..0x72 ||
+                                    op in 0x74..0x78 ||
+                                    op == 0xfa || op == 0xfb) &&
+                                p + 4 <= end) {
+                                val refIdx = ((b[p + 2].toInt()
+                                    and 0xff) or
+                                    ((b[p + 3].toInt() and 0xff)
+                                        shl 8)).toLong()
+                                if (refIdx in 0 until methodIdsSize) {
+                                    val rBase = (methodIdsOff +
+                                        refIdx * 8).toInt()
+                                    val rClass = typeAt(
+                                        u16(rBase).toLong())
+                                    val rName = stringAt(
+                                        u32(rBase + 4))
+                                    if (!rClass.startsWith(
+                                            "Ljava/") &&
+                                        !rClass.startsWith(
+                                            "Lkotlin/")) {
+                                        if (methodInvokes.size < 60) {
+                                            methodInvokes.add(
+                                                rClass + "." + rName)
+                                        } else if (!methodInvokes
+                                                .contains(
+                                                    "invoke_truncated")) {
+                                            methodInvokes.add(
+                                                "invoke_truncated")
+                                        }
+                                    }
+                                }
+                            }
                             var sIdx = -1L
                             if (op == 0x1a && p + 4 <= end) {
                                 sIdx = ((b[p + 2].toInt()
@@ -1184,54 +1303,56 @@ class BlackBoxLoader {
                                 sIdx = u32(p + 2)
                             }
                             val target = targetIdx[sIdx]
-                            if (target != null) {
-                                val mBase = (methodIdsOff +
-                                    methodIdx * 8).toInt()
-                                require(mBase + 8 <= b.size)
-                                val protoIdx = u16(mBase + 2)
-                                    .toLong()
-                                val nameIdx = u32(mBase + 4)
-                                require(protoIdx in
-                                    0 until protoIdsSize)
-                                val protoOff = protoIdsOff +
-                                    (protoIdx * 12).toInt()
-                                val returnDesc =
-                                    typeAt(u32(protoOff + 4))
-                                val paramsOff =
-                                    u32(protoOff + 8).toInt()
-                                val params = ArrayList<String>()
-                                if (paramsOff != 0) {
-                                    val count =
-                                        u32(paramsOff).toInt()
-                                    require(count in 0..64)
-                                    for (j in 0 until count) {
-                                        params.add(typeAt(u16(
-                                            paramsOff + 4 + j * 2)
-                                            .toLong()))
-                                    }
-                                }
-                                val classDesc = typeAt(classIdx)
-                                if (!classDesc.startsWith(
-                                        "Ltop/niunaijun/")) {
-                                    val cand = XrefCandidate(
-                                        classDesc
-                                            .removePrefix("L")
-                                            .removeSuffix(";")
-                                            .replace('/', '.'),
-                                        stringAt(nameIdx),
-                                        params, returnDesc,
-                                        access.toInt(), target)
-                                    if (xrefCandidates.contains(cand)) {
-                                        // duplicate reference
-                                    } else if (xrefCandidates.size
-                                            < 100) {
-                                        xrefCandidates.add(cand)
-                                    } else {
-                                        xrefDropped[0]++
-                                    }
-                                }
+                            if (target != null &&
+                                !pendingTargets.contains(target)) {
+                                pendingTargets.add(target)
                             }
                             p += opcodeLen(op) * 2
+                        }
+                        for (target in pendingTargets) {
+                            val mBase = (methodIdsOff +
+                                methodIdx * 8).toInt()
+                            require(mBase + 8 <= b.size)
+                            val protoIdx = u16(mBase + 2).toLong()
+                            val nameIdx = u32(mBase + 4)
+                            require(protoIdx in
+                                0 until protoIdsSize)
+                            val protoOff = protoIdsOff +
+                                (protoIdx * 12).toInt()
+                            val returnDesc =
+                                typeAt(u32(protoOff + 4))
+                            val paramsOff =
+                                u32(protoOff + 8).toInt()
+                            val params = ArrayList<String>()
+                            if (paramsOff != 0) {
+                                val count = u32(paramsOff).toInt()
+                                require(count in 0..64)
+                                for (j in 0 until count) {
+                                    params.add(typeAt(u16(
+                                        paramsOff + 4 + j * 2)
+                                        .toLong()))
+                                }
+                            }
+                            val classDesc = typeAt(classIdx)
+                            if (!classDesc.startsWith(
+                                    "Ltop/niunaijun/")) {
+                                val cand = XrefCandidate(
+                                    classDesc.removePrefix("L")
+                                        .removeSuffix(";")
+                                        .replace('/', '.'),
+                                    stringAt(nameIdx),
+                                    params, returnDesc,
+                                    access.toInt(), target,
+                                    methodInvokes.toList())
+                                if (xrefCandidates.contains(cand)) {
+                                    // duplicate reference
+                                } else if (xrefCandidates.size
+                                        < 100) {
+                                    xrefCandidates.add(cand)
+                                } else {
+                                    xrefDropped[0]++
+                                }
+                            }
                         }
                     }
                 }
