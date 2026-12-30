@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 535' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.4.5"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 536' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.4.6"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.4.5'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.4.6'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -598,7 +598,7 @@ assert 'CC_TRIGGER_SENT=30' in checks
 assert 'cum checkin trigger sent/fail/skip' in checks
 trigger = (base / 'core/system/notification/GmsCheckinTrigger.java').read_text()
 assert 'android.server.checkin.CHECKIN' in trigger
-assert 'checkin-trigger-v144-' in trigger
+assert 'checkin-trigger-v146-' in trigger
 assert 'probeCheckinTriggerResult(0)' in trigger
 loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
 assert 'GmsCheckinTrigger.runOnceAsync()' in loader
@@ -615,7 +615,7 @@ for event in ('reg_checkin_trigger_fail_no_receiver',
               'reg_checkin_trigger_thread_done',
               'reg_checkin_heartbeat_ok','reg_checkin_heartbeat_slow'):
     assert event in checks, event
-assert 'CC_COUNT=73' in checks
+assert 'CC_COUNT=78' in checks
 assert 'cum trigger fail reason no_receiver/process_not_up/' in checks
 assert 'probeCheckinTriggerFail(failReason)' in trigger
 assert 'tryExplicit' in trigger
@@ -666,8 +666,8 @@ assert 'public String getComponentInventory' in pms_svc
 assert 'getComponentInventory(pkg, userId)' in inventory
 assert 'parcel_too_large binder_alive' in inventory
 assert 'probeInventoryParcelTooLarge' in checks
-assert 'CC_COUNT=73' in checks
-assert 'checkin-trigger-v144-' in trigger
+assert 'CC_COUNT=78' in checks
+assert 'checkin-trigger-v146-' in trigger
 assert 'COOLDOWN_MS = 30L' in trigger and 'ACTIVITY_MS = 6L' in trigger
 assert 'svcCheckinActivityCount' in trigger and 'svcCheckinActivityCount' in checks
 assert 'probeTriggerSkipReason(true)' in trigger
@@ -697,7 +697,7 @@ assert 'trySecretCode(context, userId)' in trigger
 assert 'probeSecretCodeTrigger(secretSent)' in trigger
 assert 'CheckinServiceSecretCodeReceiver' in trigger
 assert 'android_secret_code://2432546' in trigger
-assert 'CC_SECRET_SENT=64' in checks and 'CC_COUNT=73' in checks
+assert 'CC_SECRET_SENT=64' in checks and 'CC_COUNT=78' in checks
 assert 'probeAndroidIdPresence' in checks
 assert 'cum secret_code sent/fail' in checks
 sys_stub = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/fake/service/context/providers/SystemProviderStub.java').read_text()
@@ -706,3 +706,14 @@ assert 'probeAndroidIdPresence(kind)' in sys_stub
 print('1.4.4 secret code + identity probe source checks passed')
 assert 'shadow.setComponent' in trigger and 'ProxyBroadcastReceiver' in trigger
 print('1.4.4 shadow explicit proxy component check passed')
+
+# 1.4.6: carrier shadow action rewritten off the protected
+# SECRET_CODE action; secret fail split by reason; marker
+# prefix rotated so 1.4.5 markers do not block the retry.
+assert '".stub_receiver"' in trigger
+assert 'catch (SecurityException e)' in trigger
+assert 'probeSecretCodeFailReason(failReason)' in trigger
+assert 'checkin-trigger-v146-' in trigger
+assert 'CC_SECRET_FAIL_SECURITY=76' in checks
+assert 'cum secret_code fail reason' in checks
+print('1.4.6 secret carrier + fail reason source checks passed')

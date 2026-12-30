@@ -1289,7 +1289,15 @@ public final class NotificationChecks {
             CC_ANDROID_ID_UNKNOWN=68,
             CC_GSF_ROUTE_GUEST=69, CC_GSF_ROUTE_HOST=70,
             CC_GSF_ROUTE_SAME=71, CC_GSF_ROUTE_NULL=72,
-            CC_COUNT=73;
+            // 1.4.6: SecretCode fail split by reason (1.4.5
+            // device log: sent/fail 0/4 with no reason
+            // recorded). Categories only.
+            CC_SECRET_FAIL_NO_RECEIVER=73,
+            CC_SECRET_FAIL_PROCESS_NOT_UP=74,
+            CC_SECRET_FAIL_SHADOW_NULL=75,
+            CC_SECRET_FAIL_SECURITY=76,
+            CC_SECRET_FAIL_EXCEPTION=77,
+            CC_COUNT=78;
     private static File checkinCountersFile(Context ctx) {
         return new File(ctx.getNoBackupFilesDir(),"checkin-counters-v1");
     }
@@ -1574,6 +1582,13 @@ public final class NotificationChecks {
     // or checkin completion.
     public static void probeSecretCodeTrigger(boolean sent) {
         bumpCumulative(sent ? CC_SECRET_SENT : CC_SECRET_FAIL);
+    }
+    // 1.4.6: SecretCode fail reason category:
+    // 0 no_receiver, 1 process_not_up, 2 shadow_null,
+    // 3 security_exception, 4 other exception.
+    public static void probeSecretCodeFailReason(int reason) {
+        bumpCumulative(CC_SECRET_FAIL_NO_RECEIVER
+                + Math.max(0, Math.min(4, reason)));
     }
     // 1.4.4: Settings android_id read presence only:
     // 0 present (non-empty), 1 absent (null/empty/zero),
@@ -2426,7 +2441,15 @@ public final class NotificationChecks {
             + "/" + cc[CC_GSF_ROUTE_SAME] + "/"
             + cc[CC_GSF_ROUTE_NULL]
             + " (1.4.4+; gsf route is the positive control "
-            + "for gservices zero)";
+            + "for gservices zero)"
+            + "\ncum secret_code fail reason no_receiver"
+            + "/process_not_up/shadow_null/security/exception = "
+            + cc[CC_SECRET_FAIL_NO_RECEIVER] + "/"
+            + cc[CC_SECRET_FAIL_PROCESS_NOT_UP] + "/"
+            + cc[CC_SECRET_FAIL_SHADOW_NULL] + "/"
+            + cc[CC_SECRET_FAIL_SECURITY] + "/"
+            + cc[CC_SECRET_FAIL_EXCEPTION]
+            + " (1.4.6+)";
         java.util.function.IntFunction<Integer> n =
                 code -> c[code];
         return "Checkin summary 24h ring counts (deduped probes undercount)"

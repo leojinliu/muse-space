@@ -104,7 +104,10 @@ public final class GmsCheckinTrigger {
     // markers (written on implicit sent + svc start, which
     // proved not to complete checkin) do not block the
     // first SecretCode attempt for hours after upgrade.
-    private static final String MARKER_PREFIX = "checkin-trigger-v144-";
+    // 1.4.6: prefix again, so 1.4.5 markers (written on
+    // implicit sent while SecretCode failed 0/4) do not
+    // block the fixed SecretCode retry.
+    private static final String MARKER_PREFIX = "checkin-trigger-v146-";
     private static final long ACTIVITY_MS = 6L * 60 * 60 * 1000;
     private static final long COOLDOWN_MS = 30L * 60 * 1000;
     private static final long FAIL_BACKOFF_MS = 10L * 60 * 1000;
@@ -306,15 +309,18 @@ public final class GmsCheckinTrigger {
             NotificationChecks.probeTriggerWait(2);
             return 1;
         }
-        return sendGuestBroadcast(context, target, userId) ? -1 : 2;
+        return sendGuestBroadcast(context, target, userId) == 0 ? -1 : 2;
     }
 
-    private static boolean sendGuestBroadcast(Context context,
+    // Returns 0 sent, 2 shadow_null, 3 security_exception,
+    // 4 other exception (probeSecretCodeFailReason codes;
+    // boolean callers compare == 0).
+    private static int sendGuestBroadcast(Context context,
             Intent target, int userId) {
         try {
             Intent shadow = BlackBoxCore.getBActivityManager()
                     .sendBroadcast(target, null, userId);
-            if (shadow == null) return false;
+            if (shadow == null) return 2;
             // 1.4.4 (Codex review): the daemon shadow carries
             // only the target action, no data/component, and
             // reaches ProxyBroadcastReceiver only if a
@@ -329,11 +335,29 @@ public final class GmsCheckinTrigger {
                     BlackBoxCore.getHostPkg(),
                     "top.niunaijun.blackbox.proxy"
                             + ".ProxyBroadcastReceiver"));
+            // 1.4.6 root cause: the daemon shadow carries
+            // the target action. For SecretCode that action
+            // is android.provider.Telephony.SECRET_CODE, a
+            // protected broadcast only the system may send,
+            // so the host sendBroadcast below threw
+            // SecurityException, swallowed here as a plain
+            // false -- 1.4.5 device log secret sent/fail
+            // 0/4 while implicit CHECKIN (not protected)
+            // sent 4/4. The shadow is only a carrier to
+            // ProxyBroadcastReceiver (explicit component);
+            // the stub extra carries the real guest target
+            // with its action/data/component intact. Give
+            // the carrier the manifest stub_receiver action.
+            shadow.setAction(BlackBoxCore.getHostPkg()
+                    + ".stub_receiver");
+            shadow.setData(null);
             ProxyBroadcastRecord.saveStub(shadow, target, userId);
             context.sendBroadcast(shadow);
-            return true;
+            return 0;
+        } catch (SecurityException e) {
+            return 3;
         } catch (RuntimeException | LinkageError e) {
-            return false;
+            return 4;
         }
     }
 
@@ -349,6 +373,7 @@ public final class GmsCheckinTrigger {
     // does not dynamic-rebroadcast it (no loop path).
     private static boolean trySecretCode(Context context,
             int userId) {
+        int failReason = 0; // no_receiver until seen otherwise
         String[] pkgs = {"com.google.android.gms",
                 "com.google.android.gsf"};
         String[] receivers = {
@@ -372,18 +397,23 @@ public final class GmsCheckinTrigger {
                     continue;
                 }
                 if (info == null) continue;
-                if (!waitProcess(pkg, info.processName, userId))
+                if (!waitProcess(pkg, info.processName, userId)) {
+                    failReason = 1;
                     continue;
+                }
                 Intent target = new Intent(
                         "android.provider.Telephony.SECRET_CODE");
                 target.setComponent(comp);
                 target.setData(android.net.Uri.parse(
                         "android_secret_code://2432546"));
                 target.putExtra("force", true);
-                if (sendGuestBroadcast(context, target, userId))
-                    return true;
+                int sent = sendGuestBroadcast(context, target,
+                        userId);
+                if (sent == 0) return true;
+                failReason = sent;
             }
         }
+        NotificationChecks.probeSecretCodeFailReason(failReason);
         return false;
     }
 
@@ -423,7 +453,7 @@ public final class GmsCheckinTrigger {
                             "android_secret_code://2432546"));
                 }
                 target.putExtra("force", true);
-                if (sendGuestBroadcast(context, target, userId))
+                if (sendGuestBroadcast(context, target, userId) == 0)
                     return true;
             }
         }
