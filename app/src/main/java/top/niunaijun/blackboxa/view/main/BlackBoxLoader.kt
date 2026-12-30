@@ -53,7 +53,7 @@ class BlackBoxLoader {
                     application: Application?,
                     userId: Int
                 ) {
-                    enableMuseBackgroundPresence(packageName, processName, application, userId)
+                    enableMuseBackgroundPresence(packageName, processName, application, userId, false)
                 }
 
                 override fun afterApplicationOnCreate(
@@ -65,7 +65,7 @@ class BlackBoxLoader {
                     if (packageName == MUSE_PKG && processName == MUSE_PKG && application != null) {
                         NotificationChecks.client(NotificationChecks.Client.guest_lifecycle)
                     }
-                    enableMuseBackgroundPresence(packageName, processName, application, userId)
+                    enableMuseBackgroundPresence(packageName, processName, application, userId, true)
                 }
 
                 override fun onStoragePermissionNeeded(packageName: String?, userId: Int): Boolean = false
@@ -83,11 +83,31 @@ class BlackBoxLoader {
     // outcome counted, never the surface name beyond the
     // fixed owner constant. May affect Muse online
     // presence/battery -- that is what the toggle is for.
+    // 1.4.8: the exact 1.0.9-era reflection
+    // (markPresenceSurfaceVisible) failed 0/21
+    // on device (applied/failed), so stop assuming the
+    // class/method/signature survived Muse updates.
+    // Try, in order: (1) the original class with a
+    // flexible method/instance search (any declared or
+    // inherited mark*Presence*Visible*(owner, boolean),
+    // INSTANCE field or static); (2) a bounded scan of
+    // the guest classloader's dex entries for class
+    // names under aura + lifecycle/presence -- candidates
+    // come from the guest dex itself, not guesses -- and
+    // the same flexible search on each. Failure reason
+    // category counted (cnf/no_method/no_instance/
+    // access/invoke/other + scan candidate count);
+    // class/method names never recorded.
+    private val presenceAppliedUsers =
+        java.util.Collections.synchronizedSet(HashSet<Int>())
+    @Volatile private var presenceScanDone = false
+
     private fun enableMuseBackgroundPresence(
         packageName: String?,
         processName: String?,
         application: Application?,
-        userId: Int
+        userId: Int,
+        allowScan: Boolean
     ) {
         if (packageName != MUSE_PKG || processName != MUSE_PKG || application == null) {
             return
@@ -96,23 +116,197 @@ class BlackBoxLoader {
             NotificationChecks.probePresence(2)
             return
         }
+        if (presenceAppliedUsers.contains(userId)) return
+        val loader = application.classLoader
+        var reason = 5 // other
         try {
-            val clazz = application.classLoader.loadClass(
-                "com.facebook.aura.lifecycle.AuraAppLifecycleManager"
-            )
-            val instance = clazz.getField("INSTANCE").get(null)
-            val method = clazz.getMethod(
-                "markPresenceSurfaceVisible",
-                Any::class.java,
-                Boolean::class.javaPrimitiveType
-            )
-            method.invoke(instance, MUSE_PRESENCE_OWNER, true)
-            NotificationChecks.probePresence(0)
-            Log.i(TAG, "Enabled background presence surface for Muse in Space $userId")
+            val clazz = try {
+                loader.loadClass(PRESENCE_CLASS)
+            } catch (t: Throwable) {
+                reason = if (t is ClassNotFoundException ||
+                    t is NoClassDefFoundError) 0 else 5
+                null
+            }
+            if (clazz != null) {
+                reason = tryPresenceOn(clazz)
+                if (reason == -1) {
+                    presenceAppliedUsers.add(userId)
+                    NotificationChecks.probePresence(0)
+                    Log.i(TAG, "Enabled background presence surface for Muse in Space $userId")
+                    return
+                }
+            }
+            // Original class missing or unusable: scan the
+            // guest dex for aura lifecycle/presence classes.
+            if (!allowScan || presenceScanDone) {
+                NotificationChecks.probePresence(1)
+                NotificationChecks.probePresenceFail(reason)
+                return
+            }
+            presenceScanDone = true
+            val candidates = scanPresenceCandidates(loader)
+            NotificationChecks.probePresenceScan(candidates.size)
+            for (name in candidates) {
+                if (name == PRESENCE_CLASS) continue
+                val c = try {
+                    loader.loadClass(name)
+                } catch (t: Throwable) {
+                    continue
+                }
+                val r = tryPresenceOn(c)
+                if (r == -1) {
+                    presenceAppliedUsers.add(userId)
+                    NotificationChecks.probePresence(0)
+                    Log.i(TAG, "Enabled background presence surface (scan) for Muse in Space $userId")
+                    return
+                }
+                if (r != 0 && r != 1) reason = r
+            }
         } catch (t: Throwable) {
-            NotificationChecks.probePresence(1)
-            Log.w(TAG, "Could not enable Muse background presence in Space $userId: ${t.message}")
+            // reason already classified where possible
         }
+        NotificationChecks.probePresence(1)
+        NotificationChecks.probePresenceFail(reason)
+        Log.w(TAG, "Could not enable Muse background presence in Space $userId reason=$reason")
+    }
+
+    // Returns -1 on success, else a failure category:
+    // 1 no_method, 2 no_instance, 3 access, 4 invoke,
+    // 5 other. Flexible: method name contains Presence
+    // and Visible (or the exact original name), two
+    // params (owner: String/Object/any supertype of
+    // String, boolean/Boolean), INSTANCE field or
+    // static method, non-public members via
+    // setAccessible.
+    private fun tryPresenceOn(clazz: Class<*>): Int {
+        var sawMethod = false
+        var reason = 1
+        var c: Class<*>? = clazz
+        while (c != null && c != Any::class.java) {
+            for (m in c.declaredMethods) {
+                val n = m.name
+                if (!((n.startsWith("mark") || n.startsWith("set")) &&
+                        n.contains("Presence") && n.contains("Visible"))) continue
+                if (m.returnType != Void.TYPE &&
+                    m.returnType != Unit::class.java) continue
+                val p = m.parameterTypes
+                if (p.size != 2) continue
+                if (p[1] != Boolean::class.javaPrimitiveType &&
+                    p[1] != Boolean::class.java) continue
+                if (!p[0].isAssignableFrom(String::class.java)) continue
+                sawMethod = true
+                try {
+                    m.isAccessible = true
+                    val target: Any? =
+                        if (java.lang.reflect.Modifier.isStatic(m.modifiers)) null
+                        else presenceInstance(clazz)
+                    if (!java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                        target == null) {
+                        reason = 2
+                        continue
+                    }
+                    m.invoke(target, MUSE_PRESENCE_OWNER, true)
+                    return -1
+                } catch (e: java.lang.reflect.InvocationTargetException) {
+                    reason = 4
+                } catch (e: IllegalAccessException) {
+                    reason = 3
+                } catch (t: Throwable) {
+                    if (reason == 1) reason = 5
+                }
+            }
+            c = c.superclass
+        }
+        return if (sawMethod) reason else 1
+    }
+
+    private fun presenceInstance(clazz: Class<*>): Any? {
+        var c: Class<*>? = clazz
+        while (c != null && c != Any::class.java) {
+            for (f in c.declaredFields) {
+                if (!java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+                if (!clazz.isAssignableFrom(f.type) &&
+                    f.name != "INSTANCE") continue
+                try {
+                    f.isAccessible = true
+                    val v = f.get(null)
+                    if (v != null) return v
+                } catch (t: Throwable) {
+                    // try next field
+                }
+            }
+            c = c.superclass
+        }
+        return null
+    }
+
+    // Bounded dex scan: class names containing "aura"
+    // and ("lifecycle" or "presence"), capped. Names
+    // stay in-process; only the count is probed.
+    private fun scanPresenceCandidates(loader: ClassLoader): List<String> {
+        val out = ArrayList<String>()
+        var budget = 200000
+        val deadline = System.currentTimeMillis() + 3000
+        try {
+            var cl: ClassLoader? = loader
+            while (cl != null && out.size < 40) {
+                val pathListField = findField(cl.javaClass, "pathList")
+                val pathList = pathListField?.let {
+                    it.isAccessible = true
+                    it.get(cl)
+                }
+                if (pathList != null) {
+                    val elementsField = findField(pathList.javaClass, "dexElements")
+                    val elements = elementsField?.let {
+                        it.isAccessible = true
+                        it.get(pathList) as? Array<*>
+                    }
+                    if (elements != null) {
+                        for (el in elements) {
+                            if (el == null || out.size >= 40) continue
+                            val dexField = findField(el.javaClass, "dexFile")
+                            val dex = dexField?.let {
+                                it.isAccessible = true
+                                it.get(el) as? dalvik.system.DexFile
+                            } ?: continue
+                            val entries = dex.entries()
+                            while (entries.hasMoreElements() &&
+                                out.size < 40 && budget > 0 &&
+                                System.currentTimeMillis() < deadline) {
+                                budget--
+                                val name = entries.nextElement()
+                                val low = name.lowercase()
+                                if (low.contains("aura") &&
+                                    (low.contains("lifecycle") ||
+                                        low.contains("presence")) &&
+                                    !name.contains("$")) {
+                                    out.add(name)
+                                }
+                            }
+                        }
+                    }
+                }
+                cl = cl.parent
+            }
+        } catch (t: Throwable) {
+            // scan is best-effort; count probe still fires
+        }
+        return out
+    }
+
+    private fun findField(
+        clazz: Class<*>,
+        name: String
+    ): java.lang.reflect.Field? {
+        var c: Class<*>? = clazz
+        while (c != null && c != Any::class.java) {
+            try {
+                return c.getDeclaredField(name)
+            } catch (e: NoSuchFieldException) {
+                c = c.superclass
+            }
+        }
+        return null
     }
 
     fun attachBaseContext(context: Context) {
@@ -153,5 +347,7 @@ class BlackBoxLoader {
         private const val TAG = "BlackBoxLoader"
         private const val MUSE_PKG = "com.facebook.aura"
         private const val MUSE_PRESENCE_OWNER = "musespace_presence"
+        private const val PRESENCE_CLASS =
+            "com.facebook.aura.lifecycle.AuraAppLifecycleManager"
     }
 }

@@ -1328,7 +1328,19 @@ public final class NotificationChecks {
             // skipped = toggle off. Default on.
             CC_PRESENCE_APPLIED=92, CC_PRESENCE_FAILED=93,
             CC_PRESENCE_SKIPPED=94,
-            CC_COUNT=95;
+            // 1.4.8: presence reflection failure split by
+            // reason (0 cnf, 1 no_method, 2 no_instance,
+            // 3 access, 4 invoke, 5 other) + dex scan
+            // candidate count. 1.4.7 exact reflection
+            // failed 0/21; names never recorded.
+            CC_PRESENCE_FAIL_CNF=95,
+            CC_PRESENCE_FAIL_NO_METHOD=96,
+            CC_PRESENCE_FAIL_NO_INSTANCE=97,
+            CC_PRESENCE_FAIL_ACCESS=98,
+            CC_PRESENCE_FAIL_INVOKE=99,
+            CC_PRESENCE_FAIL_OTHER=100,
+            CC_PRESENCE_SCAN_CANDIDATES=101,
+            CC_COUNT=102;
     private static File checkinCountersFile(Context ctx) {
         return new File(ctx.getNoBackupFilesDir(),"checkin-counters-v1");
     }
@@ -1664,6 +1676,19 @@ public final class NotificationChecks {
         bumpCumulative(kind == 0 ? CC_PRESENCE_APPLIED
                 : kind == 1 ? CC_PRESENCE_FAILED
                 : CC_PRESENCE_SKIPPED);
+    }
+    // 1.4.8: presence failure reason category only:
+    // 0 cnf, 1 no_method, 2 no_instance, 3 access,
+    // 4 invoke, 5 other.
+    public static void probePresenceFail(int reason) {
+        bumpCumulative(CC_PRESENCE_FAIL_CNF
+                + Math.max(0, Math.min(5, reason)));
+    }
+    // 1.4.8: dex scan candidate count (names stay
+    // in-process, only the count is recorded).
+    public static void probePresenceScan(int candidates) {
+        for (int i = 0; i < Math.max(0, candidates); i++)
+            bumpCumulative(CC_PRESENCE_SCAN_CANDIDATES);
     }
     // Global svc checkin bind+start minus phenotype, for the
     // trigger's post-send activity check. Global, not
@@ -2543,7 +2568,18 @@ public final class NotificationChecks {
             + cc[CC_PRESENCE_APPLIED] + "/"
             + cc[CC_PRESENCE_FAILED] + "/"
             + cc[CC_PRESENCE_SKIPPED]
-            + " (1.4.7+; default on, Settings toggle)";
+            + " (1.4.7+; default on, Settings toggle)"
+            + "\ncum presence fail reason cnf/no_method"
+            + "/no_instance/access/invoke/other = "
+            + cc[CC_PRESENCE_FAIL_CNF] + "/"
+            + cc[CC_PRESENCE_FAIL_NO_METHOD] + "/"
+            + cc[CC_PRESENCE_FAIL_NO_INSTANCE] + "/"
+            + cc[CC_PRESENCE_FAIL_ACCESS] + "/"
+            + cc[CC_PRESENCE_FAIL_INVOKE] + "/"
+            + cc[CC_PRESENCE_FAIL_OTHER]
+            + " · scan_candidates = "
+            + cc[CC_PRESENCE_SCAN_CANDIDATES]
+            + " (1.4.8+; flexible reflection + dex scan)";
         java.util.function.IntFunction<Integer> n =
                 code -> c[code];
         return "Checkin summary 24h ring counts (deduped probes undercount)"
