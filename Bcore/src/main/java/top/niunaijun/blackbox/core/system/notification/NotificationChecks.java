@@ -1731,15 +1731,34 @@ public final class NotificationChecks {
                         // an older unbudgeted one even when
                         // its scan was partial: the old
                         // report is what overflowed export.
-                        boolean budgetedUpgrade =
-                                text.contains("budgeted=1")
-                                && (existing == null
-                                    || !existing.contains("budgeted=1"));
-                        if (existing != null
-                                && existing.contains("complete=1")
-                                && !text.contains("complete=1")
-                                && !budgetedUpgrade)
-                            return;
+                        // 1.5.1: keep the report with the
+                        // most candidates. A truncated scan
+                        // (6 candidates on device) must not
+                        // overwrite a fuller one (24), and
+                        // the display cap already keeps an
+                        // old oversized report from breaking
+                        // export. Equal counts: a complete
+                        // report beats a partial one.
+                        if (existing != null) {
+                            int existingCount =
+                                    presenceCandidateCount(existing);
+                            int newCount =
+                                    presenceCandidateCount(text);
+                            // A stored report truncated at
+                            // the 30k guard lost tail names;
+                            // a complete new report replaces
+                            // it even with fewer candidates.
+                            boolean existingTruncated =
+                                    existing.contains("... truncated");
+                            if (existingCount > newCount
+                                    && !(existingTruncated
+                                        && text.contains("complete=1")))
+                                return;
+                            if (existingCount == newCount
+                                    && existing.contains("complete=1")
+                                    && !text.contains("complete=1"))
+                                return;
+                        }
                         AtomicFile store = new AtomicFile(
                                 presenceCandidatesFile(ctx));
                         FileOutputStream stream = store.startWrite();
@@ -1755,6 +1774,24 @@ public final class NotificationChecks {
                 } catch (Exception | LinkageError ignored) { }
             });
         } catch (RuntimeException | LinkageError ignored) { }
+    }
+    // candidates=N from the report header; -1 when
+    // absent (pre-1.4.9 or malformed), so any counted
+    // report replaces it.
+    private static int presenceCandidateCount(String report) {
+        if (report == null) return -1;
+        int at = report.indexOf("candidates=");
+        if (at < 0) return -1;
+        int i = at + "candidates=".length();
+        int value = 0;
+        boolean any = false;
+        while (i < report.length()
+                && Character.isDigit(report.charAt(i))) {
+            value = value * 10 + (report.charAt(i) - '0');
+            any = true;
+            i++;
+        }
+        return any ? value : -1;
     }
     // Bounded read; null when absent/unreadable. Caller
     // either holds the journal lock or accepts a racy

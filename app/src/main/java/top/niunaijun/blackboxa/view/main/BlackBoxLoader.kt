@@ -138,13 +138,44 @@ class BlackBoxLoader {
             }
             // Original class missing or unusable: scan the
             // guest dex for aura lifecycle/presence classes.
+            // 1.5.1: the 1.5.0 report had only 6 candidates
+            // against 24 in 1.4.8 -- the 200k-entry/3s
+            // budget truncated the scan on the main thread
+            // and nothing recorded the truncation, then a
+            // later low-count report overwrote the fuller
+            // one. Scan on a background thread with no
+            // entry budget (60s deadline), record coverage
+            // stats in the report header, and keep the
+            // report with the most candidates (retention
+            // in NotificationChecks).
             if (!allowScan || presenceScanDone) {
                 NotificationChecks.probePresence(1)
                 NotificationChecks.probePresenceFail(reason)
                 return
             }
             presenceScanDone = true
-            val candidates = scanPresenceCandidates(loader)
+            val scanReason = reason
+            val thread = Thread({
+                scanPresenceAsync(loader, userId, scanReason)
+            }, "musespace-presence-scan")
+            thread.isDaemon = true
+            thread.start()
+            return
+        } catch (t: Throwable) {
+            // reason already classified where possible
+        }
+        NotificationChecks.probePresence(1)
+        NotificationChecks.probePresenceFail(reason)
+        Log.w(TAG, "Could not enable Muse background presence in Space $userId reason=$reason")
+    }
+
+    private fun scanPresenceAsync(
+        loader: ClassLoader, userId: Int, initialReason: Int
+    ) {
+        var reason = initialReason
+        try {
+            val scan = scanPresenceCandidates(loader)
+            val candidates = scan.names
             NotificationChecks.probePresenceScan(candidates.size)
             // 1.4.9: record candidate class/method names
             // to diagnostics before trying, so the report
@@ -174,8 +205,8 @@ class BlackBoxLoader {
             }
             NotificationChecks.recordPresenceCandidates(
                 presenceCandidateReport(
-                    if (clazz == null) "cnf" else "loaded",
-                    loaded, loadFail, candidates.size >= 40))
+                    if (initialReason == 0) "cnf" else "loaded",
+                    loaded, loadFail, scan))
             for ((_, c) in loaded) {
                 if (c == null) continue
                 val r = tryPresenceOn(c)
@@ -265,58 +296,147 @@ class BlackBoxLoader {
         return null
     }
 
-    // Bounded dex scan: class names containing "aura"
-    // and ("lifecycle" or "presence"), capped. Names
-    // stay in-process; only the count is probed.
-    private fun scanPresenceCandidates(loader: ClassLoader): List<String> {
-        val out = ArrayList<String>()
-        var budget = 200000
-        val deadline = System.currentTimeMillis() + 3000
+    // Full dex scan (1.5.1): every dex element of every
+    // classloader in the chain, no entry budget, 60s
+    // deadline on a background thread, candidate cap
+    // 120. Coverage stats returned so the report header
+    // can prove whether the scan actually finished:
+    // complete only when every dex element was fully
+    // enumerated with no deadline/cap/error.
+    private data class PresenceScan(
+        val names: List<String>,
+        val dexTotal: Int,
+        val dexScanned: Int,
+        val entries: Long,
+        val deadlineHit: Boolean,
+        val capped: Boolean,
+        val loaders: Int,
+        val noPathList: Int,
+        val dexErrors: Int
+    ) {
+        val complete: Boolean
+            get() = !deadlineHit && !capped && dexErrors == 0 &&
+                dexScanned == dexTotal
+        fun stats(): String =
+            "dex=" + dexScanned + "/" + dexTotal +
+            " entries=" + entries +
+            " deadline_hit=" + (if (deadlineHit) 1 else 0) +
+            " capped=" + (if (capped) 1 else 0) +
+            " loaders=" + loaders +
+            " no_pathlist=" + noPathList +
+            " dex_err=" + dexErrors
+    }
+
+    private fun scanPresenceCandidates(loader: ClassLoader): PresenceScan {
+        val found = LinkedHashSet<String>()
+        var dexScanned = 0
+        var entries = 0L
+        var deadlineHit = false
+        var capped = false
+        var loaders = 0
+        var noPathList = 0
+        var dexErrors = 0
+        val deadline = System.currentTimeMillis() + 60000
+        // Phase 1: collect every dex file up front so
+        // dexTotal covers parent loaders too, even when
+        // the deadline/cap stops phase 2 early. A loader
+        // with no pathList field at all (boot loader) is
+        // counted separately, not as an error; a present
+        // but null/unreadable pathList is an error, so
+        // complete=1 cannot hide an uninspected loader.
+        val dexFiles = ArrayList<dalvik.system.DexFile>()
         try {
             var cl: ClassLoader? = loader
-            while (cl != null && out.size < 40) {
+            while (cl != null) {
+                loaders++
                 val pathListField = findField(cl.javaClass, "pathList")
-                val pathList = pathListField?.let {
-                    it.isAccessible = true
-                    it.get(cl)
-                }
-                if (pathList != null) {
-                    val elementsField = findField(pathList.javaClass, "dexElements")
-                    val elements = elementsField?.let {
-                        it.isAccessible = true
-                        it.get(pathList) as? Array<*>
+                if (pathListField == null) {
+                    noPathList++
+                } else {
+                    val pathList = try {
+                        pathListField.isAccessible = true
+                        pathListField.get(cl)
+                    } catch (t: Throwable) {
+                        dexErrors++
+                        null
+                    }
+                    val elements = if (pathList == null) null else try {
+                        val elementsField =
+                            findField(pathList.javaClass, "dexElements")
+                        elementsField?.let {
+                            it.isAccessible = true
+                            it.get(pathList) as? Array<*>
+                        }
+                    } catch (t: Throwable) {
+                        dexErrors++
+                        null
+                    }
+                    if (pathList != null && elements == null) {
+                        dexErrors++
                     }
                     if (elements != null) {
                         for (el in elements) {
-                            if (el == null || out.size >= 40) continue
+                            if (el == null) continue
                             val dexField = findField(el.javaClass, "dexFile")
-                            val dex = dexField?.let {
-                                it.isAccessible = true
-                                it.get(el) as? dalvik.system.DexFile
-                            } ?: continue
-                            val entries = dex.entries()
-                            while (entries.hasMoreElements() &&
-                                out.size < 40 && budget > 0 &&
-                                System.currentTimeMillis() < deadline) {
-                                budget--
-                                val name = entries.nextElement()
-                                val low = name.lowercase()
-                                if (low.contains("aura") &&
-                                    (low.contains("lifecycle") ||
-                                        low.contains("presence")) &&
-                                    !name.contains("$")) {
-                                    out.add(name)
+                            val dex = try {
+                                dexField?.let {
+                                    it.isAccessible = true
+                                    it.get(el) as? dalvik.system.DexFile
                                 }
+                            } catch (t: Throwable) {
+                                dexErrors++
+                                null
                             }
+                            if (dex == null) dexErrors++
+                            else dexFiles.add(dex)
                         }
                     }
                 }
                 cl = cl.parent
             }
         } catch (t: Throwable) {
-            // scan is best-effort; count probe still fires
+            dexErrors++
         }
-        return out
+        // Phase 2: enumerate entries.
+        for (dex in dexFiles) {
+            if (deadlineHit || capped) break
+            var exhausted = true
+            try {
+                val names = dex.entries()
+                var sinceCheck = 0
+                while (names.hasMoreElements()) {
+                    if (++sinceCheck >= 4096) {
+                        sinceCheck = 0
+                        if (System.currentTimeMillis() >= deadline) {
+                            deadlineHit = true
+                            exhausted = false
+                            break
+                        }
+                    }
+                    entries++
+                    val name = names.nextElement()
+                    val low = name.lowercase()
+                    if (low.contains("aura") &&
+                        (low.contains("lifecycle") ||
+                            low.contains("presence")) &&
+                        !name.contains("$")) {
+                        found.add(name)
+                        if (found.size >= 120) {
+                            capped = true
+                            exhausted = false
+                            break
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                dexErrors++
+                exhausted = false
+            }
+            if (exhausted) dexScanned++
+        }
+        return PresenceScan(found.toList(), dexFiles.size,
+            dexScanned, entries, deadlineHit, capped,
+            loaders, noPathList, dexErrors)
     }
 
     // 1.4.9/1.5.0: candidate report for diagnostics. Ranked,
@@ -332,7 +452,7 @@ class BlackBoxLoader {
         originalState: String,
         loaded: List<Pair<String, Class<*>?>>,
         loadFail: Map<String, String>,
-        scanCapped: Boolean
+        scan: PresenceScan
     ): String {
         // 1.5.0: the 1.4.9 report could reach 60k chars
         // and pushed the whole diagnostic export over
@@ -344,10 +464,10 @@ class BlackBoxLoader {
         // name is lost. complete= still means the scan
         // itself finished; details_omitted= says how
         // many classes were name-only.
-        val deadline = System.currentTimeMillis() + 2000
+        val deadline = System.currentTimeMillis() + 20000
         data class Entry(val name: String, val text: String, val score: Int)
         val entries = ArrayList<Entry>()
-        var complete = if (scanCapped) 0 else 1
+        var complete = if (scan.complete) 1 else 0
         for (i in loaded.indices) {
             val (name, c) = loaded[i]
             if (System.currentTimeMillis() > deadline) {
@@ -382,7 +502,7 @@ class BlackBoxLoader {
         // the display/export caps downstream.
         fun utf8(text: String) =
             text.toByteArray(Charsets.UTF_8).size
-        var reserve = 640
+        var reserve = 900
         for (entry in entries) reserve += utf8(entry.name) + 1
         val detailBudget = maxOf(0, 23500 - reserve)
         var used = 0
@@ -402,7 +522,8 @@ class BlackBoxLoader {
                 .append(" (names only):\n")
             for (name in omitted) body.append(name).append('\n')
         }
-        return "scan=aura+(lifecycle|presence) inner excluded" +
+        return "scan=aura+(lifecycle|presence) inner excluded " +
+            scan.stats() +
             " candidates=" + loaded.size +
             " complete=" + complete +
             " budgeted=1 details_omitted=" + omitted.size +
