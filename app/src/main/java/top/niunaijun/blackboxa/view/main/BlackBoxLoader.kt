@@ -221,8 +221,9 @@ class BlackBoxLoader {
                 info.splitSourceDirs?.let { sources.addAll(it) }
             } catch (t: Throwable) { }
             sources.addAll(scan.dexNames)
+            val xrefCandidates = mutableListOf<XrefCandidate>()
             val (methodSection, stringSection, strongClasses) =
-                scanDexMethods(sources)
+                scanDexMethods(sources, xrefCandidates)
             NotificationChecks.recordPresenceCandidates(
                 presenceCandidateReport(
                     if (initialReason == 0) "cnf" else "loaded",
@@ -251,6 +252,28 @@ class BlackBoxLoader {
                     return
                 }
                 if (r != 0 && r != 1) reason = r
+            }
+            // 1.5.4: methods referencing the
+            // presence_surface string with a
+            // (String/Object, boolean) void signature
+            // are the renamed entry candidates; try
+            // them exactly.
+            for (cand in xrefCandidates) {
+                if (cand.target != "presence_surface") continue
+                if (cand.returnDesc != "V") continue
+                if (cand.params.size != 2) continue
+                if (cand.params[1] != "Z") continue
+                if (cand.params[0] != "Ljava/lang/String;" &&
+                    cand.params[0] != "Ljava/lang/Object;") continue
+                val c = try {
+                    loader.loadClass(cand.className)
+                } catch (t: Throwable) { null } ?: continue
+                if (tryXrefMethod(c, cand)) {
+                    presenceAppliedUsers.add(userId)
+                    NotificationChecks.probePresence(0)
+                    Log.i(TAG, "Enabled background presence surface (xref) for Muse in Space $userId")
+                    return
+                }
             }
         } catch (t: Throwable) {
             // reason already classified where possible
@@ -308,6 +331,44 @@ class BlackBoxLoader {
             c = c.superclass
         }
         return if (sawMethod) reason else 1
+    }
+
+    // Exact-method variant for xref candidates: name
+    // is obfuscated, signature already verified from
+    // the dex method table.
+    private fun tryXrefMethod(
+        clazz: Class<*>, cand: XrefCandidate
+    ): Boolean {
+        // Exact overload only: declared in the xref
+        // class, exact parameter types from the dex
+        // signature, primitive boolean, void return.
+        val wantFirst = if (cand.params[0] ==
+            "Ljava/lang/String;") String::class.java
+            else Any::class.java
+        for (m in clazz.declaredMethods) {
+            run {
+                if (m.name != cand.methodName) return@run
+                if (m.returnType != Void.TYPE) return@run
+                val p = m.parameterTypes
+                if (p.size != 2) return@run
+                if (p[0] != wantFirst) return@run
+                if (p[1] != Boolean::class.javaPrimitiveType)
+                    return@run
+                try {
+                    m.isAccessible = true
+                    val isStatic = java.lang.reflect.Modifier
+                        .isStatic(m.modifiers)
+                    val target: Any? =
+                        if (isStatic) null else presenceInstance(clazz)
+                    if (!isStatic && target == null) return@run
+                    m.invoke(target, MUSE_PRESENCE_OWNER, true)
+                    return true
+                } catch (t: Throwable) {
+                    // next overload
+                }
+            }
+        }
+        return false
     }
 
     private fun presenceInstance(clazz: Class<*>): Any? {
@@ -597,14 +658,27 @@ class BlackBoxLoader {
     // and the strong defining class names to try.
     // Bounds-checked throughout; a malformed dex counts
     // as an error, never a crash. Names/signatures only.
+    private data class XrefCandidate(
+        val className: String,
+        val methodName: String,
+        val params: List<String>,
+        val returnDesc: String,
+        val access: Int,
+        val target: String
+    )
+
     private data class DexMethodHit(
         val clazz: String, val name: String,
         val sig: String, val strong: Boolean
     )
 
+    private val xrefDropped = LongArray(1)
+
     private fun scanDexMethods(
-        sources: List<String>
+        sources: List<String>,
+        xrefCandidates: MutableList<XrefCandidate>
     ): Triple<String, String, List<String>> {
+        xrefDropped[0] = 0
         val hits = LinkedHashMap<String, DexMethodHit>()
         val stringHits = LinkedHashSet<String>()
         val stringCounters = LongArray(3) // total, matches, dropped
@@ -634,7 +708,7 @@ class BlackBoxLoader {
                     } else {
                         val (count, truncated) = parseDexBytes(
                             file.readBytes(), hits, deadline,
-                            stringHits, stringCounters)
+                            stringHits, stringCounters, xrefCandidates)
                         methodsTotal += count
                         if (truncated) methodDeadlineHit = true
                         parsedHere++
@@ -669,7 +743,7 @@ class BlackBoxLoader {
                             if (bytes == null) { errors++; continue }
                             val (count, truncated) =
                                 parseDexBytes(bytes, hits, deadline,
-                                    stringHits, stringCounters)
+                                    stringHits, stringCounters, xrefCandidates)
                             methodsTotal += count
                             if (truncated) methodDeadlineHit = true
                             parsedHere++
@@ -766,8 +840,32 @@ class BlackBoxLoader {
             ssb.append("string lines omitted=")
                 .append(sOmitted).append("\n")
         }
-        return Triple(sb.toString(), ssb.toString(),
-            strongClasses)
+        val xsb = StringBuilder()
+        xsb.append("xref_scan targets=2 hits=")
+            .append(xrefCandidates.size)
+            .append(" dropped=").append(xrefDropped[0])
+            .append(" deadline_hit=")
+            .append(if (methodDeadlineHit) 1 else 0)
+            .append("\n")
+        var xOmitted = 0
+        var xBytes = xsb.toString()
+            .toByteArray(Charsets.UTF_8).size
+        for (cand in xrefCandidates) {
+            val line = "xref " + cand.target + " " +
+                cand.className + "." + cand.methodName +
+                "(" + cand.params.joinToString(",") + ")" +
+                cand.returnDesc + " access=" + cand.access + "\n"
+            val lineBytes = line.toByteArray(Charsets.UTF_8).size
+            if (xBytes + lineBytes > 6000) { xOmitted++; continue }
+            xsb.append(line)
+            xBytes += lineBytes
+        }
+        if (xOmitted > 0) {
+            xsb.append("xref lines omitted=")
+                .append(xOmitted).append("\n")
+        }
+        return Triple(sb.toString(),
+            ssb.toString() + xsb.toString(), strongClasses)
     }
 
     // Returns method_id count scanned and whether the
@@ -778,7 +876,8 @@ class BlackBoxLoader {
         hits: MutableMap<String, DexMethodHit>,
         deadline: Long,
         stringHits: MutableSet<String>,
-        stringCounters: LongArray
+        stringCounters: LongArray,
+        xrefCandidates: MutableList<XrefCandidate>
     ): Pair<Long, Boolean> {
         require(b.size > 112)
         require(b[0] == 'd'.code.toByte() &&
@@ -886,6 +985,7 @@ class BlackBoxLoader {
             }
             return false
         }
+        val targetIdx = HashMap<Long, String>()
         var si = 0L
         while (si < stringIdsSize) {
             if (si % 8192L == 0L && si > 0 &&
@@ -903,6 +1003,14 @@ class BlackBoxLoader {
             var end = off
             while (end < b.size && b[end] != 0.toByte()) end++
             require(end < b.size)
+            if (end - off == 16 || end - off == 28) {
+                val raw = String(b, off, end - off,
+                    Charsets.UTF_8)
+                if (raw == "presence_surface" ||
+                    raw == "prev_drop_keepalive_presence") {
+                    targetIdx[si] = raw
+                }
+            }
             if (end - off in 3..80 &&
                 (containsAscii(off, end, "presence") ||
                     (containsAscii(off, end, "visible") &&
@@ -950,6 +1058,184 @@ class BlackBoxLoader {
                 }
             }
             si++
+        }
+        // Xref phase (1.5.4): walk class_defs ->
+        // class_data -> code_item instructions looking
+        // for const-string references to the target
+        // strings. Opcode lengths are code units;
+        // payload pseudo-instructions handled by ident.
+        if (targetIdx.isNotEmpty()) {
+            val classDefsSize = u32(96)
+            val classDefsOff = u32(100)
+            fun uleb(offIn: Int): Pair<Long, Int> {
+                var off = offIn
+                var result = 0L
+                var shift = 0
+                while (true) {
+                    require(off < b.size)
+                    val v = b[off++].toInt() and 0xff
+                    result = result or
+                        ((v and 0x7f).toLong() shl shift)
+                    if (v and 0x80 == 0) break
+                    shift += 7
+                    require(shift < 35)
+                }
+                return result to off
+            }
+            fun opcodeLen(op: Int): Int = when (op) {
+                0x02, 0x05, 0x08, 0x13, 0x15, 0x16, 0x19,
+                0x1a, 0x1c, 0x1f, 0x20, 0x22, 0x23, 0x29,
+                in 0x2d..0x3d, in 0x44..0x6d, in 0x90..0xaf,
+                in 0xd0..0xe2, 0xfe, 0xff -> 2
+                0x03, 0x06, 0x09, 0x14, 0x17, 0x1b, 0x24,
+                0x25, 0x26, 0x2a, 0x2b, 0x2c, in 0x6e..0x72,
+                in 0x74..0x78, 0xfc, 0xfd -> 3
+                0xfa, 0xfb -> 4
+                0x18 -> 5
+                else -> 1
+            }
+            var ci = 0L
+            while (ci < classDefsSize) {
+                if (ci % 256L == 0L && ci > 0 &&
+                    System.currentTimeMillis() >= deadline) {
+                    truncated = true
+                    break
+                }
+                val base = (classDefsOff + ci * 32).toInt()
+                require(base + 32 <= b.size)
+                val classIdx = u32(base)
+                val dataOff = u32(base + 24).toInt()
+                ci++
+                if (dataOff == 0) continue
+                require(dataOff < b.size)
+                var off = dataOff
+                val (staticFields, o1) = uleb(off); off = o1
+                val (instanceFields, o2) = uleb(off); off = o2
+                val (directMethods, o3) = uleb(off); off = o3
+                val (virtualMethods, o4) = uleb(off); off = o4
+                var f = 0L
+                while (f < staticFields + instanceFields) {
+                    val (_, n1) = uleb(off); off = n1
+                    val (_, n2) = uleb(off); off = n2
+                    f++
+                }
+                for (group in longArrayOf(
+                        directMethods, virtualMethods)) {
+                    var methodIdx = 0L
+                    var g = 0L
+                    while (g < group) {
+                        if (g % 64L == 0L && g > 0 &&
+                            System.currentTimeMillis() >= deadline) {
+                            truncated = true
+                            return i to truncated
+                        }
+                        val (diff, n1) = uleb(off); off = n1
+                        methodIdx += diff
+                        val (access, n2) = uleb(off); off = n2
+                        val (codeOff, n3) = uleb(off); off = n3
+                        g++
+                        if (codeOff == 0L) continue
+                        val code = codeOff.toInt()
+                        require(code + 16 <= b.size)
+                        val insnsSize = u32(code + 12)
+                        var p = code + 16
+                        val end = p + (insnsSize * 2).toInt()
+                        require(end <= b.size)
+                        while (p + 2 <= end) {
+                            val unit = (b[p].toInt() and 0xff) or
+                                ((b[p + 1].toInt() and 0xff) shl 8)
+                            val op = unit and 0xff
+                            if (op == 0 && unit != 0) {
+                                when (unit) {
+                                    0x0100 -> {
+                                        val size = (b[p + 2].toInt()
+                                            and 0xff) or
+                                            ((b[p + 3].toInt()
+                                                and 0xff) shl 8)
+                                        p += (size * 2 + 4) * 2
+                                    }
+                                    0x0200 -> {
+                                        val size = (b[p + 2].toInt()
+                                            and 0xff) or
+                                            ((b[p + 3].toInt()
+                                                and 0xff) shl 8)
+                                        p += (size * 4 + 2) * 2
+                                    }
+                                    0x0300 -> {
+                                        val width = (b[p + 2].toInt()
+                                            and 0xff) or
+                                            ((b[p + 3].toInt()
+                                                and 0xff) shl 8)
+                                        val size = u32(p + 4)
+                                        p += (((size * width + 1) / 2)
+                                            .toInt() + 4) * 2
+                                    }
+                                    else -> p += 2
+                                }
+                                continue
+                            }
+                            var sIdx = -1L
+                            if (op == 0x1a && p + 4 <= end) {
+                                sIdx = ((b[p + 2].toInt()
+                                    and 0xff) or
+                                    ((b[p + 3].toInt() and 0xff)
+                                        shl 8)).toLong()
+                            } else if (op == 0x1b && p + 6 <= end) {
+                                sIdx = u32(p + 2)
+                            }
+                            val target = targetIdx[sIdx]
+                            if (target != null) {
+                                val mBase = (methodIdsOff +
+                                    methodIdx * 8).toInt()
+                                require(mBase + 8 <= b.size)
+                                val protoIdx = u16(mBase + 2)
+                                    .toLong()
+                                val nameIdx = u32(mBase + 4)
+                                require(protoIdx in
+                                    0 until protoIdsSize)
+                                val protoOff = protoIdsOff +
+                                    (protoIdx * 12).toInt()
+                                val returnDesc =
+                                    typeAt(u32(protoOff + 4))
+                                val paramsOff =
+                                    u32(protoOff + 8).toInt()
+                                val params = ArrayList<String>()
+                                if (paramsOff != 0) {
+                                    val count =
+                                        u32(paramsOff).toInt()
+                                    require(count in 0..64)
+                                    for (j in 0 until count) {
+                                        params.add(typeAt(u16(
+                                            paramsOff + 4 + j * 2)
+                                            .toLong()))
+                                    }
+                                }
+                                val classDesc = typeAt(classIdx)
+                                if (!classDesc.startsWith(
+                                        "Ltop/niunaijun/")) {
+                                    val cand = XrefCandidate(
+                                        classDesc
+                                            .removePrefix("L")
+                                            .removeSuffix(";")
+                                            .replace('/', '.'),
+                                        stringAt(nameIdx),
+                                        params, returnDesc,
+                                        access.toInt(), target)
+                                    if (xrefCandidates.contains(cand)) {
+                                        // duplicate reference
+                                    } else if (xrefCandidates.size
+                                            < 100) {
+                                        xrefCandidates.add(cand)
+                                    } else {
+                                        xrefDropped[0]++
+                                    }
+                                }
+                            }
+                            p += opcodeLen(op) * 2
+                        }
+                    }
+                }
+            }
         }
         return i to truncated
     }

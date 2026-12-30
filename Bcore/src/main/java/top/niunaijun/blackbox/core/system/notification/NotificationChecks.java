@@ -1760,7 +1760,9 @@ public final class NotificationChecks {
                                     (text.contains("method_scan")
                                         && !existing.contains("method_scan"))
                                     || (text.contains("string_scan")
-                                        && !existing.contains("string_scan"));
+                                        && !existing.contains("string_scan"))
+                                    || (text.contains("xref_scan")
+                                        && !existing.contains("xref_scan"));
                             // A complete string scan is not
                             // replaced by a deadline-truncated
                             // one; a complete new scan replaces
@@ -1771,6 +1773,7 @@ public final class NotificationChecks {
                                     stringScanComplete(text);
                             if (existingStringComplete
                                     && !newStringComplete
+                                    && existing.contains("xref_scan")
                                     && text.contains("string_scan"))
                                 return;
                             if (newStringComplete
@@ -1831,8 +1834,14 @@ public final class NotificationChecks {
     }
     // string_scan header present with deadline_hit=0.
     private static boolean stringScanComplete(String report) {
+        return scanComplete(report, "string_scan")
+                && scanComplete(report, "xref_scan");
+    }
+    private static boolean scanComplete(String report,
+            String marker) {
         if (report == null) return false;
-        int at = report.indexOf("string_scan");
+        int at = report.indexOf(marker);
+        if (at < 0) return true;
         if (at < 0) return false;
         int end = report.indexOf('\n', at);
         String line = end < 0 ? report.substring(at)
