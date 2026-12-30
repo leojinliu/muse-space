@@ -2850,7 +2850,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.6.2 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.6.3 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + presenceCandidatesForSummary(ctx);
         java.util.function.IntFunction<Integer> n =

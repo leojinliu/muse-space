@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 552' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.6.2"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 553' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.6.3"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.6.2'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.6.3'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -598,7 +598,7 @@ assert 'CC_TRIGGER_SENT=30' in checks
 assert 'cum checkin trigger sent/fail/skip' in checks
 trigger = (base / 'core/system/notification/GmsCheckinTrigger.java').read_text()
 assert 'android.server.checkin.CHECKIN' in trigger
-assert 'checkin-trigger-v162-' in trigger
+assert 'checkin-trigger-v163-' in trigger
 assert 'probeCheckinTriggerResult(0)' in trigger
 loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
 assert 'GmsCheckinTrigger.runOnceAsync()' in loader
@@ -667,7 +667,7 @@ assert 'getComponentInventory(pkg, userId)' in inventory
 assert 'parcel_too_large binder_alive' in inventory
 assert 'probeInventoryParcelTooLarge' in checks
 assert 'CC_COUNT=102' in checks
-assert 'checkin-trigger-v162-' in trigger
+assert 'checkin-trigger-v163-' in trigger
 assert 'COOLDOWN_MS = 30L' in trigger and 'ACTIVITY_MS = 6L' in trigger
 assert 'svcCheckinActivityCount' in trigger and 'svcCheckinActivityCount' in checks
 assert 'probeTriggerSkipReason(true)' in trigger
@@ -713,7 +713,7 @@ print('1.4.4 shadow explicit proxy component check passed')
 assert '".stub_receiver"' in trigger
 assert 'catch (SecurityException e)' in trigger
 assert 'probeSecretCodeFailReason(failReason)' in trigger
-assert 'checkin-trigger-v162-' in trigger
+assert 'checkin-trigger-v163-' in trigger
 assert 'CC_SECRET_FAIL_SECURITY=76' in checks
 assert 'cum secret_code fail reason' in checks
 print('1.4.6 secret carrier + fail reason source checks passed')
@@ -724,7 +724,7 @@ assert 'probeCheckinDelivery' in checks
 assert 'CC_SECRET_CARRIER=78' in checks
 assert 'CC_IMPLICIT_DAEMON_QUEUED=88' in checks
 assert 'cum secret delivery carrier' in checks
-assert 'checkin-trigger-v162-' in trigger
+assert 'checkin-trigger-v163-' in trigger
 proxy_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/proxy/ProxyBroadcastReceiver.java').read_text()
 assert 'probeCheckinDelivery(a, c, 0)' in proxy_src
 ams_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/am/BActivityManagerService.java').read_text()
@@ -750,7 +750,7 @@ assert 'CC_PRESENCE_FAIL_CNF=95' in checks
 assert 'cum presence fail reason' in checks
 assert 'scanPresenceCandidates' in loader_src
 assert 'tryPresenceOn' in loader_src
-assert 'checkin-trigger-v162-' in trigger
+assert 'checkin-trigger-v163-' in trigger
 print('1.4.8 presence flexible reflection source checks passed')
 
 # 1.4.9: presence candidate names recorded to diagnostics
@@ -886,10 +886,15 @@ for fragment in ('val clazz = typeAt(u16(base).toLong())',
                  'expectedStatic == ((access and 8L) != 0L)'):
     assert fragment in matcher, fragment
 signature = parser.split('fun methodSignature(', 1)[1].split('val lifecycleConstructors', 1)[0]
-for fragment in ('params.joinToString("")', 'typeAt(u32(proto + 4))',
-                 'require(methodIdx in 0 until methodIdsSize)',
-                 'require(protoIdx in 0 until protoIdsSize)', 'require(count in 0..64)'):
+for fragment in ('params.joinToString("")', 'protoAt(u16(base + 2).toLong())',
+                 'require(methodIdx in 0 until methodIdsSize)', 'validateMethod(methodIdx)'):
     assert fragment in signature, fragment
+# Prototype validation now lives in one shared reader; 64 is an output cap,
+# never a DEX validity limit (see the 1.6.3 regression assertions below).
+proto = parser.split('fun protoAt(', 1)[1].split('fun validateMethod(', 1)[0]
+for fragment in ('require(protoIdx in 0 until protoIdsSize)', 'typeAt(u32(proto + 4))',
+                 'stringAt(u32(proto))', 'typeList(u32(proto + 8))'):
+    assert fragment in proto, fragment
 assert 'targetIdx.isEmpty() && !dumpClass' in parser
 assert 'gatewaySignature(methodIdx, access)' in parser
 assert 'methodDumps[dumpSignature] = GatewayMethodDump(' in parser
@@ -1057,8 +1062,8 @@ assert f'!existing.contains("{caller_marker}")' in caller_upgrade
 assert '|| callerXrefUpgrade' in method_upgrade
 assert '&& !callerXrefUpgrade' in string_guard
 assert 'checkin-trigger-v158-' not in trigger
-assert 'checkin-trigger-v162-' in trigger
-assert 'Presence candidates (1.6.2 budgeted;' in checks
+assert 'checkin-trigger-v163-' in trigger
+assert 'Presence candidates (1.6.3 budgeted;' in checks
 print('1.5.9 constructor callers, engine dumps, describe priorities + retention source checks passed')
 
 
@@ -1143,8 +1148,8 @@ assert f'!existing.contains("{engine_marker}")' in engine_upgrade
 assert '|| engineCallerUpgrade' in method_upgrade
 assert '&& !engineCallerUpgrade' in string_guard
 assert 'checkin-trigger-v159-' not in trigger
-assert 'checkin-trigger-v162-' in trigger
-assert 'Presence candidates (1.6.2 budgeted;' in checks
+assert 'checkin-trigger-v163-' in trigger
+assert 'Presence candidates (1.6.3 budgeted;' in checks
 print('1.6.0 state metadata/clinit, exact A0A dump/callers, bounded priorities + retention source checks passed')
 
 # 1.6.1: DEX evidence takes precedence over every marker/count upgrade. Empty
@@ -1194,7 +1199,7 @@ for fragment in ('if (failure != null)', 'sourceMetadata.size < 16',
     assert fragment in failure_output, fragment
 for operation in ('source.path', 'file.', 'entry.', 't.', 'toString()', 'Log.'):
     assert operation not in failure_output, operation
-assert scan.count('errors++') == 6  # Same error increments as 1.6.0.
+assert scan.count('errors++') == 7  # Existing increments plus one per failed ZIP DEX.
 assert scan.count('sourcesOk++') == scan.count('dexParsed += parsedHere') == 1
 # Failure lines count toward the existing 4k method section, not a new budget.
 assert scan.index('for (line in sourceFailures) sb.append(line)') < scan.index('var sectionBytes =')
@@ -1204,7 +1209,7 @@ assert 3200 + 2 * 80 + 512 + 64 < 4000  # paired rows + omission tails + header 
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
 assert 'checkin-trigger-v160-' not in trigger
-assert 'checkin-trigger-v162-' in trigger
+assert 'checkin-trigger-v163-' in trigger
 print('1.6.1 evidence-first retention, capped category-only source failures + export budgets passed')
 
 # 1.6.2: metadata-only diagnostics localize the first failure for every attempted
@@ -1262,21 +1267,96 @@ assert scan.index('"method_scan source_metadata_omitted="') < scan.index('var se
 # Nested successful lookups must restore the caller's stage, while an exception
 # retains the innermost table stage rather than just saying "method_table".
 stage_scope = loader_src.split('private inline fun <T> atDexStage(', 1)[1].split(
-    'private fun sourceSizeBucket(', 1)[0]
+    '// 1.6.3: each invalid entry', 1)[0]
 assert stage_scope.index('metadata.stage = stage') < stage_scope.index('val result = block()')
 assert stage_scope.index('val result = block()') < stage_scope.index('metadata.stage = previous')
 assert 'finally {' not in stage_scope and 'catch (' not in stage_scope
-for table, helper in (('string_table', 'stringAt'), ('type_table', 'typeAt'), ('method_table', 'methodSignature')):
+for table, helper in (('string_table', 'stringAt'), ('type_table', 'typeAt'), ('method_table', 'methodSignature'), ('proto_table', 'protoAt')):
     assert re.search(r'fun ' + helper + r'\([^\n]+atDexStage\(metadata, DexFailureStage\.' + table, parser)
-assert parser.index('metadata.stage = DexFailureStage.dex_header') < parser.index('require(b.size > 112)')
+assert parser.index('metadata.stage = DexFailureStage.dex_header') < parser.index('require(b.size >= 112)')
 assert parser.index('metadata.stage = DexFailureStage.method_table\n') < parser.index('val off = methodIdsOff')
 assert parser.index('metadata.stage = DexFailureStage.string_table\n') < parser.index('while (si < stringIdsSize)')
-assert parser.index('metadata.stage = DexFailureStage.class_defs\n') < parser.index('val classDefsSize =')
-assert parser.count('metadata.stage = DexFailureStage.proto_table') == 3
-assert 'atDexStage(metadata, DexFailureStage.method_table) {\n                                gatewaySignature' in parser
+assert parser.index('table(96, 100, 32, DexFailureStage.class_defs)') < parser.index('while (ci < classDefsSize)')
+assert parser.count('atDexStage(metadata, DexFailureStage.proto_table)') == 1
+assert re.search(r'atDexStage\(metadata, DexFailureStage.method_table\) \{\s+gatewaySignature', parser)
 for operation in ('.invoke(', '.get(null)', '.newInstance(', 'Class.forName(', '.isAccessible ='):
     assert operation not in scan + metadata + probes + stage_scope + parser, operation
 assert 'checkin-trigger-v161-' not in trigger
-assert 'checkin-trigger-v162-' in trigger
-assert 'Presence candidates (1.6.2 budgeted;' in checks
+assert 'checkin-trigger-v163-' in trigger
+assert 'Presence candidates (1.6.3 budgeted;' in checks
 print('1.6.2 category-only source metadata, ZIP inventory, nested failure stages + shared byte cap passed')
+
+
+# 1.6.3: structural validation precedes entry recovery; malformed rows do not
+# terminate a table, DEX, or ZIP source. Repeated references count only once.
+entry = loader_src.split('private inline fun <T> readDexEntry(', 1)[1].split(
+    'private fun sourceSizeBucket(', 1)[0]
+for fragment in ('if (invalid[index]) return null', 'catch (_: IllegalArgumentException)',
+                 'catch (_: IndexOutOfBoundsException)', 'finally {',
+                 'metadata.stage = previous', 'if (!invalid[index])',
+                 'invalid.set(index)', 'metadata.skippedEntries++', 'return null'):
+    assert fragment in entry, fragment
+for operation in ('Throwable', 'catch (_: Exception)', '.message', '.stackTrace', 'Log.'):
+    assert operation not in entry, operation
+assert 'var skippedEntries = 0L' in metadata
+assert 'skippedEntries += metadata.skippedEntries' in failure_output
+assert '.append(" skipped_entries=").append(skippedEntries)' in scan
+for kind in ('Strings', 'Types', 'Protos', 'Methods', 'Classes'):
+    assert 'val invalid' + kind + ' = java.util.BitSet()' in parser
+    assert 'readDexEntry(metadata, invalid' + kind + ',' in parser
+for fragment in ('val classEntry = ci++', 'return@classEntry', 'return@methodEntry',
+                 'readDexEntry(metadata, invalidMethods, refIdx.toInt())',
+                 'readDexEntry(metadata, invalidStrings, sIdx.toInt())',
+                 'if (methodIdx !in 0 until methodIdsSize)', 'metadata.skippedEntries++'):
+    assert fragment in parser, fragment
+# ULEB, uint offsets/counts and code payload arithmetic must not wrap Int.
+for fragment in ('off <= b.size - 2', 'off <= b.size - 4',
+                 'require(u32(32) == b.size.toLong() && u32(36) == 112L)',
+                 'require(u32(40) == 0x12345678L)', 'b[7] == 0.toByte()',
+                 'count <= (b.size.toLong() - off) / width',
+                 'require(shift < 28 || v <= 0x0f)',
+                 'require(end < b.size && units == length)',
+                 'require(insnsSize <= (b.size.toLong() - p) / 2)',
+                 'require(payloadBytes <= (end - p).toLong())',
+                 'require(opcodeLen(op) * 2 <= end - p)'):
+    assert fragment in parser, fragment
+for size, off, width, stage in ((56,60,4,'string_table'), (64,68,4,'type_table'),
+                              (72,76,12,'proto_table'), (88,92,8,'method_table'),
+                              (96,100,32,'class_defs')):
+    table = f'table({size}, {off}, {width}, DexFailureStage.{stage})'
+    assert parser.index(table) < parser.index('val invalidStrings =')
+type_list = parser.split('fun typeList(', 1)[1].split('fun protoAt(', 1)[0]
+for fragment in ('if (paramsOff == 0L) return emptyList()', 'paramsOff % 4L == 0L',
+                 'paramsOff <= b.size.toLong() - 4',
+                 'require(count <= (b.size.toLong() - paramsOff - 4) / 2)',
+                 'for (j in 0 until count.toInt())', 'require(desc != "V")'):
+    assert fragment in type_list, fragment
+assert type_list.index('if (paramsOff == 0L)') < type_list.index('val count = u32(')
+assert 'require(count in 0..64)' not in parser
+assert 'allParams.take(64)' in parser  # Existing presence report display limit.
+for fragment in ('shorty.length == params.size + 1', 'shorty[0] == shortType(returnType)',
+                 'shorty[j + 1] == shortType(params[j])'):
+    assert fragment in proto, fragment
+zip_loop = scan.split('val entries = zip.entries()', 1)[1].split('if (!sawDex', 1)[0]
+assert zip_loop.index('try {') < zip_loop.index('zip.getInputStream(entry)')
+assert zip_loop.index('parseDexBytes(') < zip_loop.index('catch (t: Exception)')
+assert zip_loop.index('parsedHere++') < zip_loop.index('catch (t: Exception)')
+for fragment in ('errors++', 'metadata.fail(t)', 'if (failure == null)',
+                 'stage == DexSourceFailure.parse_error -> DexSourceFailure.parse_error'):
+    assert fragment in zip_loop.split('catch (t: Exception)', 1)[1], fragment
+assert 'break' not in zip_loop.split('catch (t: Exception)', 1)[1]
+# Guard the candidate validator itself: release filename, badging, actual
+# BuildConfig and marker must all move together on the next release as well.
+candidate = (root / 'tests/check_candidate.py').read_text()
+for fragment in ('MuseSpace-1.6.3-UNSIGNED.apk', "versionCode='553' versionName='1.6.3'",
+                 "('VERSION_CODE','553')", "('VERSION_NAME','\"1.6.3\"')",
+                 'checkin-trigger-v163-', 'skipped_entries='):
+    assert fragment in candidate, fragment
+assert 'checkin-trigger-v162-' not in trigger + candidate
+# No new report section/budget: the extra count stays inside the method header.
+assert 3200 + 2 * 80 + 512 + 64 < 4000
+assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
+assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
+for operation in ('.invoke(', '.get(null)', '.newInstance(', 'Class.forName(', '.isAccessible ='):
+    assert operation not in entry + parser + scan, operation
+print('1.6.3 per-entry recovery, shared proto bounds, multi-DEX continuation + release assertions passed')

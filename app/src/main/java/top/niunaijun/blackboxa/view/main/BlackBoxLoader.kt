@@ -1030,6 +1030,7 @@ class BlackBoxLoader {
         var dexEntries = 0
         var dexCountsComplete = false
         var stage = DexFailureStage.open
+        var skippedEntries = 0L
         private var failureStage: DexFailureStage? = null
         private var exception = "none"
 
@@ -1059,6 +1060,31 @@ class BlackBoxLoader {
         // Deliberately not in finally: preserve the innermost failing stage.
         metadata.stage = previous
         return result
+    }
+
+    // 1.6.3: each invalid entry (including dependent entries) counts once per
+    // DEX, even when several methods reference it. Table/header checks stay
+    // outside this boundary. Recover only malformed-data exceptions.
+    private inline fun <T> readDexEntry(
+        metadata: DexSourceMetadata, invalid: java.util.BitSet, index: Int,
+        block: () -> T
+    ): T? {
+        if (invalid[index]) return null
+        val previous = metadata.stage
+        try {
+            return block()
+        } catch (_: IllegalArgumentException) {
+            // Invalid index, offset, length or descriptor.
+        } catch (_: IndexOutOfBoundsException) {
+            // A truncated variable-length entry.
+        } finally {
+            metadata.stage = previous
+        }
+        if (!invalid[index]) {
+            invalid.set(index)
+            metadata.skippedEntries++
+        }
+        return null
     }
 
     private fun sourceSizeBucket(size: Long): String = when {
@@ -1109,6 +1135,7 @@ class BlackBoxLoader {
         var sourcesOk = 0
         var dexParsed = 0
         var methodsTotal = 0L
+        var skippedEntries = 0L
         var errors = 0
         var methodDeadlineHit = false
         val deadline = System.currentTimeMillis() + 60000
@@ -1194,44 +1221,55 @@ class BlackBoxLoader {
                             if (!entry.name.matches(
                                     Regex("classes\\d*\\.dex"))) continue
                             sawDex = true
-                            metadata.stage = DexFailureStage.dex_read
-                            if (entry.size > 67108864L) {
-                                errors++
-                                if (failure == null) failure = DexSourceFailure.other
-                                metadata.fail()
-                                metadata.stage = DexFailureStage.zip_list
-                                continue
-                            }
-                            val bytes = zip.getInputStream(entry)
-                                .use { input ->
-                                    val buf = java.io.ByteArrayOutputStream()
-                                    val chunk = ByteArray(65536)
-                                    var total = 0L
-                                    while (true) {
-                                        val r = input.read(chunk)
-                                        if (r < 0) break
-                                        total += r
-                                        if (total > 67108864L) break
-                                        buf.write(chunk, 0, r)
-                                    }
-                                    if (total > 67108864L) null
-                                    else buf.toByteArray()
+                            try {
+                                stage = DexSourceFailure.unreadable
+                                metadata.stage = DexFailureStage.dex_read
+                                if (entry.size > 67108864L) {
+                                    errors++
+                                    if (failure == null) failure = DexSourceFailure.other
+                                    metadata.fail()
+                                    metadata.stage = DexFailureStage.zip_list
+                                    continue
                                 }
-                            if (bytes == null) {
+                                val bytes = zip.getInputStream(entry)
+                                    .use { input ->
+                                        val buf = java.io.ByteArrayOutputStream()
+                                        val chunk = ByteArray(65536)
+                                        var total = 0L
+                                        while (true) {
+                                            val r = input.read(chunk)
+                                            if (r < 0) break
+                                            total += r
+                                            if (total > 67108864L) break
+                                            buf.write(chunk, 0, r)
+                                        }
+                                        if (total > 67108864L) null
+                                        else buf.toByteArray()
+                                    }
+                                if (bytes == null) {
+                                    errors++
+                                    if (failure == null) failure = DexSourceFailure.other
+                                    metadata.fail()
+                                    metadata.stage = DexFailureStage.zip_list
+                                    continue
+                                }
+                                stage = DexSourceFailure.parse_error
+                                val (count, truncated) =
+                                    parseDexBytes(bytes, hits, deadline,
+                                        stringHits, stringCounters, xrefCandidates, methodDumps, callerXrefs, metadata)
+                                stage = DexSourceFailure.unreadable
+                                methodsTotal += count
+                                if (truncated) methodDeadlineHit = true
+                                parsedHere++
+                            } catch (t: Exception) {
                                 errors++
-                                if (failure == null) failure = DexSourceFailure.other
-                                metadata.fail()
-                                metadata.stage = DexFailureStage.zip_list
-                                continue
+                                metadata.fail(t)
+                                if (failure == null) failure = when {
+                                    stage == DexSourceFailure.parse_error -> DexSourceFailure.parse_error
+                                    t is java.io.IOException || t is SecurityException -> DexSourceFailure.unreadable
+                                    else -> DexSourceFailure.other
+                                }
                             }
-                            stage = DexSourceFailure.parse_error
-                            val (count, truncated) =
-                                parseDexBytes(bytes, hits, deadline,
-                                    stringHits, stringCounters, xrefCandidates, methodDumps, callerXrefs, metadata)
-                            stage = DexSourceFailure.unreadable
-                            methodsTotal += count
-                            if (truncated) methodDeadlineHit = true
-                            parsedHere++
                             metadata.stage = DexFailureStage.zip_list
                         }
                         if (!sawDex && !methodDeadlineHit) {
@@ -1264,6 +1302,7 @@ class BlackBoxLoader {
                     else -> DexSourceFailure.other
                 }
             } finally {
+                skippedEntries += metadata.skippedEntries
                 // Paired rows fit inside the existing 4k method section.
                 // Successes also carry metadata; omissions are counted below.
                 val failureLine = if (failure == null) "" else
@@ -1298,6 +1337,7 @@ class BlackBoxLoader {
             .append(" presence_methods=").append(sorted.size)
             .append(" strong=").append(strong.size)
             .append(" errors=").append(errors)
+            .append(" skipped_entries=").append(skippedEntries)
             .append(" deadline_hit=")
             .append(if (methodDeadlineHit) 1 else 0)
             .append("\n")
@@ -1468,8 +1508,8 @@ class BlackBoxLoader {
     }
 
     // Returns method_id count scanned and whether the
-    // deadline truncated the loop; throws on malformed
-    // dex.
+    // deadline truncated the loop. Only unreadable tables/header abort a DEX;
+    // invalid entries are counted and skipped at their nearest safe boundary.
     private fun parseDexBytes(
         b: ByteArray,
         hits: MutableMap<String, DexMethodHit>,
@@ -1482,65 +1522,174 @@ class BlackBoxLoader {
         metadata: DexSourceMetadata
     ): Pair<Long, Boolean> {
         metadata.stage = DexFailureStage.dex_header
-        require(b.size > 112)
+        require(b.size >= 112)
         require(b[0] == 'd'.code.toByte() &&
             b[1] == 'e'.code.toByte() &&
-            b[2] == 'x'.code.toByte())
+            b[2] == 'x'.code.toByte() && b[3] == 0x0a.toByte() &&
+            b[7] == 0.toByte() &&
+            (4..6).all { b[it] in 0x30.toByte()..0x39.toByte() })
         fun u16(off: Int): Int {
-            require(off >= 0 && off + 2 <= b.size)
+            require(off >= 0 && off <= b.size - 2)
             return (b[off].toInt() and 0xff) or
                 ((b[off + 1].toInt() and 0xff) shl 8)
         }
         fun u32(off: Int): Long {
-            require(off >= 0 && off + 4 <= b.size)
+            require(off >= 0 && off <= b.size - 4)
             return (b[off].toLong() and 0xff) or
                 ((b[off + 1].toLong() and 0xff) shl 8) or
                 ((b[off + 2].toLong() and 0xff) shl 16) or
                 ((b[off + 3].toLong() and 0xff) shl 24)
         }
-        val stringIdsSize = u32(56)
-        val stringIdsOff = u32(60).toInt()
-        val typeIdsSize = u32(64)
-        val typeIdsOff = u32(68).toInt()
-        val protoIdsSize = u32(72)
-        val protoIdsOff = u32(76).toInt()
-        val methodIdsSize = u32(88)
-        val methodIdsOff = u32(92).toInt()
-        fun stringAt(idx: Long): String = atDexStage(metadata, DexFailureStage.string_table) {
-            require(idx in 0 until stringIdsSize)
-            var off = u32(stringIdsOff + (idx * 4).toInt()).toInt()
-            // skip uleb128 utf16 length
-            while (true) {
-                require(off < b.size)
-                val v = b[off++].toInt() and 0xff
-                if (v and 0x80 == 0) break
+        require(u32(32) == b.size.toLong() && u32(36) == 112L)
+        require(u32(40) == 0x12345678L)
+        fun table(sizeAt: Int, offAt: Int, width: Int, stage: DexFailureStage): Pair<Long, Int> =
+            atDexStage(metadata, stage) {
+                val count = u32(sizeAt)
+                val off = u32(offAt)
+                require(if (count == 0L) off == 0L else
+                    off >= 112L && off % 4L == 0L && off <= b.size.toLong() &&
+                        count <= (b.size.toLong() - off) / width)
+                count to off.toInt()
             }
-            var end = off
-            while (end < b.size && b[end] != 0.toByte()) end++
-            require(end < b.size)
+        // Validate fixed table extents before accepting any evidence from this DEX.
+        val (stringIdsSize, stringIdsOff) = table(56, 60, 4, DexFailureStage.string_table)
+        val (typeIdsSize, typeIdsOff) = table(64, 68, 4, DexFailureStage.type_table)
+        val (protoIdsSize, protoIdsOff) = table(72, 76, 12, DexFailureStage.proto_table)
+        val (methodIdsSize, methodIdsOff) = table(88, 92, 8, DexFailureStage.method_table)
+        val (classDefsSize, classDefsOff) = table(96, 100, 32, DexFailureStage.class_defs)
+        val invalidStrings = java.util.BitSet()
+        val invalidTypes = java.util.BitSet()
+        val invalidProtos = java.util.BitSet()
+        val invalidMethods = java.util.BitSet()
+        val invalidClasses = java.util.BitSet()
+        val validProtos = java.util.BitSet()
+        val validMethods = java.util.BitSet()
+        fun uleb(offIn: Int): Pair<Long, Int> {
+            var off = offIn
+            var result = 0L
+            for (shift in 0..28 step 7) {
+                require(off >= 0 && off < b.size)
+                val v = b[off++].toInt() and 0xff
+                require(shift < 28 || v <= 0x0f)
+                result = result or ((v and 0x7f).toLong() shl shift)
+                if (v and 0x80 == 0) return result to off
+            }
+            throw IllegalArgumentException()
+        }
+        fun stringBounds(idx: Long): Pair<Int, Int> {
+            require(idx in 0 until stringIdsSize)
+            return requireNotNull(readDexEntry(metadata, invalidStrings, idx.toInt()) {
+                val data = u32(stringIdsOff + (idx * 4).toInt())
+                require(data >= 112L && data < b.size.toLong())
+                val (length, off) = uleb(data.toInt())
+                var end = off
+                var units = 0L
+                // MUTF-8 permits encoded NUL and individual UTF-16 surrogates,
+                // but no four-byte sequences or overlong non-NUL encodings.
+                while (end < b.size && b[end] != 0.toByte()) {
+                    val first = b[end++].toInt() and 0xff
+                    when {
+                        first < 0x80 -> Unit
+                        first in 0xc0..0xdf -> {
+                            require(end < b.size)
+                            val second = b[end++].toInt() and 0xff
+                            require(second in 0x80..0xbf)
+                            require(first >= 0xc2 || first == 0xc0 && second == 0x80)
+                        }
+                        first in 0xe0..0xef -> {
+                            require(end <= b.size - 2)
+                            val second = b[end++].toInt() and 0xff
+                            val third = b[end++].toInt() and 0xff
+                            require(second in 0x80..0xbf && third in 0x80..0xbf)
+                            require(first != 0xe0 || second >= 0xa0)
+                        }
+                        else -> throw IllegalArgumentException()
+                    }
+                    units++
+                    require(units <= length)
+                }
+                require(end < b.size && units == length)
+                off to end
+            })
+        }
+        fun stringAt(idx: Long): String = atDexStage(metadata, DexFailureStage.string_table) {
+            val (off, end) = stringBounds(idx)
             String(b, off, end - off, Charsets.UTF_8)
         }
+        val typeNames = HashMap<Long, String>()
         fun typeAt(idx: Long): String = atDexStage(metadata, DexFailureStage.type_table) {
             require(idx in 0 until typeIdsSize)
-            stringAt(u32(typeIdsOff + (idx * 4).toInt()))
+            typeNames[idx] ?: requireNotNull(readDexEntry(metadata, invalidTypes, idx.toInt()) {
+                val desc = stringAt(u32(typeIdsOff + (idx * 4).toInt()))
+                val element = desc.dropWhile { it == '[' }
+                require(element.length == 1 && element[0] in "VZBSCIJFD" ||
+                    element.startsWith("L") && element.endsWith(";") && element.length > 2)
+                require(desc == "V" || element != "V")
+                typeNames[idx] = desc
+                desc
+            })
+        }
+        fun typeList(paramsOff: Long): List<String> {
+            // Zero is the legal encoding for no parameters/interfaces.
+            if (paramsOff == 0L) return emptyList()
+            require(paramsOff >= 112L && paramsOff % 4L == 0L && paramsOff <= b.size.toLong() - 4)
+            val count = u32(paramsOff.toInt())
+            require(count <= (b.size.toLong() - paramsOff - 4) / 2)
+            val params = ArrayList<String>()
+            for (j in 0 until count.toInt()) {
+                val desc = typeAt(u16((paramsOff + 4 + j * 2L).toInt()).toLong())
+                require(desc != "V")
+                params.add(desc)
+            }
+            return params
+        }
+        fun protoAt(protoIdx: Long): Pair<List<String>, String> = atDexStage(metadata, DexFailureStage.proto_table) {
+            require(protoIdx in 0 until protoIdsSize)
+            requireNotNull(readDexEntry(metadata, invalidProtos, protoIdx.toInt()) {
+                val proto = protoIdsOff + (protoIdx * 12).toInt()
+                val shorty = stringAt(u32(proto))
+                val returnType = typeAt(u32(proto + 4))
+                val params = typeList(u32(proto + 8))
+                fun shortType(desc: String): Char = if (desc[0] == '[') 'L' else desc[0]
+                require(shorty.length == params.size + 1 && shorty[0] == shortType(returnType))
+                for (j in params.indices) require(shorty[j + 1] == shortType(params[j]))
+                validProtos.set(protoIdx.toInt())
+                params to returnType
+            })
+        }
+        fun validateMethod(methodIdx: Long) {
+            require(methodIdx in 0 until methodIdsSize && !invalidMethods[methodIdx.toInt()])
+            if (validMethods[methodIdx.toInt()]) return
+            requireNotNull(readDexEntry(metadata, invalidMethods, methodIdx.toInt()) {
+                val base = (methodIdsOff + methodIdx * 8).toInt()
+                val clazz = typeAt(u16(base).toLong())
+                require(clazz.startsWith("L") || clazz.startsWith("["))
+                require(stringAt(u32(base + 4)).isNotEmpty())
+                val protoIdx = u16(base + 2).toLong()
+                require(protoIdx in 0 until protoIdsSize && validProtos[protoIdx.toInt()])
+                validMethods.set(methodIdx.toInt())
+            })
         }
         fun methodSignature(methodIdx: Long): String = atDexStage(metadata, DexFailureStage.method_table) {
             require(methodIdx in 0 until methodIdsSize)
-            val base = (methodIdsOff + methodIdx * 8).toInt()
-            val name = stringAt(u32(base + 4))
-            val protoIdx = u16(base + 2).toLong()
-            metadata.stage = DexFailureStage.proto_table
-            require(protoIdx in 0 until protoIdsSize)
-            val proto = protoIdsOff + (protoIdx * 12).toInt()
-            val paramsOff = u32(proto + 8).toInt()
-            val params = ArrayList<String>()
-            if (paramsOff != 0) {
-                val count = u32(paramsOff).toInt()
-                require(count in 0..64)
-                for (j in 0 until count) params.add(typeAt(
-                    u16(paramsOff + 4 + j * 2).toLong()))
-            }
-            name + "(" + params.joinToString("") + ")" + typeAt(u32(proto + 4))
+            requireNotNull(readDexEntry(metadata, invalidMethods, methodIdx.toInt()) {
+                validateMethod(methodIdx)
+                val base = (methodIdsOff + methodIdx * 8).toInt()
+                val name = stringAt(u32(base + 4))
+                require(name.isNotEmpty())
+                val (params, returnType) = protoAt(u16(base + 2).toLong())
+                name + "(" + params.joinToString("") + ")" + returnType
+            })
+        }
+        // Check unreferenced type/proto entries too, without turning a bad
+        // row into a whole-table failure. All loops retain the scan deadline.
+        for (ti in 0 until typeIdsSize) {
+            if (System.currentTimeMillis() >= deadline) return 0L to true
+            readDexEntry(metadata, invalidTypes, ti.toInt()) { typeAt(ti) }
+        }
+        for (pi in 0 until protoIdsSize) {
+            if (System.currentTimeMillis() >= deadline) return 0L to true
+            readDexEntry(metadata, invalidProtos, pi.toInt()) { protoAt(pi) }
         }
         // Method IDs are local to each DEX. Only actual constructor invokes
         // count; new-instance/type references or same-named methods do not.
@@ -1555,43 +1704,31 @@ class BlackBoxLoader {
                 truncated = true
                 break
             }
-            val off = methodIdsOff + (i * 8).toInt()
-            val classIdx = u16(off).toLong()
-            val protoIdx = u16(off + 2).toLong()
-            val nameIdx = u32(off + 4)
-            val name = stringAt(nameIdx)
-            if (name == "<init>" && typeAt(classIdx) in lifecycleEventClasses) {
-                lifecycleConstructors.add(i)
-            }
-            if (name == "A0A" && typeAt(classIdx) == engineDumpClass &&
-                methodSignature(i) == engineA0ASignature) {
-                engineA0ARefs.add(i)
-            }
-            if (name.contains("Presence")) {
-                metadata.stage = DexFailureStage.proto_table
-                require(protoIdx in 0 until protoIdsSize)
-                val protoOff = protoIdsOff + (protoIdx * 12).toInt()
-                val returnType = typeAt(u32(protoOff + 4))
-                val paramsOff = u32(protoOff + 8).toInt()
-                val params = ArrayList<String>()
-                if (paramsOff != 0) {
-                    val count = u32(paramsOff).toInt()
-                    require(count >= 0)
-                    val shown = minOf(count, 64)
-                    for (j in 0 until shown) {
-                        params.add(typeAt(
-                            u16(paramsOff + 4 + j * 2).toLong()))
-                    }
-                    if (count > shown) {
-                        params.add("+" + (count - shown) + "more")
-                    }
+            readDexEntry(metadata, invalidMethods, i.toInt()) {
+                validateMethod(i)
+                val off = methodIdsOff + (i * 8).toInt()
+                val classIdx = u16(off).toLong()
+                val protoIdx = u16(off + 2).toLong()
+                val nameIdx = u32(off + 4)
+                val name = stringAt(nameIdx)
+                if (name == "<init>" && typeAt(classIdx) in lifecycleEventClasses) {
+                    lifecycleConstructors.add(i)
                 }
-                val clazz = typeAt(classIdx)
-                val sig = "(" + params.joinToString(",") +
-                    ")" + returnType
-                val hit = DexMethodHit(clazz, name, sig,
-                    name.contains("Visible"))
-                hits[clazz + " " + name + sig] = hit
+                if (name == "A0A" && typeAt(classIdx) == engineDumpClass &&
+                    methodSignature(i) == engineA0ASignature) {
+                    engineA0ARefs.add(i)
+                }
+                if (name.contains("Presence")) {
+                    val (allParams, returnType) = protoAt(protoIdx)
+                    val params = allParams.take(64).toMutableList()
+                    if (allParams.size > params.size) params.add("+" + (allParams.size - params.size) + "more")
+                    val clazz = typeAt(classIdx)
+                    val sig = "(" + params.joinToString(",") +
+                        ")" + returnType
+                    val hit = DexMethodHit(clazz, name, sig,
+                        name.contains("Visible"))
+                    hits[clazz + " " + name + sig] = hit
+                }
             }
             i++
         }
@@ -1629,59 +1766,53 @@ class BlackBoxLoader {
                 break
             }
             stringCounters[0]++
-            var off = u32(stringIdsOff + (si * 4).toInt()).toInt()
-            while (true) {
-                require(off < b.size)
-                val v = b[off++].toInt() and 0xff
-                if (v and 0x80 == 0) break
-            }
-            var end = off
-            while (end < b.size && b[end] != 0.toByte()) end++
-            require(end < b.size)
-            if (end - off in 3..80 &&
-                containsAscii(off, end, "keepalive")) {
-                val raw = String(b, off, end - off,
-                    Charsets.UTF_8)
-                val lowRaw = raw.lowercase()
-                if (!raw.contains("://") &&
-                    !raw.contains('@') && !raw.contains('=') &&
-                    !Regex("\\d{4,}").containsMatchIn(raw) &&
-                    raw.count { it == ' ' } <= 2 &&
-                    !lowRaw.contains("token") &&
-                    !lowRaw.contains("secret") &&
-                    !lowRaw.contains("password") &&
-                    !lowRaw.contains("api_key") &&
-                    !lowRaw.contains("apikey") &&
-                    !lowRaw.contains("auth") &&
-                    !lowRaw.contains("credential") &&
-                    !lowRaw.contains("bearer") &&
-                    !lowRaw.contains("session") &&
-                    !lowRaw.contains("cookie") &&
-                    !lowRaw.contains("private") &&
-                    targetIdx.size < 40) {
-                    targetIdx[si] = raw
+            readDexEntry(metadata, invalidStrings, si.toInt()) {
+                val (off, end) = stringBounds(si)
+                if (end - off in 3..80 &&
+                    containsAscii(off, end, "keepalive")) {
+                    val raw = String(b, off, end - off,
+                        Charsets.UTF_8)
+                    val lowRaw = raw.lowercase()
+                    if (!raw.contains("://") &&
+                        !raw.contains('@') && !raw.contains('=') &&
+                        !Regex("\\d{4,}").containsMatchIn(raw) &&
+                        raw.count { it == ' ' } <= 2 &&
+                        !lowRaw.contains("token") &&
+                        !lowRaw.contains("secret") &&
+                        !lowRaw.contains("password") &&
+                        !lowRaw.contains("api_key") &&
+                        !lowRaw.contains("apikey") &&
+                        !lowRaw.contains("auth") &&
+                        !lowRaw.contains("credential") &&
+                        !lowRaw.contains("bearer") &&
+                        !lowRaw.contains("session") &&
+                        !lowRaw.contains("cookie") &&
+                        !lowRaw.contains("private") &&
+                        targetIdx.size < 40) {
+                        targetIdx[si] = raw
+                    }
                 }
-            }
-            if (end - off == 16) {
-                val raw = String(b, off, end - off,
-                    Charsets.UTF_8)
-                if (raw == "presence_surface") {
-                    targetIdx[si] = raw
+                if (end - off == 16) {
+                    val raw = String(b, off, end - off,
+                        Charsets.UTF_8)
+                    if (raw == "presence_surface") {
+                        targetIdx[si] = raw
+                    }
                 }
-            }
-            if (end - off in 3..80 &&
-                (containsAscii(off, end, "presence") ||
-                    containsAscii(off, end, "keepalive") ||
-                    (containsAscii(off, end, "visible") &&
-                        containsAscii(off, end, "surface")))) {
-                val value = String(b, off, end - off,
-                    Charsets.UTF_8)
-                if (isDiagnosticString(value)) {
-                    stringCounters[1]++
-                    if (stringHits.size < 2000) {
-                        stringHits.add(value)
-                    } else if (!stringHits.contains(value)) {
-                        stringCounters[2]++
+                if (end - off in 3..80 &&
+                    (containsAscii(off, end, "presence") ||
+                        containsAscii(off, end, "keepalive") ||
+                        (containsAscii(off, end, "visible") &&
+                            containsAscii(off, end, "surface")))) {
+                    val value = String(b, off, end - off,
+                        Charsets.UTF_8)
+                    if (isDiagnosticString(value)) {
+                        stringCounters[1]++
+                        if (stringHits.size < 2000) {
+                            stringHits.add(value)
+                        } else if (!stringHits.contains(value)) {
+                            stringCounters[2]++
+                        }
                     }
                 }
             }
@@ -1694,23 +1825,6 @@ class BlackBoxLoader {
         // payload pseudo-instructions handled by ident.
         run {
             metadata.stage = DexFailureStage.class_defs
-            val classDefsSize = u32(96)
-            val classDefsOff = u32(100)
-            fun uleb(offIn: Int): Pair<Long, Int> {
-                var off = offIn
-                var result = 0L
-                var shift = 0
-                while (true) {
-                    require(off < b.size)
-                    val v = b[off++].toInt() and 0xff
-                    result = result or
-                        ((v and 0x7f).toLong() shl shift)
-                    if (v and 0x80 == 0) break
-                    shift += 7
-                    require(shift < 35)
-                }
-                return result to off
-            }
             fun opcodeLen(op: Int): Int = when (op) {
                 0x02, 0x05, 0x08, 0x13, 0x15, 0x16, 0x19,
                 0x1a, 0x1c, 0x1f, 0x20, 0x22, 0x23, 0x29,
@@ -1750,268 +1864,261 @@ class BlackBoxLoader {
                     truncated = true
                     break
                 }
-                val base = (classDefsOff + ci * 32).toInt()
-                require(base + 32 <= b.size)
-                val classIdx = u32(base)
-                val dataOff = u32(base + 24).toInt()
-                ci++
-                if (packageClasses.size < 200) {
-                    val desc = typeAt(classIdx)
-                    // 1.5.7: gateway Json/serializer classes
-                    // exhausted both collection and output
-                    // caps. Collect only connection clues.
-                    if (desc.startsWith(
-                            "Lcom/facebook/aura/gateway/connection/") ||
-                        desc.startsWith(
-                            "Lcom/facebook/aura/gateway/HatchGateway")) {
-                        packageClasses.add(desc)
+                val classEntry = ci++
+                readDexEntry(metadata, invalidClasses, classEntry.toInt()) classEntry@{
+                    val base = (classDefsOff + classEntry * 32).toInt()
+                    val classIdx = u32(base)
+                    val dataOff = u32(base + 24).toInt()
+                    val classDesc = typeAt(classIdx)
+                    require(classDesc.startsWith("L"))
+                    val superIdx = u32(base + 8)
+                    if (superIdx != 0xffffffffL) require(typeAt(superIdx).startsWith("L"))
+                    require(typeList(u32(base + 12)).all { it.startsWith("L") })
+                    val sourceIdx = u32(base + 16)
+                    if (sourceIdx != 0xffffffffL) stringAt(sourceIdx)
+                    for (offset in intArrayOf(20, 24, 28)) {
+                        val value = u32(base + offset)
+                        require(value == 0L || value >= 112L && value < b.size.toLong())
                     }
-                }
-                val dumpClass = typeAt(classIdx) == gatewayDumpClass ||
-                    typeAt(classIdx) == engineDumpClass ||
-                    typeAt(classIdx) == lifecycleStateClass
-                // Invoke callers must be found even without xref strings
-                // and outside the targeted dump classes.
-                if (dataOff == 0 || (targetIdx.isEmpty() && !dumpClass &&
-                        lifecycleConstructors.isEmpty() && engineA0ARefs.isEmpty())) continue
-                require(dataOff < b.size)
-                var off = dataOff
-                val (staticFields, o1) = uleb(off); off = o1
-                val (instanceFields, o2) = uleb(off); off = o2
-                val (directMethods, o3) = uleb(off); off = o3
-                val (virtualMethods, o4) = uleb(off); off = o4
-                var f = 0L
-                while (f < staticFields + instanceFields) {
-                    val (_, n1) = uleb(off); off = n1
-                    val (_, n2) = uleb(off); off = n2
-                    f++
-                }
-                for (group in longArrayOf(
-                        directMethods, virtualMethods)) {
-                    var methodIdx = 0L
-                    var g = 0L
-                    while (g < group) {
-                        if (g % 64L == 0L && g > 0 &&
-                            System.currentTimeMillis() >= deadline) {
-                            truncated = true
-                            return i to truncated
+                    if (packageClasses.size < 200) {
+                        val desc = typeAt(classIdx)
+                        // 1.5.7: gateway Json/serializer classes
+                        // exhausted both collection and output
+                        // caps. Collect only connection clues.
+                        if (desc.startsWith(
+                                "Lcom/facebook/aura/gateway/connection/") ||
+                            desc.startsWith(
+                                "Lcom/facebook/aura/gateway/HatchGateway")) {
+                            packageClasses.add(desc)
                         }
-                        val (diff, n1) = uleb(off); off = n1
-                        methodIdx += diff
-                        val (access, n2) = uleb(off); off = n2
-                        val (codeOff, n3) = uleb(off); off = n3
-                        g++
-                        if (codeOff == 0L) continue
-                        val dumpSignature = if (dumpClass)
-                            atDexStage(metadata, DexFailureStage.method_table) {
-                                gatewaySignature(methodIdx, access)
-                            } else null
-                        val code = codeOff.toInt()
-                        require(code + 16 <= b.size)
-                        val insnsSize = u32(code + 12)
-                        var p = code + 16
-                        val end = p + (insnsSize * 2).toInt()
-                        require(end <= b.size)
-                        val methodInvokes = ArrayList<String>()
-                        val methodStrings = LinkedHashSet<String>()
-                        val pendingTargets = ArrayList<String>()
-                        val pendingConstructors = LinkedHashSet<String>()
-                        val callerInvokes = ArrayList<String>()
-                        val callerInvokeSeen = HashSet<String>()
-                        var callerInvokesDropped = 0
-                        var callsEngineA0A = false
-                        val engineInvokes = ArrayList<String>()
-                        val engineInvokeSeen = HashSet<Long>()
-                        var engineInvokesDropped = 0
-                        while (p + 2 <= end) {
-                            val unit = (b[p].toInt() and 0xff) or
-                                ((b[p + 1].toInt() and 0xff) shl 8)
-                            val op = unit and 0xff
-                            if (op == 0 && unit != 0) {
-                                when (unit) {
-                                    0x0100 -> {
-                                        val size = (b[p + 2].toInt()
-                                            and 0xff) or
-                                            ((b[p + 3].toInt()
-                                                and 0xff) shl 8)
-                                        p += (size * 2 + 4) * 2
-                                    }
-                                    0x0200 -> {
-                                        val size = (b[p + 2].toInt()
-                                            and 0xff) or
-                                            ((b[p + 3].toInt()
-                                                and 0xff) shl 8)
-                                        p += (size * 4 + 2) * 2
-                                    }
-                                    0x0300 -> {
-                                        val width = (b[p + 2].toInt()
-                                            and 0xff) or
-                                            ((b[p + 3].toInt()
-                                                and 0xff) shl 8)
-                                        val size = u32(p + 4)
-                                        p += (((size * width + 1) / 2)
-                                            .toInt() + 4) * 2
-                                    }
-                                    else -> p += 2
-                                }
+                    }
+                    val dumpClass = typeAt(classIdx) == gatewayDumpClass ||
+                        typeAt(classIdx) == engineDumpClass ||
+                        typeAt(classIdx) == lifecycleStateClass
+                    // Invoke callers must be found even without xref strings
+                    // and outside the targeted dump classes.
+                    if (dataOff == 0 || (targetIdx.isEmpty() && !dumpClass &&
+                            lifecycleConstructors.isEmpty() && engineA0ARefs.isEmpty())) return@classEntry
+                    require(dataOff >= 112 && dataOff < b.size)
+                    var off = dataOff
+                    val (staticFields, o1) = uleb(off); off = o1
+                    val (instanceFields, o2) = uleb(off); off = o2
+                    val (directMethods, o3) = uleb(off); off = o3
+                    val (virtualMethods, o4) = uleb(off); off = o4
+                    var f = 0L
+                    while (f < staticFields + instanceFields) {
+                        val (_, n1) = uleb(off); off = n1
+                        val (_, n2) = uleb(off); off = n2
+                        f++
+                    }
+                    for (group in longArrayOf(
+                            directMethods, virtualMethods)) {
+                        var methodIdx = 0L
+                        var g = 0L
+                        while (g < group) {
+                            if (g % 64L == 0L && g > 0 &&
+                                System.currentTimeMillis() >= deadline) {
+                                truncated = true
+                                return i to truncated
+                            }
+                            val (diff, n1) = uleb(off); off = n1
+                            methodIdx += diff
+                            val (access, n2) = uleb(off); off = n2
+                            val (codeOff, n3) = uleb(off); off = n3
+                            g++
+                            if (methodIdx !in 0 until methodIdsSize) {
+                                metadata.skippedEntries++
                                 continue
                             }
-                            if ((op in 0x6e..0x72 ||
-                                    op in 0x74..0x78 ||
-                                    op == 0xfa || op == 0xfb) &&
-                                p + 4 <= end) {
-                                val refIdx = ((b[p + 2].toInt()
-                                    and 0xff) or
-                                    ((b[p + 3].toInt() and 0xff)
-                                        shl 8)).toLong()
-                                if (refIdx in 0 until methodIdsSize) {
+                            readDexEntry(metadata, invalidMethods, methodIdx.toInt()) methodEntry@{
+                                validateMethod(methodIdx)
+                                if (codeOff == 0L) return@methodEntry
+                                val dumpSignature = if (dumpClass)
+                                    atDexStage(metadata, DexFailureStage.method_table) {
+                                        gatewaySignature(methodIdx, access)
+                                    } else null
+                                val code = codeOff.toInt()
+                                require(codeOff >= 112L && codeOff % 4L == 0L && codeOff <= b.size.toLong() - 16)
+                                val insnsSize = u32(code + 12)
+                                var p = code + 16
+                                require(insnsSize <= (b.size.toLong() - p) / 2)
+                                val end = p + (insnsSize * 2).toInt()
+                                val methodInvokes = ArrayList<String>()
+                                val methodStrings = LinkedHashSet<String>()
+                                val pendingTargets = ArrayList<String>()
+                                val pendingConstructors = LinkedHashSet<String>()
+                                val callerInvokes = ArrayList<String>()
+                                val callerInvokeSeen = HashSet<String>()
+                                var callerInvokesDropped = 0
+                                var callsEngineA0A = false
+                                val engineInvokes = ArrayList<String>()
+                                val engineInvokeSeen = HashSet<Long>()
+                                var engineInvokesDropped = 0
+                                while (p + 2 <= end) {
+                                    val unit = (b[p].toInt() and 0xff) or
+                                        ((b[p + 1].toInt() and 0xff) shl 8)
+                                    val op = unit and 0xff
+                                    if (op == 0 && unit != 0) {
+                                        require(p <= end - 4)
+                                        val payloadBytes = when (unit) {
+                                            0x0100 -> (u16(p + 2) * 2L + 4) * 2
+                                            0x0200 -> (u16(p + 2) * 4L + 2) * 2
+                                            0x0300 -> {
+                                                require(p <= end - 8)
+                                                val width = u16(p + 2)
+                                                val size = u32(p + 4)
+                                                ((size * width + 1) / 2 + 4) * 2
+                                            }
+                                            else -> throw IllegalArgumentException()
+                                        }
+                                        require(payloadBytes <= (end - p).toLong())
+                                        p += payloadBytes.toInt()
+                                        continue
+                                    }
+                                    require(opcodeLen(op) * 2 <= end - p)
+                                    if ((op in 0x6e..0x72 ||
+                                            op in 0x74..0x78 ||
+                                            op == 0xfa || op == 0xfb) &&
+                                        p + 4 <= end) {
+                                        val refIdx = ((b[p + 2].toInt()
+                                            and 0xff) or
+                                            ((b[p + 3].toInt() and 0xff)
+                                                shl 8)).toLong()
+                                        require(refIdx in 0 until methodIdsSize)
+                                        readDexEntry(metadata, invalidMethods, refIdx.toInt()) {
+                                            validateMethod(refIdx)
+                                            metadata.stage = DexFailureStage.method_table
+                                            val rBase = (methodIdsOff +
+                                                refIdx * 8).toInt()
+                                            val rClass = typeAt(
+                                                u16(rBase).toLong())
+                                            val rName = stringAt(
+                                                u32(rBase + 4))
+                                            // Detect the target even after the invoke-detail caps.
+                                            if (refIdx in engineA0ARefs) callsEngineA0A = true
+                                            if (refIdx in lifecycleConstructors) {
+                                                pendingConstructors.add(rClass.substringAfter('$')
+                                                    .removeSuffix(";"))
+                                            }
+                                            if (!rClass.startsWith(
+                                                    "Ljava/") &&
+                                                !rClass.startsWith(
+                                                    "Lkotlin/")) {
+                                                if (engineA0ARefs.isNotEmpty() && refIdx !in engineA0ARefs &&
+                                                    engineInvokeSeen.add(refIdx)) {
+                                                    if (engineInvokes.size < 20) {
+                                                        engineInvokes.add(rClass + "." + methodSignature(refIdx))
+                                                    } else engineInvokesDropped++
+                                                }
+                                                val invoke = rClass + "." + rName
+                                                if (refIdx !in lifecycleConstructors &&
+                                                    callerInvokeSeen.add(invoke)) {
+                                                    if (callerInvokes.size < 20) callerInvokes.add(invoke)
+                                                    else callerInvokesDropped++
+                                                }
+                                                if (methodInvokes.size < 60) {
+                                                    methodInvokes.add(
+                                                        rClass + "." + rName)
+                                                } else if (!methodInvokes
+                                                        .contains(
+                                                            "invoke_truncated")) {
+                                                    methodInvokes.add(
+                                                        "invoke_truncated")
+                                                }
+                                            }
+                                        }
+                                    }
+                                    metadata.stage = DexFailureStage.class_defs
+                                    var sIdx = -1L
+                                    if (op == 0x1a && p + 4 <= end) {
+                                        sIdx = ((b[p + 2].toInt()
+                                            and 0xff) or
+                                            ((b[p + 3].toInt() and 0xff)
+                                                shl 8)).toLong()
+                                    } else if (op == 0x1b && p + 6 <= end) {
+                                        sIdx = u32(p + 2)
+                                    }
+                                    if (dumpSignature != null && sIdx in 0 until stringIdsSize) {
+                                        readDexEntry(metadata, invalidStrings, sIdx.toInt()) {
+                                            val value = stringAt(sIdx)
+                                            if (value.toByteArray(Charsets.UTF_8).size in 3..80 &&
+                                                isDiagnosticString(value)) {
+                                                if (methodStrings.size < 60) {
+                                                    methodStrings.add(value)
+                                                } else if (!methodStrings.contains(value)) {
+                                                    methodStrings.add("string_truncated")
+                                                }
+                                            }
+                                        }
+                                    }
+                                    val target = targetIdx[sIdx]
+                                    if (target != null &&
+                                        !pendingTargets.contains(target)) {
+                                        pendingTargets.add(target)
+                                    }
+                                    p += opcodeLen(op) * 2
+                                }
+                                if (dumpSignature != null && !methodDumps.containsKey(dumpSignature)) {
+                                    methodDumps[dumpSignature] = GatewayMethodDump(
+                                        access.toInt(), methodInvokes.toList(), methodStrings.toList())
+                                }
+                                if (pendingConstructors.isNotEmpty()) {
+                                    val classDesc = typeAt(classIdx)
+                                    if (!classDesc.startsWith("Ltop/niunaijun/")) {
+                                        val key = classDesc + "." + methodSignature(methodIdx)
+                                        if (callerXrefs.seen.add(key)) {
+                                            if (callerXrefs.callers.size < 60) {
+                                                callerXrefs.callers[key] = CallerXref(access.toInt(),
+                                                    pendingConstructors.toList(), callerInvokes.toList(),
+                                                    callerInvokesDropped)
+                                            } else callerXrefs.dropped++
+                                        }
+                                    }
+                                }
+                                if (callsEngineA0A) {
+                                    val classDesc = typeAt(classIdx)
+                                    if (!classDesc.startsWith("Ltop/niunaijun/")) {
+                                        val key = classDesc + "." + methodSignature(methodIdx)
+                                        if (callerXrefs.engineSeen.add(key)) {
+                                            if (callerXrefs.engineCallers.size < 60) {
+                                                callerXrefs.engineCallers[key] = CallerXref(access.toInt(),
+                                                    pendingConstructors.toList(), engineInvokes.toList(),
+                                                    engineInvokesDropped, engineA0A = true)
+                                            } else callerXrefs.engineDropped++
+                                        }
+                                    }
+                                }
+                                for (target in pendingTargets) {
                                     metadata.stage = DexFailureStage.method_table
-                                    val rBase = (methodIdsOff +
-                                        refIdx * 8).toInt()
-                                    val rClass = typeAt(
-                                        u16(rBase).toLong())
-                                    val rName = stringAt(
-                                        u32(rBase + 4))
-                                    // Detect the target even after the invoke-detail caps.
-                                    if (refIdx in engineA0ARefs) callsEngineA0A = true
-                                    if (refIdx in lifecycleConstructors) {
-                                        pendingConstructors.add(rClass.substringAfter('$')
-                                            .removeSuffix(";"))
-                                    }
-                                    if (!rClass.startsWith(
-                                            "Ljava/") &&
-                                        !rClass.startsWith(
-                                            "Lkotlin/")) {
-                                        if (engineA0ARefs.isNotEmpty() && refIdx !in engineA0ARefs &&
-                                            engineInvokeSeen.add(refIdx)) {
-                                            if (engineInvokes.size < 20) {
-                                                engineInvokes.add(rClass + "." + methodSignature(refIdx))
-                                            } else engineInvokesDropped++
-                                        }
-                                        val invoke = rClass + "." + rName
-                                        if (refIdx !in lifecycleConstructors &&
-                                            callerInvokeSeen.add(invoke)) {
-                                            if (callerInvokes.size < 20) callerInvokes.add(invoke)
-                                            else callerInvokesDropped++
-                                        }
-                                        if (methodInvokes.size < 60) {
-                                            methodInvokes.add(
-                                                rClass + "." + rName)
-                                        } else if (!methodInvokes
-                                                .contains(
-                                                    "invoke_truncated")) {
-                                            methodInvokes.add(
-                                                "invoke_truncated")
+                                    val mBase = (methodIdsOff +
+                                        methodIdx * 8).toInt()
+                                    require(mBase + 8 <= b.size)
+                                    val nameIdx = u32(mBase + 4)
+                                    val (params, returnDesc) = protoAt(u16(mBase + 2).toLong())
+                                    val classDesc = typeAt(classIdx)
+                                    if (!classDesc.startsWith(
+                                            "Ltop/niunaijun/")) {
+                                        val cand = XrefCandidate(
+                                            classDesc.removePrefix("L")
+                                                .removeSuffix(";")
+                                                .replace('/', '.'),
+                                            stringAt(nameIdx),
+                                            params, returnDesc,
+                                            access.toInt(), target,
+                                            methodInvokes.toList())
+                                        if (xrefCandidates.contains(cand)) {
+                                            // duplicate reference
+                                        } else if (xrefCandidates.size
+                                                < 100) {
+                                            xrefCandidates.add(cand)
+                                        } else {
+                                            xrefDropped[0]++
                                         }
                                     }
                                 }
-                            }
-                            metadata.stage = DexFailureStage.class_defs
-                            var sIdx = -1L
-                            if (op == 0x1a && p + 4 <= end) {
-                                sIdx = ((b[p + 2].toInt()
-                                    and 0xff) or
-                                    ((b[p + 3].toInt() and 0xff)
-                                        shl 8)).toLong()
-                            } else if (op == 0x1b && p + 6 <= end) {
-                                sIdx = u32(p + 2)
-                            }
-                            if (dumpSignature != null && sIdx in 0 until stringIdsSize) {
-                                val value = stringAt(sIdx)
-                                if (value.toByteArray(Charsets.UTF_8).size in 3..80 &&
-                                    isDiagnosticString(value)) {
-                                    if (methodStrings.size < 60) {
-                                        methodStrings.add(value)
-                                    } else if (!methodStrings.contains(value)) {
-                                        methodStrings.add("string_truncated")
-                                    }
-                                }
-                            }
-                            val target = targetIdx[sIdx]
-                            if (target != null &&
-                                !pendingTargets.contains(target)) {
-                                pendingTargets.add(target)
-                            }
-                            p += opcodeLen(op) * 2
-                        }
-                        if (dumpSignature != null && !methodDumps.containsKey(dumpSignature)) {
-                            methodDumps[dumpSignature] = GatewayMethodDump(
-                                access.toInt(), methodInvokes.toList(), methodStrings.toList())
-                        }
-                        if (pendingConstructors.isNotEmpty()) {
-                            val classDesc = typeAt(classIdx)
-                            if (!classDesc.startsWith("Ltop/niunaijun/")) {
-                                val key = classDesc + "." + methodSignature(methodIdx)
-                                if (callerXrefs.seen.add(key)) {
-                                    if (callerXrefs.callers.size < 60) {
-                                        callerXrefs.callers[key] = CallerXref(access.toInt(),
-                                            pendingConstructors.toList(), callerInvokes.toList(),
-                                            callerInvokesDropped)
-                                    } else callerXrefs.dropped++
-                                }
+                                metadata.stage = DexFailureStage.class_defs
                             }
                         }
-                        if (callsEngineA0A) {
-                            val classDesc = typeAt(classIdx)
-                            if (!classDesc.startsWith("Ltop/niunaijun/")) {
-                                val key = classDesc + "." + methodSignature(methodIdx)
-                                if (callerXrefs.engineSeen.add(key)) {
-                                    if (callerXrefs.engineCallers.size < 60) {
-                                        callerXrefs.engineCallers[key] = CallerXref(access.toInt(),
-                                            pendingConstructors.toList(), engineInvokes.toList(),
-                                            engineInvokesDropped, engineA0A = true)
-                                    } else callerXrefs.engineDropped++
-                                }
-                            }
-                        }
-                        for (target in pendingTargets) {
-                            metadata.stage = DexFailureStage.method_table
-                            val mBase = (methodIdsOff +
-                                methodIdx * 8).toInt()
-                            require(mBase + 8 <= b.size)
-                            val protoIdx = u16(mBase + 2).toLong()
-                            val nameIdx = u32(mBase + 4)
-                            metadata.stage = DexFailureStage.proto_table
-                            require(protoIdx in
-                                0 until protoIdsSize)
-                            val protoOff = protoIdsOff +
-                                (protoIdx * 12).toInt()
-                            val returnDesc =
-                                typeAt(u32(protoOff + 4))
-                            val paramsOff =
-                                u32(protoOff + 8).toInt()
-                            val params = ArrayList<String>()
-                            if (paramsOff != 0) {
-                                val count = u32(paramsOff).toInt()
-                                require(count in 0..64)
-                                for (j in 0 until count) {
-                                    params.add(typeAt(u16(
-                                        paramsOff + 4 + j * 2)
-                                        .toLong()))
-                                }
-                            }
-                            val classDesc = typeAt(classIdx)
-                            if (!classDesc.startsWith(
-                                    "Ltop/niunaijun/")) {
-                                val cand = XrefCandidate(
-                                    classDesc.removePrefix("L")
-                                        .removeSuffix(";")
-                                        .replace('/', '.'),
-                                    stringAt(nameIdx),
-                                    params, returnDesc,
-                                    access.toInt(), target,
-                                    methodInvokes.toList())
-                                if (xrefCandidates.contains(cand)) {
-                                    // duplicate reference
-                                } else if (xrefCandidates.size
-                                        < 100) {
-                                    xrefCandidates.add(cand)
-                                } else {
-                                    xrefDropped[0]++
-                                }
-                            }
-                        }
-                        metadata.stage = DexFailureStage.class_defs
                     }
                 }
             }
