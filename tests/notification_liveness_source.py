@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 547' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.5.7"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 548' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.5.8"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.5.7'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.5.8'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -598,7 +598,7 @@ assert 'CC_TRIGGER_SENT=30' in checks
 assert 'cum checkin trigger sent/fail/skip' in checks
 trigger = (base / 'core/system/notification/GmsCheckinTrigger.java').read_text()
 assert 'android.server.checkin.CHECKIN' in trigger
-assert 'checkin-trigger-v157-' in trigger
+assert 'checkin-trigger-v158-' in trigger
 assert 'probeCheckinTriggerResult(0)' in trigger
 loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
 assert 'GmsCheckinTrigger.runOnceAsync()' in loader
@@ -667,7 +667,7 @@ assert 'getComponentInventory(pkg, userId)' in inventory
 assert 'parcel_too_large binder_alive' in inventory
 assert 'probeInventoryParcelTooLarge' in checks
 assert 'CC_COUNT=102' in checks
-assert 'checkin-trigger-v157-' in trigger
+assert 'checkin-trigger-v158-' in trigger
 assert 'COOLDOWN_MS = 30L' in trigger and 'ACTIVITY_MS = 6L' in trigger
 assert 'svcCheckinActivityCount' in trigger and 'svcCheckinActivityCount' in checks
 assert 'probeTriggerSkipReason(true)' in trigger
@@ -713,7 +713,7 @@ print('1.4.4 shadow explicit proxy component check passed')
 assert '".stub_receiver"' in trigger
 assert 'catch (SecurityException e)' in trigger
 assert 'probeSecretCodeFailReason(failReason)' in trigger
-assert 'checkin-trigger-v157-' in trigger
+assert 'checkin-trigger-v158-' in trigger
 assert 'CC_SECRET_FAIL_SECURITY=76' in checks
 assert 'cum secret_code fail reason' in checks
 print('1.4.6 secret carrier + fail reason source checks passed')
@@ -724,7 +724,7 @@ assert 'probeCheckinDelivery' in checks
 assert 'CC_SECRET_CARRIER=78' in checks
 assert 'CC_IMPLICIT_DAEMON_QUEUED=88' in checks
 assert 'cum secret delivery carrier' in checks
-assert 'checkin-trigger-v157-' in trigger
+assert 'checkin-trigger-v158-' in trigger
 proxy_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/proxy/ProxyBroadcastReceiver.java').read_text()
 assert 'probeCheckinDelivery(a, c, 0)' in proxy_src
 ams_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/am/BActivityManagerService.java').read_text()
@@ -750,7 +750,7 @@ assert 'CC_PRESENCE_FAIL_CNF=95' in checks
 assert 'cum presence fail reason' in checks
 assert 'scanPresenceCandidates' in loader_src
 assert 'tryPresenceOn' in loader_src
-assert 'checkin-trigger-v157-' in trigger
+assert 'checkin-trigger-v158-' in trigger
 print('1.4.8 presence flexible reflection source checks passed')
 
 # 1.4.9: presence candidate names recorded to diagnostics
@@ -814,7 +814,7 @@ print('1.5.6 keepalive expansion source checks passed')
 # 1.5.7: filter at collection time so gateway Json/serializer
 # classes cannot consume the 200-class cap or 6000-byte section.
 package_collection = loader_src.split('if (packageClasses.size < 200) {', 1)[1].split(
-    'if (dataOff == 0 || targetIdx.isEmpty()) continue', 1)[0]
+    'val dumpClass =', 1)[0]
 assert '"Lcom/facebook/aura/gateway/connection/"' in package_collection
 assert '"Lcom/facebook/aura/gateway/HatchGateway"' in package_collection
 assert '"Lcom/facebook/aura/gateway/"' not in package_collection
@@ -841,7 +841,7 @@ for category in ('is ClassNotFoundException -> "cnf"', 'is NoClassDefFoundError 
     assert category in describe, category
 assert '" load_fail " +' in describe and 'category + "\\n"' in describe
 assert 'clazz.declaredFields' in describe and 'clazz.declaredMethods' in describe
-assert 'bytes + lb > 9000' in describe and 'describe lines omitted=' in describe
+assert 'bytes + lb > 20000 - 128' in describe and 'describe lines omitted=' in describe
 for operation in ('.invoke(', '.newInstance(', '.get(null)', 'Class.forName(', '.isAccessible ='):
     assert operation not in describe, operation
 
@@ -858,3 +858,109 @@ string_guard = retention.split('if (existingStringComplete', 1)[1].split('return
 assert '&& !gatewayUpgrade' in string_guard
 assert 'checkin-trigger-v156-' not in trigger
 print('1.5.7 filtered gateway collection, explicit describe + retention source checks passed')
+
+
+# 1.5.8: exact gateway method bodies are a separate diagnostic collection,
+# independent of keepalive/presence xrefs and never fed to presence reflection.
+dump_marker = 'method_dump gateway_entry_v1'
+gateway = loader_src.split('private val gatewayDumpClass =', 1)[1].split(
+    '// 1.5.5: describe xref classes', 1)[0]
+assert '"Lcom/facebook/aura/gateway/HatchGatewayConnection;"' in gateway
+expected_dump_targets = {
+    'A01(LX/4ue;)Lcom/facebook/aura/gateway/HatchGatewayConnection;': 'true',
+    'A02(Lcom/facebook/aura/gateway/HatchGatewayConnection;)Lcom/facebook/aura/gateway/connection/ConnectionEngine;': 'true',
+    'A0B(LX/6z2;Lcom/facebook/aura/gateway/HatchGatewayConnection;Ljava/lang/String;Z)Z': 'true',
+    'A0Y(Ljava/lang/String;)V': 'false',
+    'A0Z(Ljava/lang/String;)V': 'false',
+    'A0a(Ljava/lang/String;)V': 'false',
+    'A0e(Ljava/lang/String;)Z': 'false',
+}
+actual_dump_targets = dict(re.findall(r'"(A[^"\n]+)" to (true|false)', gateway))
+assert actual_dump_targets == expected_dump_targets
+parser = loader_src.split('private fun parseDexBytes(', 1)[1].split(
+    'private fun describePresenceCandidate(', 1)[0]
+matcher = parser.split('fun gatewaySignature(', 1)[1].split('var ci = 0L', 1)[0]
+for fragment in ('typeAt(u16(base).toLong()) != gatewayDumpClass',
+                 'params.joinToString("")', 'typeAt(u32(proto + 4))',
+                 'gatewayDumpSignatures[signature] ?: return null',
+                 'expectedStatic == ((access and 8L) != 0L)'):
+    assert fragment in matcher, fragment
+assert 'targetIdx.isEmpty() && !dumpClass' in parser
+assert 'gatewaySignature(methodIdx, access)' in parser
+assert 'methodDumps[dumpSignature] = GatewayMethodDump(' in parser
+assert 'methodInvokes.toList(), methodStrings.toList()' in parser
+# Both normal and jumbo const-string opcodes; only the targeted methods
+# decode/report additional literals, behind the existing length/privacy gate.
+for fragment in ('op == 0x1a', 'op == 0x1b', 'sIdx = u32(p + 2)',
+                 'dumpSignature != null && sIdx in 0 until stringIdsSize',
+                 'value.toByteArray(Charsets.UTF_8).size in 3..80',
+                 'isDiagnosticString(value)', 'methodStrings.size < 60',
+                 'methodStrings.add("string_truncated")',
+                 'methodInvokes.size < 60', '"invoke_truncated"',
+                 '"Ljava/"', '"Lkotlin/"'):
+    assert fragment in parser, fragment
+assert parser.count('isDiagnosticString(value)') == 2
+privacy = loader_src.split('private fun isDiagnosticString(', 1)[1].split(
+    '// Returns method_id count', 1)[0]
+for word in ('musespace', 'CC_PRESENCE', 'cum presence', 'token', 'secret',
+             'password', 'api_key', 'apikey', 'auth', 'credential', 'bearer',
+             'session', 'cookie', 'private'):
+    assert f'"{word}"' in privacy, word
+for fragment in ('!value.contains("://")', "!value.contains('@')",
+                 "!value.contains('=')", r'Regex("\\d{4,}")',
+                 "value.count { it == ' ' } <= 2", '!opaque',
+                 'value.length > 40', "!value.contains('_')",
+                 "!value.contains('-')", 'value.none { it.code < 32 }'):
+    assert fragment in privacy, fragment
+for fragment in (dump_marker, '" missing\\n"', '"  const-string "', '"  invoke "',
+                 '" deadline_hit="', '9000 - bytes - 128',
+                 'bytes + lb > 9000 - 128', 'method_dump lines omitted=',
+                 'dump lines omitted='):
+    assert fragment in gateway, fragment
+assert 'describeGatewayMethods(methodDumps, methodDeadlineHit)' in loader_src
+assert loader_src.count('xrefCandidates.add(cand)') == 1
+for operation in ('.invoke(', '.newInstance(', '.get(null)', 'Class.forName(', '.isAccessible ='):
+    assert operation not in gateway + parser + privacy, operation
+
+# Six ordered explicit classes have individual budgets; field noise cannot
+# exhaust either the entire section or a class's method allowance.
+explicit_names = ('com.facebook.aura.gateway.HatchGatewayConnection',
+                  r'com.facebook.aura.gateway.HatchGatewayConnection\$GatewayConnectionEngineHost',
+                  'X.701', 'X.6zu', 'X.6z2', 'X.4ue')
+positions = [describe.index('"' + name + '"') for name in explicit_names]
+assert positions == sorted(positions)
+assert positions[-1] < describe.index('for (cand in xrefCandidates)')
+for fragment in ('fields.take(12)', 'fields omitted=', 'classBytes + lb > 3000 - 128',
+                 'class lines omitted=', 'bytes + lb > 20000 - 128'):
+    assert fragment in describe, fragment
+assert 6 * 3000 + 128 < 20000
+
+# Upgrade over 1.5.7 even when it had more candidates or complete string/xrefs.
+dump_upgrade = retention.split('boolean methodDumpUpgrade =', 1)[1].split(';', 1)[0]
+assert f'text.contains("{dump_marker}")' in dump_upgrade
+assert f'!existing.contains("{dump_marker}")' in dump_upgrade
+assert '|| methodDumpUpgrade' in method_upgrade
+assert '&& !methodDumpUpgrade' in string_guard
+assert '&& !methodUpgrade' in retention
+
+# All six section caps include omission tails; the candidate producer and
+# storage/export guards share 60k UTF-8 bytes, preserved whole by the 80 KiB fit.
+for fragment in ('sectionBytes + lineBytes > 6000 - 64', 'sBytes + lineBytes > 6000 - 64',
+                 'xBytes + lineBytes > 9000 - 64', 'xBytes + iBytes > 9000 - 64',
+                 'pBytes + lb > 6000 - 64'):
+    assert fragment in loader_src, fragment
+assert 6000 + 6000 + 9000 + 6000 + 9000 + 20000 == 56000
+assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
+assert 'NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES - reserve' in loader_src
+assert 'candidate names omitted=' in loader_src
+assert 'capPresenceReport(report, "\\n... truncated\\n")' in retention
+assert 'new byte[65536]' in checks and 60000 < 65536
+cap = checks.split('private static String capPresenceReport(', 1)[1].split(
+    'public static void recordPresenceCandidates(', 1)[0]
+assert '.length <= PRESENCE_CANDIDATE_MAX_BYTES' in cap
+assert 'PRESENCE_CANDIDATE_MAX_BYTES - marker.getBytes(' in cap
+assert '.replaceFirst("complete=1", "complete=0") + marker' in cap
+assert 'NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES + 512' in sync_src
+assert 60000 + 512 + 2 * 128 < 80 * 1024
+assert 'checkin-trigger-v157-' not in trigger
+print('1.5.8 exact gateway dump, shared privacy, fair describe budgets + retention source checks passed')

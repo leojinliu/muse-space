@@ -625,7 +625,10 @@ class BlackBoxLoader {
             text.toByteArray(Charsets.UTF_8).size
         var reserve = 900 + utf8(methodSection)
         for (entry in entries) reserve += utf8(entry.name) + 1
-        val detailBudget = maxOf(0, 14000 - reserve)
+        // 1.5.8: all scan sections fit within the shared 60k guard.
+        // Keep at most 14k of legacy reflection details; reserve names first.
+        val detailBudget = maxOf(0, minOf(14000,
+            NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES - reserve))
         var used = 0
         val omitted = ArrayList<String>()
         for (entry in entries) {
@@ -641,7 +644,17 @@ class BlackBoxLoader {
         if (omitted.isNotEmpty()) {
             body.append("details omitted for export budget")
                 .append(" (names only):\n")
-            for (name in omitted) body.append(name).append('\n')
+            val nameBudget = maxOf(0,
+                NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES -
+                    utf8(methodSection) - 900)
+            var namesOmitted = 0
+            for (name in omitted) {
+                if (utf8(body.toString()) + utf8(name) + 1 > nameBudget) {
+                    namesOmitted++
+                } else body.append(name).append('\n')
+            }
+            if (namesOmitted > 0) body.append("candidate names omitted=")
+                .append(namesOmitted).append('\n')
         }
         body.append(methodSection)
         return "scan=(lifecycle|presence)|aura+(surface|visibility|foreground|background) inner excluded " +
@@ -676,6 +689,77 @@ class BlackBoxLoader {
         val sig: String, val strong: Boolean
     )
 
+    // 1.5.8: exact DEX descriptors, including return types and staticness.
+    // These targets are diagnostic only; never add them to presence tries.
+    private val gatewayDumpClass =
+        "Lcom/facebook/aura/gateway/HatchGatewayConnection;"
+    private val gatewayDumpSignatures = linkedMapOf(
+        "A01(LX/4ue;)Lcom/facebook/aura/gateway/HatchGatewayConnection;" to true,
+        "A02(Lcom/facebook/aura/gateway/HatchGatewayConnection;)Lcom/facebook/aura/gateway/connection/ConnectionEngine;" to true,
+        "A0B(LX/6z2;Lcom/facebook/aura/gateway/HatchGatewayConnection;Ljava/lang/String;Z)Z" to true,
+        "A0Y(Ljava/lang/String;)V" to false,
+        "A0Z(Ljava/lang/String;)V" to false,
+        "A0a(Ljava/lang/String;)V" to false,
+        "A0e(Ljava/lang/String;)Z" to false
+    )
+    private data class GatewayMethodDump(
+        val access: Int,
+        val invokes: List<String>,
+        val strings: List<String>
+    )
+
+    private fun describeGatewayMethods(
+        dumps: Map<String, GatewayMethodDump>, deadlineHit: Boolean
+    ): String {
+        val sb = StringBuilder("method_dump gateway_entry_v1 class=")
+            .append(gatewayDumpClass)
+            .append(" targets=").append(gatewayDumpSignatures.size)
+            .append(" found=").append(dumps.size)
+            .append(" deadline_hit=").append(if (deadlineHit) 1 else 0)
+            .append("\n")
+        var bytes = sb.toString().toByteArray(Charsets.UTF_8).size
+        // Fair shares keep all seven method headers visible; interleave
+        // strings/invokes so neither kind can consume the other's space.
+        val perMethod = (9000 - bytes - 128) / gatewayDumpSignatures.size
+        var omitted = 0
+        for (signature in gatewayDumpSignatures.keys) {
+            val dump = dumps[signature]
+            val header = "dump " + signature + if (dump == null) {
+                " missing\n"
+            } else " access=" + dump.access + "\n"
+            sb.append(header)
+            val headerBytes = header.toByteArray(Charsets.UTF_8).size
+            bytes += headerBytes
+            var methodBytes = headerBytes
+            var methodOmitted = 0
+            if (dump == null) continue
+            fun addLine(line: String) {
+                val lb = line.toByteArray(Charsets.UTF_8).size
+                if (methodBytes + lb > perMethod - 64 ||
+                    bytes + lb > 9000 - 128) {
+                    methodOmitted++; omitted++; return
+                }
+                sb.append(line)
+                methodBytes += lb
+                bytes += lb
+            }
+            for (index in 0 until maxOf(dump.strings.size, dump.invokes.size)) {
+                if (index < dump.strings.size)
+                    addLine("  const-string " + dump.strings[index] + "\n")
+                if (index < dump.invokes.size)
+                    addLine("  invoke " + dump.invokes[index] + "\n")
+            }
+            if (methodOmitted > 0) {
+                val line = "  dump lines omitted=" + methodOmitted + "\n"
+                sb.append(line)
+                bytes += line.toByteArray(Charsets.UTF_8).size
+            }
+        }
+        if (omitted > 0) sb.append("method_dump lines omitted=")
+            .append(omitted).append("\n")
+        return sb.toString()
+    }
+
     // 1.5.5: describe xref classes (and parameter
     // types) so the presence entry can be identified
     // from fields/methods around the reference point.
@@ -687,12 +771,15 @@ class BlackBoxLoader {
         xrefCandidates: List<XrefCandidate>
     ): String {
         // Put explicit clues before xref/parameter noise
-        // so they get first use of the existing byte cap.
+        // so they get first use of the byte cap. Each class gets at
+        // most 3000 bytes, so all six explicit clues fit within 20k.
         val names = linkedSetOf(
             "com.facebook.aura.gateway.HatchGatewayConnection",
             "com.facebook.aura.gateway.HatchGatewayConnection\$GatewayConnectionEngineHost",
             "X.701",
-            "X.6zu"
+            "X.6zu",
+            "X.6z2",
+            "X.4ue"
         )
         for (cand in xrefCandidates) {
             names.add(cand.className)
@@ -710,13 +797,23 @@ class BlackBoxLoader {
         var bytes = sb.toString().toByteArray(
             Charsets.UTF_8).size
         var omitted = 0
-        fun addLine(line: String) {
+        var classBytes = 0
+        var classOmitted = 0
+        fun addLine(line: String): Boolean {
             val lb = line.toByteArray(Charsets.UTF_8).size
-            if (bytes + lb > 9000) { omitted++; return }
+            // Reserve footer space globally and for each class.
+            if (bytes + lb > 20000 - 128 ||
+                classBytes + lb > 3000 - 128) {
+                omitted++; classOmitted++; return false
+            }
             sb.append(line)
             bytes += lb
+            classBytes += lb
+            return true
         }
         for (name in names) {
+            classBytes = 0
+            classOmitted = 0
             val clazz = try {
                 loader.loadClass(name)
             } catch (t: Throwable) {
@@ -730,21 +827,24 @@ class BlackBoxLoader {
                     category + "\n")
                 continue
             }
-            addLine("class " + name + " super=" +
-                (clazz.superclass?.name ?: "none") + "\n")
+            if (!addLine("class " + name + " super=" +
+                (clazz.superclass?.name ?: "none") + "\n")) continue
             try {
-                for (f in clazz.declaredFields) {
+                val fields = clazz.declaredFields.sortedBy { it.name }
+                for (f in fields.take(12)) {
                     addLine("  field " + f.name + ":" +
                         f.type.name + " static=" +
                         java.lang.reflect.Modifier
                             .isStatic(f.modifiers) + "\n")
                 }
+                if (fields.size > 12) addLine("  fields omitted=" +
+                    (fields.size - 12) + "\n")
             } catch (t: Throwable) {
                 addLine("  fields_fail " +
                     t.javaClass.simpleName + "\n")
             }
             try {
-                for (m in clazz.declaredMethods) {
+                for (m in clazz.declaredMethods.sortedBy { it.toString() }) {
                     val ps = m.parameterTypes.joinToString(",") {
                         it.name
                     }
@@ -756,6 +856,14 @@ class BlackBoxLoader {
             } catch (t: Throwable) {
                 addLine("  methods_fail " +
                     t.javaClass.simpleName + "\n")
+            }
+            if (classOmitted > 0) {
+                val line = "  class lines omitted=" + classOmitted + "\n"
+                val lb = line.toByteArray(Charsets.UTF_8).size
+                if (bytes + lb <= 20000 - 64) {
+                    sb.append(line)
+                    bytes += lb
+                }
             }
         }
         if (omitted > 0) {
@@ -776,6 +884,7 @@ class BlackBoxLoader {
         packageClasses.clear()
         val hits = LinkedHashMap<String, DexMethodHit>()
         val stringHits = LinkedHashSet<String>()
+        val methodDumps = LinkedHashMap<String, GatewayMethodDump>()
         val stringCounters = LongArray(3) // total, matches, dropped
         var sourcesOk = 0
         var dexParsed = 0
@@ -803,7 +912,7 @@ class BlackBoxLoader {
                     } else {
                         val (count, truncated) = parseDexBytes(
                             file.readBytes(), hits, deadline,
-                            stringHits, stringCounters, xrefCandidates)
+                            stringHits, stringCounters, xrefCandidates, methodDumps)
                         methodsTotal += count
                         if (truncated) methodDeadlineHit = true
                         parsedHere++
@@ -838,7 +947,7 @@ class BlackBoxLoader {
                             if (bytes == null) { errors++; continue }
                             val (count, truncated) =
                                 parseDexBytes(bytes, hits, deadline,
-                                    stringHits, stringCounters, xrefCandidates)
+                                    stringHits, stringCounters, xrefCandidates, methodDumps)
                             methodsTotal += count
                             if (truncated) methodDeadlineHit = true
                             parsedHere++
@@ -881,7 +990,7 @@ class BlackBoxLoader {
                 hit.name + hit.sig +
                 (if (hit.strong) " strong" else "") + "\n"
             val lineBytes = line.toByteArray(Charsets.UTF_8).size
-            if (sectionBytes + lineBytes > 6000) {
+            if (sectionBytes + lineBytes > 6000 - 64) {
                 omitted++
                 continue
             }
@@ -927,7 +1036,7 @@ class BlackBoxLoader {
         for (value in rankedStrings) {
             val line = "string " + value + "\n"
             val lineBytes = line.toByteArray(Charsets.UTF_8).size
-            if (sBytes + lineBytes > 6000) { sOmitted++; continue }
+            if (sBytes + lineBytes > 6000 - 64) { sOmitted++; continue }
             ssb.append(line)
             sBytes += lineBytes
         }
@@ -951,14 +1060,14 @@ class BlackBoxLoader {
                 "(" + cand.params.joinToString(",") + ")" +
                 cand.returnDesc + " access=" + cand.access + "\n"
             val lineBytes = line.toByteArray(Charsets.UTF_8).size
-            if (xBytes + lineBytes > 9000) { xOmitted++; continue }
+            if (xBytes + lineBytes > 9000 - 64) { xOmitted++; continue }
             xsb.append(line)
             xBytes += lineBytes
             for (inv in cand.invokes) {
                 val iline = "  invoke " + inv + "\n"
                 val iBytes = iline.toByteArray(
                     Charsets.UTF_8).size
-                if (xBytes + iBytes > 9000) { xOmitted++; continue }
+                if (xBytes + iBytes > 9000 - 64) { xOmitted++; continue }
                 xsb.append(iline)
                 xBytes += iBytes
             }
@@ -977,7 +1086,7 @@ class BlackBoxLoader {
         for (desc in packageClasses.sorted()) {
             val line = "pkg " + desc + "\n"
             val lb = line.toByteArray(Charsets.UTF_8).size
-            if (pBytes + lb > 6000) { pOmitted++; continue }
+            if (pBytes + lb > 6000 - 64) { pOmitted++; continue }
             psb.append(line)
             pBytes += lb
         }
@@ -986,8 +1095,46 @@ class BlackBoxLoader {
                 .append(pOmitted).append("\n")
         }
         return Triple(sb.toString(),
-            ssb.toString() + xsb.toString() + psb.toString(),
+            ssb.toString() + xsb.toString() + psb.toString() +
+                describeGatewayMethods(methodDumps, methodDeadlineHit),
             strongClasses)
+    }
+
+    // Shared by string_scan and the targeted const-string dump.
+    // Keep the privacy predicate identical for both reporting paths.
+    private fun isDiagnosticString(value: String): Boolean {
+        val low = value.lowercase()
+        val opaque = value.length > 40 &&
+            !value.contains(' ') &&
+            !value.contains('_') &&
+            !value.contains('-')
+        // Exclude our own strings if the host
+        // dex is ever among the sources, and keep
+        // anything credential- or identity-shaped
+        // out of diagnostics: no assignments, no
+        // addresses, no long digit runs, no
+        // sentences, no auth vocabulary.
+        val digitRun = Regex("\\d{4,}").containsMatchIn(value)
+        return !low.contains("musespace") &&
+            !value.startsWith("CC_PRESENCE") &&
+            !low.contains("cum presence") &&
+            !value.contains("://") &&
+            !value.contains('@') &&
+            !value.contains('=') && !digitRun &&
+            value.count { it == ' ' } <= 2 &&
+            !opaque &&
+            !low.contains("token") &&
+            !low.contains("secret") &&
+            !low.contains("password") &&
+            !low.contains("api_key") &&
+            !low.contains("apikey") &&
+            !low.contains("auth") &&
+            !low.contains("credential") &&
+            !low.contains("bearer") &&
+            !low.contains("session") &&
+            !low.contains("cookie") &&
+            !low.contains("private") &&
+            value.none { it.code < 32 }
     }
 
     // Returns method_id count scanned and whether the
@@ -999,7 +1146,8 @@ class BlackBoxLoader {
         deadline: Long,
         stringHits: MutableSet<String>,
         stringCounters: LongArray,
-        xrefCandidates: MutableList<XrefCandidate>
+        xrefCandidates: MutableList<XrefCandidate>,
+        methodDumps: MutableMap<String, GatewayMethodDump>
     ): Pair<Long, Boolean> {
         require(b.size > 112)
         require(b[0] == 'd'.code.toByte() &&
@@ -1163,38 +1311,7 @@ class BlackBoxLoader {
                         containsAscii(off, end, "surface")))) {
                 val value = String(b, off, end - off,
                     Charsets.UTF_8)
-                val low = value.lowercase()
-                val opaque = value.length > 40 &&
-                    !value.contains(' ') &&
-                    !value.contains('_') &&
-                    !value.contains('-')
-                // Exclude our own strings if the host
-                // dex is ever among the sources, and keep
-                // anything credential- or identity-shaped
-                // out of diagnostics: no assignments, no
-                // addresses, no long digit runs, no
-                // sentences, no auth vocabulary.
-                val digitRun = Regex("\\d{4,}").containsMatchIn(value)
-                if (!low.contains("musespace") &&
-                    !value.startsWith("CC_PRESENCE") &&
-                    !low.contains("cum presence") &&
-                    !value.contains("://") &&
-                    !value.contains('@') &&
-                    !value.contains('=') && !digitRun &&
-                    value.count { it == ' ' } <= 2 &&
-                    !opaque &&
-                    !low.contains("token") &&
-                    !low.contains("secret") &&
-                    !low.contains("password") &&
-                    !low.contains("api_key") &&
-                    !low.contains("apikey") &&
-                    !low.contains("auth") &&
-                    !low.contains("credential") &&
-                    !low.contains("bearer") &&
-                    !low.contains("session") &&
-                    !low.contains("cookie") &&
-                    !low.contains("private") &&
-                    value.none { it.code < 32 }) {
+                if (isDiagnosticString(value)) {
                     stringCounters[1]++
                     if (stringHits.size < 2000) {
                         stringHits.add(value)
@@ -1240,6 +1357,27 @@ class BlackBoxLoader {
                 0x18 -> 5
                 else -> 1
             }
+            fun gatewaySignature(methodIdx: Long, access: Long): String? {
+                require(methodIdx in 0 until methodIdsSize)
+                val base = (methodIdsOff + methodIdx * 8).toInt()
+                if (typeAt(u16(base).toLong()) != gatewayDumpClass) return null
+                val name = stringAt(u32(base + 4))
+                val protoIdx = u16(base + 2).toLong()
+                require(protoIdx in 0 until protoIdsSize)
+                val proto = protoIdsOff + (protoIdx * 12).toInt()
+                val paramsOff = u32(proto + 8).toInt()
+                val params = ArrayList<String>()
+                if (paramsOff != 0) {
+                    val count = u32(paramsOff).toInt()
+                    require(count in 0..64)
+                    for (j in 0 until count) params.add(typeAt(
+                        u16(paramsOff + 4 + j * 2).toLong()))
+                }
+                val signature = name + "(" + params.joinToString("") +
+                    ")" + typeAt(u32(proto + 4))
+                val expectedStatic = gatewayDumpSignatures[signature] ?: return null
+                return signature.takeIf { expectedStatic == ((access and 8L) != 0L) }
+            }
             var ci = 0L
             while (ci < classDefsSize) {
                 if (ci % 256L == 0L && ci > 0 &&
@@ -1264,7 +1402,9 @@ class BlackBoxLoader {
                         packageClasses.add(desc)
                     }
                 }
-                if (dataOff == 0 || targetIdx.isEmpty()) continue
+                val dumpClass = typeAt(classIdx) == gatewayDumpClass
+                // Targeted dumps must work even without any xref strings.
+                if (dataOff == 0 || (targetIdx.isEmpty() && !dumpClass)) continue
                 require(dataOff < b.size)
                 var off = dataOff
                 val (staticFields, o1) = uleb(off); off = o1
@@ -1293,6 +1433,8 @@ class BlackBoxLoader {
                         val (codeOff, n3) = uleb(off); off = n3
                         g++
                         if (codeOff == 0L) continue
+                        val dumpSignature = if (dumpClass)
+                            gatewaySignature(methodIdx, access) else null
                         val code = codeOff.toInt()
                         require(code + 16 <= b.size)
                         val insnsSize = u32(code + 12)
@@ -1300,6 +1442,7 @@ class BlackBoxLoader {
                         val end = p + (insnsSize * 2).toInt()
                         require(end <= b.size)
                         val methodInvokes = ArrayList<String>()
+                        val methodStrings = LinkedHashSet<String>()
                         val pendingTargets = ArrayList<String>()
                         while (p + 2 <= end) {
                             val unit = (b[p].toInt() and 0xff) or
@@ -1374,12 +1517,27 @@ class BlackBoxLoader {
                             } else if (op == 0x1b && p + 6 <= end) {
                                 sIdx = u32(p + 2)
                             }
+                            if (dumpSignature != null && sIdx in 0 until stringIdsSize) {
+                                val value = stringAt(sIdx)
+                                if (value.toByteArray(Charsets.UTF_8).size in 3..80 &&
+                                    isDiagnosticString(value)) {
+                                    if (methodStrings.size < 60) {
+                                        methodStrings.add(value)
+                                    } else if (!methodStrings.contains(value)) {
+                                        methodStrings.add("string_truncated")
+                                    }
+                                }
+                            }
                             val target = targetIdx[sIdx]
                             if (target != null &&
                                 !pendingTargets.contains(target)) {
                                 pendingTargets.add(target)
                             }
                             p += opcodeLen(op) * 2
+                        }
+                        if (dumpSignature != null && !methodDumps.containsKey(dumpSignature)) {
+                            methodDumps[dumpSignature] = GatewayMethodDump(
+                                access.toInt(), methodInvokes.toList(), methodStrings.toList())
                         }
                         for (target in pendingTargets) {
                             val mBase = (methodIdsOff +

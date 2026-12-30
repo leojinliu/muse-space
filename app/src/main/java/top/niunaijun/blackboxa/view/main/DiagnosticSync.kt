@@ -70,7 +70,8 @@ internal object DiagnosticSync {
             if (idx >= 0 && idx < sectionEnd) sectionEnd = idx
         }
         val section = takeBytes(
-            text.substring(sectionStart, sectionEnd), 26000)
+            text.substring(sectionStart, sectionEnd),
+            NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES + 512)
         val prefix = text.substring(0, start)
         val suffix = text.substring(sectionEnd)
         val budget = MAX_REPORT_BYTES - utf8Size(section) -

@@ -14,7 +14,72 @@ public final class EvidenceTests {
     public static void main(String[] args) throws Exception {
         try { run(); } finally { NotificationChecks.WRITER.shutdown(); }
     }
+    static String candidateReport(int count, boolean complete, boolean deadline, boolean dump) {
+        return "scan=fixture dex=1/1 candidates=" + count + " complete=" + (complete ? 1 : 0)
+                + " budgeted=1\nmethod_scan sources=1/1\nstring_scan deadline_hit=" + (deadline ? 1 : 0)
+                + "\nxref_scan deadline_hit=" + (deadline ? 1 : 0)
+                + "\npackage_scan filtered=connection+HatchGateway\n"
+                + (dump ? "method_dump gateway_entry_v1 targets=7 found=7\n" : "")
+                + "class_describe classes=6\n";
+    }
+    static void candidateRetention() throws Exception {
+        var context = BlackBoxCore.getContext();
+        var file = new java.io.File(context.getNoBackupFilesDir(), "presence-candidates-v1").toPath();
+        // Each of the old candidate-count/completeness guards must allow the
+        // 1.5.8 marker upgrade; once upgraded the normal guards still apply.
+        for (int oldCount : new int[]{6, 24}) {
+            for (boolean deadline : new boolean[]{false, true}) {
+                String old = candidateReport(oldCount, true, false, false);
+                String next = candidateReport(6, false, deadline, true);
+                java.nio.file.Files.writeString(file, old);
+                NotificationChecks.recordPresenceCandidates(next);
+                NotificationChecks.WRITER.submit(() -> {}).get();
+                assert java.nio.file.Files.readString(file).equals(next);
+            }
+        }
+        String complete = candidateReport(24, true, false, true);
+        java.nio.file.Files.writeString(file, complete);
+        for (String partial : new String[]{candidateReport(6, false, true, true),
+                candidateReport(6, true, false, true), candidateReport(24, false, false, true)}) {
+            NotificationChecks.recordPresenceCandidates(partial);
+            NotificationChecks.WRITER.submit(() -> {}).get();
+            assert java.nio.file.Files.readString(file).equals(complete);
+        }
+        var utf8 = java.nio.charset.StandardCharsets.UTF_8;
+        String tail = "class X.4ue final_candidate_tail\n";
+        int room = NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES
+                - complete.getBytes(utf8).length - tail.getBytes(utf8).length;
+        String full = complete + "界".repeat(room / 3) + "x".repeat(room % 3) + tail;
+        assert full.getBytes(utf8).length == 60000;
+        java.nio.file.Files.delete(file);
+        NotificationChecks.recordPresenceCandidates(full);
+        NotificationChecks.WRITER.submit(() -> {}).get();
+        assert java.nio.file.Files.readString(file).equals(full);
+        assert NotificationChecks.diagnostics(context).contains(full.trim());
+        // Multibyte overflow is explicitly partial, valid UTF-8 and <=60k,
+        // including the footer. It must not be measured in Java chars.
+        java.nio.file.Files.delete(file);
+        NotificationChecks.recordPresenceCandidates(complete + "界😀\n".repeat(12000));
+        NotificationChecks.WRITER.submit(() -> {}).get();
+        byte[] bytes = java.nio.file.Files.readAllBytes(file);
+        assert bytes.length <= 60000;
+        String capped = utf8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+        assert capped.contains("complete=0") && !capped.contains("complete=1");
+        assert capped.endsWith("\n... truncated\n");
+        // Old oversized files receive a visible export marker as well.
+        java.nio.file.Files.writeString(file, complete + "界😀\n".repeat(12000));
+        var summary = NotificationChecks.class.getDeclaredMethod(
+                "presenceCandidatesForSummary", android.content.Context.class);
+        summary.setAccessible(true);
+        String exported = (String) summary.invoke(null, context);
+        assert exported.getBytes(utf8).length <= 60000;
+        assert exported.contains("candidate report truncated for export");
+        assert exported.contains("complete=0");
+        java.nio.file.Files.delete(file);
+        System.out.println("PASS 1.5.8 candidate retention upgrade and UTF-8 storage/export budgets");
+    }
     static void run() throws Exception {
+        candidateRetention();
         var fcm = frame("com.google.firebase.messaging.FirebaseMessagingService", "dispatchMessage");
         var sync = frame("android.content.AbstractThreadedSyncAdapter$SyncThread", "run");
         var ws = frame("okhttp3.internal.ws.RealWebSocket", "onReadMessage");

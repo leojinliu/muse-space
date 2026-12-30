@@ -1703,18 +1703,35 @@ public final class NotificationChecks {
         return new File(ctx.getNoBackupFilesDir(),
                 "presence-candidates-v1");
     }
+    // 1.5.8: producer, storage and summary share one UTF-8 budget.
+    // DiagnosticSync preserves this plus its small section heading in 80 KiB.
+    public static final int PRESENCE_CANDIDATE_MAX_BYTES = 60000;
+
+    private static String capPresenceReport(String text, String marker) {
+        if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                .length <= PRESENCE_CANDIDATE_MAX_BYTES) return text;
+        int budget = PRESENCE_CANDIDATE_MAX_BYTES - marker.getBytes(
+                java.nio.charset.StandardCharsets.UTF_8).length;
+        int cut = Math.min(text.length(), budget);
+        while (cut > 0 && text.substring(0, cut)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                .length > budget) {
+            cut = (cut * 9) / 10;
+        }
+        int line = text.lastIndexOf('\n', cut);
+        if (line > cut / 2) cut = line;
+        // Avoid splitting a surrogate pair when a long line has no newline.
+        if (cut > 0 && Character.isHighSurrogate(text.charAt(cut - 1))) cut--;
+        return text.substring(0, cut)
+                .replaceFirst("complete=1", "complete=0") + marker;
+    }
+
     public static void recordPresenceCandidates(String report) {
         if (report == null || report.isEmpty()) return;
         // A truncated report is by definition partial:
         // downgrade complete so it cannot block or
         // overwrite a genuinely complete one.
-        // 1.5.0: 30k cap (was 60k); the budgeted report
-        // is ~24k, this is only a guard.
-        final String text = report.length() > 45000
-                ? report.substring(0, 45000)
-                        .replaceFirst("complete=1", "complete=0")
-                        + "\n... truncated\n"
-                : report;
+        final String text = capPresenceReport(report, "\n... truncated\n");
         try {
             WRITER.execute(() -> {
                 try {
@@ -1758,6 +1775,11 @@ public final class NotificationChecks {
                             boolean gatewayUpgrade =
                                     text.contains("filtered=connection+HatchGateway")
                                     && !existing.contains("filtered=connection+HatchGateway");
+                            // 1.5.8: exact gateway method bodies and expanded
+                            // descriptions upgrade even a fuller 1.5.7 scan.
+                            boolean methodDumpUpgrade =
+                                    text.contains("method_dump gateway_entry_v1")
+                                    && !existing.contains("method_dump gateway_entry_v1");
                             // A report carrying method-scan
                             // results replaces one without,
                             // whatever the class counts: the
@@ -1775,7 +1797,8 @@ public final class NotificationChecks {
                                         && !existing.contains("class_describe"))
                                     || (text.contains("package_scan")
                                         && !existing.contains("package_scan"))
-                                    || gatewayUpgrade;
+                                    || gatewayUpgrade
+                                    || methodDumpUpgrade;
                             // A complete string scan is not
                             // replaced by a deadline-truncated
                             // one; a complete new scan replaces
@@ -1787,6 +1810,7 @@ public final class NotificationChecks {
                             if (existingStringComplete
                                     && !newStringComplete
                                     && !gatewayUpgrade
+                                    && !methodDumpUpgrade
                                     && existing.contains("xref_scan")
                                     && text.contains("string_scan")
                                     && (!text.contains("class_describe")
@@ -1898,25 +1922,10 @@ public final class NotificationChecks {
         String text = readPresenceCandidates(ctx);
         if (text == null) return "(none recorded yet)";
         text = text.trim();
-        // 1.5.0: cap what enters the export even when a
-        // pre-1.5.0 stored report is oversized, so an
-        // old file cannot keep breaking export before
-        // the next budgeted scan replaces it.
-        // Byte cap, not chars: multibyte names must not
-        // pass here and then be cut by the export fit.
-        if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8)
-                .length <= 38000) return text;
-        int cut = Math.min(text.length(), 38000);
-        while (cut > 0 && text.substring(0, cut)
-                .getBytes(java.nio.charset.StandardCharsets.UTF_8)
-                .length > 38000) {
-            cut = (cut * 9) / 10;
-        }
-        int line = text.lastIndexOf('\n', cut);
-        if (line > cut / 2) cut = line;
-        return text.substring(0, cut).trim()
-                + "\n... candidate report truncated for export"
-                + "; stored chars=" + text.length();
+        // Guard old/oversized files without silently losing the tail.
+        return capPresenceReport(text,
+                "\n... candidate report truncated for export"
+                + "; stored chars=" + text.length());
     }
     // Global svc checkin bind+start minus phenotype, for the
     // trigger's post-send activity check. Global, not
@@ -2808,8 +2817,8 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.5.0 budgeted; class/method"
-            + " names only, one deduped copy):\n"
+            + "\nPresence candidates (1.5.8 budgeted; metadata/filtered"
+            + " string constants, one deduped copy):\n"
             + presenceCandidatesForSummary(ctx);
         java.util.function.IntFunction<Integer> n =
                 code -> c[code];
