@@ -47,7 +47,7 @@ with zipfile.ZipFile(apk) as z:
     assert 'lib/arm64-v8a/libblackbox.so' in z.namelist()
     dex=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex'))
 print('PASS ZIP integrity, native library, alignment and no signature')
-for name in [b"markPresenceSurfaceVisible", b"musespace_presence", b"AuraAppLifecycleManager"]:
+for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycleManager"]:
     assert name in dex, name
 assert b"skipPresence" not in dex
 for method in (b"registerFrameCommitCallback", b"unregisterFrameCommitCallback"):
