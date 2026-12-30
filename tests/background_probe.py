@@ -37,6 +37,7 @@ class NotificationChecks {
  static void probeCheckinTrigger(int kind){}
  static void probeAlarmBroadcastFired(String a,String c){}
  static void probeBroadcastLoopGuard(){}
+ static void probeCheckinDelivery(String a,String c,int s){}
 '''+push+'''
 }
 class Bundle {}

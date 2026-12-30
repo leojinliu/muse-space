@@ -62,6 +62,12 @@ class SettingFragment : PreferenceFragmentCompat() {
         }
 
         invalidHideState {
+            val presencePreference: Preference = findPreference("presence_enable")!!
+            presencePreference.setDefaultValue(AppManager.mBlackBoxLoader.presenceEnable())
+            presencePreference
+        }
+
+        invalidHideState {
             val disableFlagSecurePreference: Preference = findPreference("disable_flag_secure")!!
             disableFlagSecurePreference.setDefaultValue(AppManager.mBlackBoxLoader.disableFlagSecure())
             disableFlagSecurePreference
@@ -129,6 +135,7 @@ class SettingFragment : PreferenceFragmentCompat() {
                     } catch (_: Throwable) {
                     }
                 }
+                "presence_enable" -> AppManager.mBlackBoxLoader.invalidPresenceEnable(enabled)
                 "disable_flag_secure" -> AppManager.mBlackBoxLoader.invalidDisableFlagSecure(enabled)
             }
             toast(R.string.restart_module)

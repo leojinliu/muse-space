@@ -1211,11 +1211,31 @@ public class BActivityThread extends IBActivityThread.Stub {
                 ClassLoader classLoader = baseContext.getClassLoader();
                 intent.setExtrasClassLoader(classLoader);
 
-                mReceiver = (BroadcastReceiver) classLoader.loadClass(activityInfo.name).newInstance();
+                try {
+                    mReceiver = (BroadcastReceiver) classLoader.loadClass(activityInfo.name).newInstance();
+                } catch (ClassNotFoundException | LinkageError e) {
+                    NotificationChecks.probeCheckinDelivery(
+                            intent.getAction(), activityInfo.name, 5);
+                    throw e;
+                } catch (ReflectiveOperationException | ClassCastException e) {
+                    NotificationChecks.probeCheckinDelivery(
+                            intent.getAction(), activityInfo.name, 6);
+                    throw e;
+                }
                 BRBroadcastReceiver.get(mReceiver).setPendingResult(pendingResult);
                 NotificationChecks.reply(intent);
                 NotificationChecks.delivery(intent.getAction(),false);
-                mReceiver.onReceive(baseContext, intent);
+                NotificationChecks.probeCheckinDelivery(
+                        intent.getAction(), activityInfo.name, 7);
+                try {
+                    mReceiver.onReceive(baseContext, intent);
+                } catch (Throwable t) {
+                    NotificationChecks.probeCheckinDelivery(
+                            intent.getAction(), activityInfo.name, 9);
+                    throw t;
+                }
+                NotificationChecks.probeCheckinDelivery(
+                        intent.getAction(), activityInfo.name, 8);
                 if (NotificationChecks.isPush(intent.getAction()))
                     NotificationChecks.client(NotificationChecks.Client.push_receiver_return);
                 BroadcastReceiver.PendingResult finish = BRBroadcastReceiver.get(mReceiver).getPendingResult();

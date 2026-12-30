@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 536' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.4.6"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 537' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.4.7"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.4.6'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.4.7'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -598,7 +598,7 @@ assert 'CC_TRIGGER_SENT=30' in checks
 assert 'cum checkin trigger sent/fail/skip' in checks
 trigger = (base / 'core/system/notification/GmsCheckinTrigger.java').read_text()
 assert 'android.server.checkin.CHECKIN' in trigger
-assert 'checkin-trigger-v146-' in trigger
+assert 'checkin-trigger-v147-' in trigger
 assert 'probeCheckinTriggerResult(0)' in trigger
 loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
 assert 'GmsCheckinTrigger.runOnceAsync()' in loader
@@ -615,7 +615,7 @@ for event in ('reg_checkin_trigger_fail_no_receiver',
               'reg_checkin_trigger_thread_done',
               'reg_checkin_heartbeat_ok','reg_checkin_heartbeat_slow'):
     assert event in checks, event
-assert 'CC_COUNT=78' in checks
+assert 'CC_COUNT=95' in checks
 assert 'cum trigger fail reason no_receiver/process_not_up/' in checks
 assert 'probeCheckinTriggerFail(failReason)' in trigger
 assert 'tryExplicit' in trigger
@@ -666,8 +666,8 @@ assert 'public String getComponentInventory' in pms_svc
 assert 'getComponentInventory(pkg, userId)' in inventory
 assert 'parcel_too_large binder_alive' in inventory
 assert 'probeInventoryParcelTooLarge' in checks
-assert 'CC_COUNT=78' in checks
-assert 'checkin-trigger-v146-' in trigger
+assert 'CC_COUNT=95' in checks
+assert 'checkin-trigger-v147-' in trigger
 assert 'COOLDOWN_MS = 30L' in trigger and 'ACTIVITY_MS = 6L' in trigger
 assert 'svcCheckinActivityCount' in trigger and 'svcCheckinActivityCount' in checks
 assert 'probeTriggerSkipReason(true)' in trigger
@@ -697,7 +697,7 @@ assert 'trySecretCode(context, userId)' in trigger
 assert 'probeSecretCodeTrigger(secretSent)' in trigger
 assert 'CheckinServiceSecretCodeReceiver' in trigger
 assert 'android_secret_code://2432546' in trigger
-assert 'CC_SECRET_SENT=64' in checks and 'CC_COUNT=78' in checks
+assert 'CC_SECRET_SENT=64' in checks and 'CC_COUNT=95' in checks
 assert 'probeAndroidIdPresence' in checks
 assert 'cum secret_code sent/fail' in checks
 sys_stub = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/fake/service/context/providers/SystemProviderStub.java').read_text()
@@ -713,7 +713,32 @@ print('1.4.4 shadow explicit proxy component check passed')
 assert '".stub_receiver"' in trigger
 assert 'catch (SecurityException e)' in trigger
 assert 'probeSecretCodeFailReason(failReason)' in trigger
-assert 'checkin-trigger-v146-' in trigger
+assert 'checkin-trigger-v147-' in trigger
 assert 'CC_SECRET_FAIL_SECURITY=76' in checks
 assert 'cum secret_code fail reason' in checks
 print('1.4.6 secret carrier + fail reason source checks passed')
+
+# 1.4.7: SecretCode delivery-chain stage probes + implicit
+# control; marker prefix rotated for immediate retry.
+assert 'probeCheckinDelivery' in checks
+assert 'CC_SECRET_CARRIER=78' in checks
+assert 'CC_IMPLICIT_DAEMON_QUEUED=88' in checks
+assert 'cum secret delivery carrier' in checks
+assert 'checkin-trigger-v147-' in trigger
+proxy_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/proxy/ProxyBroadcastReceiver.java').read_text()
+assert 'probeCheckinDelivery(a, c, 0)' in proxy_src
+ams_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/am/BActivityManagerService.java').read_text()
+assert ams_src.count('probeCheckinDelivery') >= 4
+bat_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/app/BActivityThread.java').read_text()
+assert bat_src.count('probeCheckinDelivery') >= 5
+print('1.4.7 secret delivery probe source checks passed')
+
+# 1.4.7: presence restore A/B, default on, toggle + probe.
+loader_src = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
+assert 'markPresenceSurfaceVisible' in loader_src
+assert 'musespace_presence' in loader_src
+assert 'probePresence(0)' in loader_src and 'probePresence(1)' in loader_src
+assert 'CC_PRESENCE_APPLIED=92' in checks
+assert 'cum presence applied/failed/skipped_off' in checks
+assert 'presence_enable' in (root / 'app/src/main/res/xml/setting.xml').read_text()
+print('1.4.7 presence A/B source checks passed')

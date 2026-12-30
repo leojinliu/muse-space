@@ -34,6 +34,11 @@
             app:title="@string/daemon_enable" />
 
         <SwitchPreferenceCompat
+            app:key="presence_enable"
+            app:summary="@string/presence_enable_summary"
+            app:title="@string/presence_enable" />
+
+        <SwitchPreferenceCompat
             app:key="disable_flag_secure"
             app:summary="@string/disable_flag_secure_summary"
             app:title="@string/disable_flag_secure" />

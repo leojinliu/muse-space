@@ -1297,7 +1297,38 @@ public final class NotificationChecks {
             CC_SECRET_FAIL_SHADOW_NULL=75,
             CC_SECRET_FAIL_SECURITY=76,
             CC_SECRET_FAIL_EXCEPTION=77,
-            CC_COUNT=78;
+            // 1.4.7: SecretCode delivery chain stages (1.4.6
+            // device log: secret sent 4/4, carrier reached
+            // proxy per fired bc checkin +8, but gservices/
+            // gsf/dns/pi stayed zero -- sent proves neither
+            // daemon scheduling nor receiver execution).
+            // carrier=proxy onReceive saw secret target;
+            // daemon empty/no_process/queued/exception in
+            // scheduleBroadcastReceiver; guest cnf/
+            // instantiate/enter/return/throw in
+            // BActivityThread.scheduleReceiver. Implicit
+            // CHECKIN queued/enter/return/load_fail is the
+            // positive control on the same path.
+            CC_SECRET_CARRIER=78, CC_SECRET_DAEMON_EMPTY=79,
+            CC_SECRET_DAEMON_NO_PROCESS=80,
+            CC_SECRET_DAEMON_QUEUED=81,
+            CC_SECRET_DAEMON_EXCEPTION=82,
+            CC_SECRET_GUEST_CNF=83,
+            CC_SECRET_GUEST_INSTANTIATE=84,
+            CC_SECRET_GUEST_ENTER=85, CC_SECRET_GUEST_RETURN=86,
+            CC_SECRET_GUEST_THROW=87,
+            CC_IMPLICIT_DAEMON_QUEUED=88,
+            CC_IMPLICIT_GUEST_ENTER=89,
+            CC_IMPLICIT_GUEST_RETURN=90,
+            CC_IMPLICIT_GUEST_LOAD_FAIL=91,
+            // 1.4.7: Muse background presence restore A/B
+            // (removed 1.3.28; 1.1.0 notifications likely
+            // rode the long connection this keeps alive,
+            // not FCM). applied/failed reflection outcome,
+            // skipped = toggle off. Default on.
+            CC_PRESENCE_APPLIED=92, CC_PRESENCE_FAILED=93,
+            CC_PRESENCE_SKIPPED=94,
+            CC_COUNT=95;
     private static File checkinCountersFile(Context ctx) {
         return new File(ctx.getNoBackupFilesDir(),"checkin-counters-v1");
     }
@@ -1590,6 +1621,34 @@ public final class NotificationChecks {
         bumpCumulative(CC_SECRET_FAIL_NO_RECEIVER
                 + Math.max(0, Math.min(4, reason)));
     }
+    // 1.4.7: delivery stage for the checkin triggers.
+    // stage: 0 carrier at proxy, 1 daemon resolves empty,
+    // 2 daemon process missing, 3 daemon queued into guest,
+    // 4 daemon exception, 5 guest class-not-found,
+    // 6 guest instantiate fail, 7 guest onReceive enter,
+    // 8 guest onReceive return, 9 guest onReceive throw.
+    // Secret classified by exact SECRET_CODE action or
+    // SecretCode component; implicit by exact CHECKIN
+    // action (control, stages 3/7/8/5-6 only). Categories
+    // only; action/class strings never recorded.
+    public static void probeCheckinDelivery(String action,
+            String cls, int stage) {
+        boolean secret = "android.provider.Telephony.SECRET_CODE"
+                .equals(action)
+                || (cls != null && cls.contains("SecretCode"));
+        if (secret) {
+            if (stage >= 0 && stage <= 9)
+                bumpCumulative(CC_SECRET_CARRIER + stage);
+            return;
+        }
+        if (!"android.server.checkin.CHECKIN".equals(action))
+            return;
+        if (stage == 3) bumpCumulative(CC_IMPLICIT_DAEMON_QUEUED);
+        else if (stage == 7) bumpCumulative(CC_IMPLICIT_GUEST_ENTER);
+        else if (stage == 8) bumpCumulative(CC_IMPLICIT_GUEST_RETURN);
+        else if (stage == 5 || stage == 6)
+            bumpCumulative(CC_IMPLICIT_GUEST_LOAD_FAIL);
+    }
     // 1.4.4: Settings android_id read presence only:
     // 0 present (non-empty), 1 absent (null/empty/zero),
     // 2 unknown (query path / unreadable result). The
@@ -1598,6 +1657,13 @@ public final class NotificationChecks {
         bumpCumulative(kind == 0 ? CC_ANDROID_ID_PRESENT
                 : kind == 1 ? CC_ANDROID_ID_ABSENT
                 : CC_ANDROID_ID_UNKNOWN);
+    }
+    // 1.4.7: presence mark outcome. kind: 0 applied,
+    // 1 reflection failed, 2 skipped (toggle off).
+    public static void probePresence(int kind) {
+        bumpCumulative(kind == 0 ? CC_PRESENCE_APPLIED
+                : kind == 1 ? CC_PRESENCE_FAILED
+                : CC_PRESENCE_SKIPPED);
     }
     // Global svc checkin bind+start minus phenotype, for the
     // trigger's post-send activity check. Global, not
@@ -2449,7 +2515,35 @@ public final class NotificationChecks {
             + cc[CC_SECRET_FAIL_SHADOW_NULL] + "/"
             + cc[CC_SECRET_FAIL_SECURITY] + "/"
             + cc[CC_SECRET_FAIL_EXCEPTION]
-            + " (1.4.6+)";
+            + " (1.4.6+)"
+            + "\ncum secret delivery carrier/daemon_empty"
+            + "/no_process/queued/exception = "
+            + cc[CC_SECRET_CARRIER] + "/"
+            + cc[CC_SECRET_DAEMON_EMPTY] + "/"
+            + cc[CC_SECRET_DAEMON_NO_PROCESS] + "/"
+            + cc[CC_SECRET_DAEMON_QUEUED] + "/"
+            + cc[CC_SECRET_DAEMON_EXCEPTION]
+            + " · guest cnf/instantiate/enter/return/throw = "
+            + cc[CC_SECRET_GUEST_CNF] + "/"
+            + cc[CC_SECRET_GUEST_INSTANTIATE] + "/"
+            + cc[CC_SECRET_GUEST_ENTER] + "/"
+            + cc[CC_SECRET_GUEST_RETURN] + "/"
+            + cc[CC_SECRET_GUEST_THROW]
+            + " (1.4.7+; carrier proves proxy receipt, queued"
+            + " proves daemon scheduleReceiver returned,"
+            + " enter/return prove receiver ran)"
+            + "\ncum implicit delivery queued/enter/return"
+            + "/load_fail = "
+            + cc[CC_IMPLICIT_DAEMON_QUEUED] + "/"
+            + cc[CC_IMPLICIT_GUEST_ENTER] + "/"
+            + cc[CC_IMPLICIT_GUEST_RETURN] + "/"
+            + cc[CC_IMPLICIT_GUEST_LOAD_FAIL]
+            + " (1.4.7+ control)"
+            + "\ncum presence applied/failed/skipped_off = "
+            + cc[CC_PRESENCE_APPLIED] + "/"
+            + cc[CC_PRESENCE_FAILED] + "/"
+            + cc[CC_PRESENCE_SKIPPED]
+            + " (1.4.7+; default on, Settings toggle)";
         java.util.function.IntFunction<Integer> n =
                 code -> c[code];
         return "Checkin summary 24h ring counts (deduped probes undercount)"

@@ -17,6 +17,8 @@ class BlackBoxLoader {
     private var mDaemonEnable by AppSharedPreferenceDelegate(App.getContext(), true)
     private var mShowShortcutPermissionDialog by AppSharedPreferenceDelegate(App.getContext(), true)
     private var mDisableFlagSecure by AppSharedPreferenceDelegate(App.getContext(), false)
+    // 1.4.7: Muse background presence A/B, default on.
+    private var mPresenceEnable by AppSharedPreferenceDelegate(App.getContext(), true)
 
     fun hideRoot(): Boolean = mHideRoot
     fun invalidHideRoot(hideRoot: Boolean) { mHideRoot = hideRoot }
@@ -26,6 +28,9 @@ class BlackBoxLoader {
 
     fun daemonEnable(): Boolean = mDaemonEnable
     fun invalidDaemonEnable(enable: Boolean) { mDaemonEnable = enable }
+
+    fun presenceEnable(): Boolean = mPresenceEnable
+    fun invalidPresenceEnable(enable: Boolean) { mPresenceEnable = enable }
 
     fun showShortcutPermissionDialog(): Boolean = mShowShortcutPermissionDialog
     fun invalidShortcutPermissionDialog(show: Boolean) { mShowShortcutPermissionDialog = show }
@@ -47,7 +52,9 @@ class BlackBoxLoader {
                     processName: String?,
                     application: Application?,
                     userId: Int
-                ) = Unit
+                ) {
+                    enableMuseBackgroundPresence(packageName, processName, application, userId)
+                }
 
                 override fun afterApplicationOnCreate(
                     packageName: String?,
@@ -55,17 +62,56 @@ class BlackBoxLoader {
                     application: Application?,
                     userId: Int
                 ) {
-                    // Let Muse track its real surfaces. A daemon bind is not a
-                    // visible window and can precede the first shortcut by hours.
                     if (packageName == MUSE_PKG && processName == MUSE_PKG && application != null) {
                         NotificationChecks.client(NotificationChecks.Client.guest_lifecycle)
                     }
+                    enableMuseBackgroundPresence(packageName, processName, application, userId)
                 }
 
                 override fun onStoragePermissionNeeded(packageName: String?, userId: Int): Boolean = false
             })
         } catch (e: Exception) {
             Log.e(TAG, "Error adding lifecycle callback: ${e.message}")
+        }
+    }
+
+    // 1.4.7: restore the pre-1.3.28 presence mark as an
+    // A/B. 1.1.0 notifications likely rode the Muse long
+    // connection this keeps alive, not FCM (which has
+    // never completed checkin in guest GMS). Default on,
+    // Settings toggle off for the B side; reflection
+    // outcome counted, never the surface name beyond the
+    // fixed owner constant. May affect Muse online
+    // presence/battery -- that is what the toggle is for.
+    private fun enableMuseBackgroundPresence(
+        packageName: String?,
+        processName: String?,
+        application: Application?,
+        userId: Int
+    ) {
+        if (packageName != MUSE_PKG || processName != MUSE_PKG || application == null) {
+            return
+        }
+        if (!mPresenceEnable) {
+            NotificationChecks.probePresence(2)
+            return
+        }
+        try {
+            val clazz = application.classLoader.loadClass(
+                "com.facebook.aura.lifecycle.AuraAppLifecycleManager"
+            )
+            val instance = clazz.getField("INSTANCE").get(null)
+            val method = clazz.getMethod(
+                "markPresenceSurfaceVisible",
+                Any::class.java,
+                Boolean::class.javaPrimitiveType
+            )
+            method.invoke(instance, MUSE_PRESENCE_OWNER, true)
+            NotificationChecks.probePresence(0)
+            Log.i(TAG, "Enabled background presence surface for Muse in Space $userId")
+        } catch (t: Throwable) {
+            NotificationChecks.probePresence(1)
+            Log.w(TAG, "Could not enable Muse background presence in Space $userId: ${t.message}")
         }
     }
 
@@ -106,5 +152,6 @@ class BlackBoxLoader {
     companion object {
         private const val TAG = "BlackBoxLoader"
         private const val MUSE_PKG = "com.facebook.aura"
+        private const val MUSE_PRESENCE_OWNER = "musespace_presence"
     }
 }

@@ -22,6 +22,7 @@ public class Replay {
   static void client(Client marker){marks.add(marker);}
   static void record(Event e,int u){events.add(e);}
   static void process(Event e,int u,int n){record(e,u);}
+  static void probeCheckinDelivery(String a,String c,int s){}
  }
  enum Client {registration_permission_ok,registration_permission_denied,registration_provider_unverified,registration_provider_error}
  static List<Client> marks=new ArrayList<>();
@@ -40,7 +41,7 @@ public class Replay {
   }
  }
  static class RemoteException extends Exception {}
- static class Component {String getPackageName(){return pkg;}}
+ static class Component {String getPackageName(){return pkg;}String getClassName(){return tag;}}
  static String pkg="com.facebook.aura",gms="com.google.android.gms",tag=pkg+":push";
  static class Intent {
   String action="com.google.android.c2dm.intent.RECEIVE",dest=pkg;Intent selector;
@@ -85,7 +86,7 @@ public class Replay {
  static class Log {static void i(String tag,String message){}}
  static class ExitDiagnostics {static void providerEnded(ProcessRecord p){} static void ended(ProcessRecord p){}}
  static class SpaceTrace {static boolean shortcuts(){return true;}}
- static class ActivityInfo {String packageName=pkg,processName=tag,permission="com.google.android.c2dm.permission.SEND";boolean enabled=true,exported=true;}
+ static class ActivityInfo {String name=tag,packageName=pkg,processName=tag,permission="com.google.android.c2dm.permission.SEND";boolean enabled=true,exported=true;}
  static class ResolveInfo {ActivityInfo activityInfo=new ActivityInfo();}
  static ResolveInfo target=new ResolveInfo();
  static List<ResolveInfo> rows=List.of(target);

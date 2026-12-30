@@ -40,6 +40,8 @@
     <string name="uninstall_module_toast">Uninstall this item from its manager</string>
     <string name="other">Others</string>
     <string name="daemon_enable">Daemon</string>
+    <string name="presence_enable">Muse background presence</string>
+    <string name="presence_enable_summary">Keep Muse long connection alive in background (notification A/B)</string>
     <string name="disable_flag_secure">Disable Flag Secure</string>
     <string name="disable_flag_secure_summary">Allow screenshots and screen recording in apps</string>
     <string name="gms_manager">GMS Manager</string>

@@ -330,6 +330,10 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
 
 
         if (resolves.isEmpty()) {
+            NotificationChecks.probeCheckinDelivery(
+                    intent.getAction(),
+                    intent.getComponent() == null ? null
+                            : intent.getComponent().getClassName(), 1);
             pendingResultData.build().finish();
             Slog.d(TAG, "scheduleBroadcastReceiver empty");
             return;
@@ -342,6 +346,9 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
             boolean push = PushReceiver.targetsMuse(intent) &&
                     "com.facebook.aura".equals(resolve.activityInfo.packageName);
             if (processRecord == null || processRecord.bActivityThread == null) {
+                NotificationChecks.probeCheckinDelivery(
+                        intent.getAction(),
+                        resolve.activityInfo.name, 2);
                 if (token) NotificationChecks.record(Event.token_missing,userId);
                 if (push) NotificationChecks.record(resolve.activityInfo.packageName.equals(resolve.activityInfo.processName)
                         ? Event.push_main_missing : Event.push_aux_missing,userId);
@@ -357,9 +364,15 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
             data.data = pendingResultData;
             try {
                 processRecord.bActivityThread.scheduleReceiver(data);
+                NotificationChecks.probeCheckinDelivery(
+                        intent.getAction(),
+                        resolve.activityInfo.name, 3);
                 if (token) NotificationChecks.process(Event.token_queued,userId,processRecord.diagnosticNumber);
                 if (push) NotificationChecks.process(Event.push_queued,userId,processRecord.diagnosticNumber);
             } catch (RemoteException failure) {
+                NotificationChecks.probeCheckinDelivery(
+                        intent.getAction(),
+                        resolve.activityInfo.name, 4);
                 if (push) NotificationChecks.process(Event.push_unavailable,userId,processRecord.diagnosticNumber);
                 throw failure;
             }

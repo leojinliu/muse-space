@@ -107,7 +107,9 @@ public final class GmsCheckinTrigger {
     // 1.4.6: prefix again, so 1.4.5 markers (written on
     // implicit sent while SecretCode failed 0/4) do not
     // block the fixed SecretCode retry.
-    private static final String MARKER_PREFIX = "checkin-trigger-v146-";
+    // 1.4.7: prefix again for the delivery-probe retry
+    // (1.4.6 secret sent 4/4, completion still zero).
+    private static final String MARKER_PREFIX = "checkin-trigger-v147-";
     private static final long ACTIVITY_MS = 6L * 60 * 60 * 1000;
     private static final long COOLDOWN_MS = 30L * 60 * 1000;
     private static final long FAIL_BACKOFF_MS = 10L * 60 * 1000;

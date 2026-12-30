@@ -42,6 +42,8 @@ public class ProxyBroadcastReceiver extends BroadcastReceiver {
             NotificationChecks.probeCheckinTrigger(checkin ? 6 : 8);
             // 1.3.93: precise category alongside the .92 counts.
             NotificationChecks.probeAlarmBroadcastFired(a, c);
+            // 1.4.7: secret carrier reached the proxy.
+            NotificationChecks.probeCheckinDelivery(a, c, 0);
         } catch (Throwable ignored) { }
         boolean push = NotificationChecks.isPush(record.mIntent.getAction()) ||
                 NotificationChecks.registrationBroadcast(record.mIntent.getAction());
