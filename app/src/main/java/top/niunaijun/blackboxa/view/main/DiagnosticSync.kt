@@ -53,13 +53,14 @@ internal object DiagnosticSync {
         return text.substring(0, end)
     }
 
-    private fun fitReport(text: String): String {
-        if (utf8Size(text) <= MAX_REPORT_BYTES) return text
+    private fun fitReport(text: String, reserveBytes: Int = 0): String {
+        val maxBytes = MAX_REPORT_BYTES - reserveBytes
+        if (utf8Size(text) <= maxBytes) return text
         val marker = "\n[diagnostics truncated to fit export limit" +
             "; lower-priority sections omitted]\n"
         val start = text.indexOf("\nPresence candidates")
         if (start < 0) {
-            return takeBytes(text, MAX_REPORT_BYTES - utf8Size(marker)) +
+            return takeBytes(text, maxBytes - utf8Size(marker)) +
                 marker
         }
         val sectionStart = start + 1
@@ -75,18 +76,20 @@ internal object DiagnosticSync {
             NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES + 1024)
         val prefix = text.substring(0, start)
         val suffix = text.substring(sectionEnd)
-        val budget = MAX_REPORT_BYTES - utf8Size(section) -
+        val budget = maxBytes - utf8Size(section) -
             2 * utf8Size(marker) - 2
-        val suffixReserve = minOf(utf8Size(suffix), 16000)
+        // The inventory has its own reservation; retain the report identity too.
+        val suffixReserve = minOf(utf8Size(suffix), 16000,
+            maxOf(0, budget - minOf(utf8Size(prefix), 1024)))
         val prefixTaken = takeBytes(prefix,
             maxOf(0, budget - suffixReserve))
         val suffixTaken = takeBytes(suffix,
             maxOf(0, budget - utf8Size(prefixTaken)))
         var fitted = prefixTaken + marker + section + "\n" +
             suffixTaken + marker
-        while (utf8Size(fitted) > MAX_REPORT_BYTES &&
+        while (utf8Size(fitted) > maxBytes &&
                 suffixTaken.isNotEmpty()) {
-            fitted = takeBytes(fitted, MAX_REPORT_BYTES)
+            fitted = takeBytes(fitted, maxBytes)
         }
         return fitted
     }
@@ -194,7 +197,10 @@ internal object DiagnosticSync {
         val share = runCatching { afterReset(ShareLaunch.diagnostics(ctx),time) }.getOrDefault("")
         val notifications = runCatching { afterReset(NotificationChecks.diagnostics(ctx),time) }.getOrDefault("Unavailable")
         val registration = runCatching { NotificationChecks.Registration.report(ctx,time) }.getOrDefault("Unavailable")
-        return fitReport("$TITLE · ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
+        // Fresh host metadata only, with a separate reservation so export fitting
+        // cannot discard the probe or consume the protected presence section.
+        val guestFiles = GuestFilesInventory.report()
+        val body = fitReport("$TITLE · ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
             "Android API ${android.os.Build.VERSION.SDK_INT} · UTC · $reason\n" +
             "Generated ${stamp(System.currentTimeMillis())}\n" +
             reset + "Destination ${destination(target(ctx))}\n" +
@@ -204,7 +210,9 @@ internal object DiagnosticSync {
             "Shortcuts · oldest first\nS icon · T attempt · elapsed from lookup · reset per process\n$shortcuts\n\n" +
             "Notifications · newest first\nP process · N request · labels reset on service restart\nSystem $enabled · Daemon setting $daemon\n" +
             "Host at export · background restricted $restricted · device idle $idle · power save mode $power · interactive $interactive · battery $battery · battery optimization exempt $exempt · data saver $data\n$notifications" +
-            if (share.isEmpty()) "" else "\n\nShare · oldest first · P process · A attempt\n$share")
+            (if (share.isEmpty()) "" else "\n\nShare · oldest first · P process · A attempt\n$share"),
+            utf8Size(guestFiles) + 2)
+        return body + "\n\n" + guestFiles
     }
 
     // The selected URI stays in no-backup storage. Neither URI nor credentials
