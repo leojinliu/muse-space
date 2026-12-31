@@ -1844,7 +1844,16 @@ public final class NotificationChecks {
             java.util.regex.Pattern.compile(
                     "(?m)^(?:method_scan(?: [^\\r\\n]*)? (?:sources=0*[1-9][0-9]*/[0-9]+|dex_parsed=0*[1-9][0-9]*)"
                     + "|caller_xref(?: [^\\r\\n]*)? hits=0*[1-9][0-9]*"
+                    + "|field_reads_6yp_v1 hits=0*[1-9][0-9]*"
                     + "|method_dump(?: [^\\r\\n]*)? found=0*[1-9][0-9]*)(?=[ \\t\\r\\n]|$)");
+
+    private static final java.util.regex.Pattern FIELD_READ_EVIDENCE =
+            java.util.regex.Pattern.compile(
+                    "(?m)^field_reads_6yp_v1 hits=0*[1-9][0-9]*(?=[ \\t\\r\\n]|$)");
+
+    private static boolean fieldReadsHaveEvidence(String report) {
+        return report != null && FIELD_READ_EVIDENCE.matcher(report).find();
+    }
 
     private static boolean presenceScanHasEvidence(String report) {
         return report != null && PRESENCE_SCAN_EVIDENCE.matcher(report).find();
@@ -1906,6 +1915,9 @@ public final class NotificationChecks {
                         // header/entry counts alone never constitute DEX evidence.
                         if (existing != null && presenceScanHasEvidence(existing)) {
                             if (!presenceScanHasEvidence(text)) return;
+                            // 1.7.0: unrelated method evidence must not erase
+                            // field readers after an empty/failed/deadline scan.
+                            if (fieldReadsHaveEvidence(existing) && !fieldReadsHaveEvidence(text)) return;
                             int existingCount =
                                     presenceCandidateCount(existing);
                             int newCount =
@@ -1949,6 +1961,12 @@ public final class NotificationChecks {
                             boolean lifecycleDumpUpgrade =
                                     text.contains("method_dump lifecycle_dispatch_v1")
                                     && !existing.contains("method_dump lifecycle_dispatch_v1");
+                            // New field probe upgrades legacy reports; positive
+                            // readers can also replace an earlier zero-hit probe.
+                            boolean fieldReadsUpgrade =
+                                    (text.contains("field_reads_6yp_v1")
+                                        && !existing.contains("field_reads_6yp_v1"))
+                                    || (fieldReadsHaveEvidence(text) && !fieldReadsHaveEvidence(existing));
                             // A report carrying method-scan
                             // results replaces one without,
                             // whatever the class counts: the
@@ -1971,7 +1989,8 @@ public final class NotificationChecks {
                                     || callerXrefUpgrade
                                     || engineCallerUpgrade
                                     || stateCallerUpgrade
-                                    || lifecycleDumpUpgrade;
+                                    || lifecycleDumpUpgrade
+                                    || fieldReadsUpgrade;
                             // A complete string scan is not
                             // replaced by a deadline-truncated
                             // one; a complete new scan replaces
@@ -1988,6 +2007,7 @@ public final class NotificationChecks {
                                     && !engineCallerUpgrade
                                     && !stateCallerUpgrade
                                     && !lifecycleDumpUpgrade
+                                    && !fieldReadsUpgrade
                                     && existing.contains("xref_scan")
                                     && text.contains("string_scan")
                                     && (!text.contains("class_describe")
@@ -2994,7 +3014,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.6.5 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.7.0 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);

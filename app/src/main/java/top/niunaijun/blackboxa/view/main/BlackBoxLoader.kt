@@ -750,8 +750,8 @@ class BlackBoxLoader {
             text.toByteArray(Charsets.UTF_8).size
         var reserve = 900 + utf8(methodSection)
         for (entry in entries) reserve += utf8(entry.name) + 1
-        // 1.6.0: seven section caps still total 56k within the shared 60k guard.
-        // method/string/package=4k each, xref=6k, dump/caller=9k each, describe=20k.
+        // 1.7.0: eight section caps total 59k within the shared 60k guard.
+        // method/string/package/fields=4k each, xref=6k, dump=9k, caller=8k, describe=20k.
         // Keep at most 14k of legacy reflection details; reserve names first.
         val detailBudget = maxOf(0, minOf(14000,
             NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES - reserve))
@@ -832,7 +832,7 @@ class BlackBoxLoader {
     // this exact class, and retain the full descriptor/access of each overload.
     private val engineDumpClass =
         "Lcom/facebook/aura/gateway/connection/ConnectionEngine;"
-    private val engineDumpNames = linkedSetOf("A06", "A02", "A09")
+    private val engineDumpNames = linkedSetOf("A05", "A06", "A02", "A09")
     // 1.6.5: discover full descriptors from DEX, never invoke these entries.
     private val managerDumpClass =
         "Lcom/facebook/aura/gateway/service/HatchGatewayServiceManager;"
@@ -862,6 +862,7 @@ class BlackBoxLoader {
     )
     // Separate from XrefCandidate: diagnostic callers must never enter tries.
     private class CallerXrefScan {
+        val fieldReads = FieldReadScan()
         val callers = LinkedHashMap<String, CallerXref>()
         val seen = HashSet<String>()
         var dropped = 0L
@@ -873,6 +874,56 @@ class BlackBoxLoader {
         val stateCallers = LinkedHashMap<String, CallerXref>()
         val stateSeen = HashSet<String>()
         var stateDropped = 0L
+    }
+
+    // 1.7.0: diagnostic field readers only, shared across DEX sources. Retain
+    // at most 60 distinct method signatures per field; later gateway readers
+    // can evict lower-priority readers even after a cap is reached. Dropped
+    // counts are sightings (including evictions), not unique-reader counts.
+    private class FieldReadScan {
+        val readers = Array(8) { LinkedHashMap<String, Int>() }
+        val dropped = LongArray(8)
+
+        fun record(field: Int, signature: String, priority: Int) {
+            val entries = readers[field]
+            if (entries.containsKey(signature)) return
+            if (entries.size >= 60) {
+                val victim = entries.entries.minByOrNull { it.value }
+                dropped[field]++
+                if (victim == null || victim.value >= priority) return
+                entries.remove(victim.key)
+            }
+            entries[signature] = priority
+        }
+    }
+
+    private fun describeFieldReads(scan: FieldReadScan, deadlineHit: Boolean): String {
+        val sb = StringBuilder("field_reads_6yp_v1 hits=")
+            .append(scan.readers.sumOf { it.size }).append(" dropped=").append(scan.dropped.sum())
+            .append(" deadline_hit=").append(if (deadlineHit) 1 else 0).append("\n")
+            .append("field_reads owner=").append(lifecycleStateClass)
+            .append(" type=Z opcode=iget-boolean cap_per_field=60 dropped=sightings\n")
+        for (field in 0..7) sb.append("field A0").append(field)
+            .append(" readers=").append(scan.readers[field].size)
+            .append(" dropped=").append(scan.dropped[field]).append("\n")
+        var bytes = sb.toString().toByteArray(Charsets.UTF_8).size
+        var omitted = 0
+        // Connection package, then the rest of gateway, then other readers.
+        // Round-robin fields within each tier so a noisy A00 cannot take all rows.
+        for (priority in 2 downTo 0) {
+            val ordered = scan.readers.map { entries ->
+                entries.filterValues { it == priority }.keys.sorted()
+            }
+            for (row in 0 until 60) for (field in 0..7) {
+                if (row >= ordered[field].size) continue
+                val line = "  read A0" + field + " " + ordered[field][row] + "\n"
+                val lb = line.toByteArray(Charsets.UTF_8).size
+                if (bytes + lb > 4000 - 128) { omitted++; continue }
+                sb.append(line); bytes += lb
+            }
+        }
+        sb.append("field_reads reader_lines_omitted=").append(omitted).append("\n")
+        return sb.toString()
     }
 
     private fun describeCallerXrefs(scan: CallerXrefScan, deadlineHit: Boolean): String {
@@ -892,9 +943,9 @@ class BlackBoxLoader {
             sb.append(line); bytes += lb
             return true
         }
-        addLine("target " + stateConstructorTarget + "\n", 6000)
-        addLine("target " + engineA0ATarget + "\n", 6000)
-        for (target in lifecycleEventClasses) addLine("target " + target + ".<init>\n", 6000)
+        addLine("target " + stateConstructorTarget + "\n", 5000)
+        addLine("target " + engineA0ATarget + "\n", 5000)
+        for (target in lifecycleEventClasses) addLine("target " + target + ".<init>\n", 5000)
         // State construction is the current clue; older callers follow, deduped.
         val ordered = LinkedHashMap(scan.stateCallers)
         for ((key, caller) in scan.engineCallers) {
@@ -916,13 +967,13 @@ class BlackBoxLoader {
                 caller.constructors.joinToString(",") +
                 " invokes=" + caller.invokes.size +
                 " invokes_dropped=" + caller.invokesDropped + "\n"
-            if (addLine(line, 6000)) shown[index] = caller
+            if (addLine(line, 5000)) shown[index] = caller
             else { callersOmitted++; invokesOmitted += caller.invokes.size }
         }
         for (row in 0 until 20) for ((index, caller) in shown) {
             if (row < caller.invokes.size && !addLine(
                     "  caller[" + index + "] invoke " + caller.invokes[row] + "\n",
-                    9000 - 128)) invokesOmitted++
+                    8000 - 128)) invokesOmitted++
         }
         sb.append("caller_xref callers_omitted=").append(callersOmitted)
             .append(" invoke_lines_omitted=").append(invokesOmitted).append("\n")
@@ -932,7 +983,8 @@ class BlackBoxLoader {
     private data class GatewayMethodDump(
         val access: Int,
         val invokes: List<String>,
-        val strings: List<String>
+        val strings: List<String>,
+        val invokesDropped: Int = 0
     )
 
     private fun describeGatewayMethods(
@@ -943,18 +995,19 @@ class BlackBoxLoader {
             val matches = dumps.keys.filter { it.startsWith(prefix) }.sorted()
             return if (matches.isEmpty()) listOf(prefix + "*)") else matches
         }
-        // Current entry chain first. Overloads share their selector's budget;
-        // a noisy A06 cannot spend A03/A02/manager bytes. Older dumps follow.
+        // Current state consumers first. Overloads share their selector's
+        // budget; A05/A06 cannot spend A03/A02/manager bytes. Older dumps follow.
         val priorityBudgets = LinkedHashMap<String, Int>()
         fun prioritize(clazz: String, name: String, budget: Int) {
             val matches = namedSignatures(clazz, name)
             for (signature in matches) priorityBudgets[signature] = budget / matches.size
         }
-        prioritize(engineDumpClass, "A06", 2400)
-        prioritize(gatewayDumpClass, "A03", 1800)
-        priorityBudgets[gatewayEngineTarget] = 900
-        prioritize(managerDumpClass, "A00", 1400)
-        val sb = StringBuilder("method_dump lifecycle_dispatch_v1 targets=4 found=")
+        prioritize(engineDumpClass, "A05", 1800)
+        prioritize(engineDumpClass, "A06", 1800)
+        prioritize(gatewayDumpClass, "A03", 1200)
+        priorityBudgets[gatewayEngineTarget] = 700
+        prioritize(managerDumpClass, "A00", 1000)
+        val sb = StringBuilder("method_dump lifecycle_dispatch_v1 targets=5 found=")
             .append(priorityBudgets.keys.count { dumps.containsKey(it) })
             .append(" deadline_hit=").append(if (deadlineHit) 1 else 0).append("\n")
             .append("method_dump gateway_entry_v1 class=").append(gatewayDumpClass)
@@ -983,7 +1036,7 @@ class BlackBoxLoader {
             val dump = dumps[signature]
             val header = "dump " + signature + if (dump == null) {
                 " missing\n"
-            } else " access=" + dump.access + "\n"
+            } else " access=" + dump.access + " invokes_dropped=" + dump.invokesDropped + "\n"
             val headerBytes = header.toByteArray(Charsets.UTF_8).size
             if (bytes + headerBytes > 9000 - 128) { omitted++; continue }
             sb.append(header)
@@ -1198,7 +1251,7 @@ class BlackBoxLoader {
     // stage survives an exception; nested table reads restore it on success.
     private enum class DexFailureStage {
         open, zip_list, no_dex_entry, dex_read, dex_header, string_table,
-        type_table, proto_table, method_table, class_defs, other
+        type_table, proto_table, field_table, method_table, class_defs, other
     }
     private enum class DexHeader { zip_pk, dex_magic, other, empty, unreadable }
     private class DexSourceMetadata {
@@ -1643,7 +1696,8 @@ class BlackBoxLoader {
                 .append(pOmitted).append("\n")
         }
         return Triple(sb.toString(),
-            describeCallerXrefs(callerXrefs, methodDeadlineHit) +
+            describeFieldReads(callerXrefs.fieldReads, methodDeadlineHit) +
+                describeCallerXrefs(callerXrefs, methodDeadlineHit) +
                 ssb.toString() + xsb.toString() + psb.toString() +
                 describeGatewayMethods(methodDumps, methodDeadlineHit),
             strongClasses)
@@ -1734,11 +1788,13 @@ class BlackBoxLoader {
         val (stringIdsSize, stringIdsOff) = table(56, 60, 4, DexFailureStage.string_table)
         val (typeIdsSize, typeIdsOff) = table(64, 68, 4, DexFailureStage.type_table)
         val (protoIdsSize, protoIdsOff) = table(72, 76, 12, DexFailureStage.proto_table)
+        val (fieldIdsSize, fieldIdsOff) = table(80, 84, 8, DexFailureStage.field_table)
         val (methodIdsSize, methodIdsOff) = table(88, 92, 8, DexFailureStage.method_table)
         val (classDefsSize, classDefsOff) = table(96, 100, 32, DexFailureStage.class_defs)
         val invalidStrings = java.util.BitSet()
         val invalidTypes = java.util.BitSet()
         val invalidProtos = java.util.BitSet()
+        val invalidFields = java.util.BitSet()
         val invalidMethods = java.util.BitSet()
         val invalidClasses = java.util.BitSet()
         val validProtos = java.util.BitSet()
@@ -1869,6 +1925,24 @@ class BlackBoxLoader {
         for (pi in 0 until protoIdsSize) {
             if (System.currentTimeMillis() >= deadline) return 0L to true
             readDexEntry(metadata, invalidProtos, pi.toInt()) { protoAt(pi) }
+        }
+        // Exact field references, local to this DEX. Same names on other owners
+        // or non-boolean fields never qualify, even with an iget-boolean opcode.
+        val stateFieldRefs = HashMap<Int, Int>()
+        for (fi in 0 until fieldIdsSize) {
+            if (System.currentTimeMillis() >= deadline) return 0L to true
+            metadata.stage = DexFailureStage.field_table
+            readDexEntry(metadata, invalidFields, fi.toInt()) {
+                val base = fieldIdsOff + (fi * 8).toInt()
+                val owner = typeAt(u16(base).toLong())
+                val type = typeAt(u16(base + 2).toLong())
+                val name = stringAt(u32(base + 4))
+                require(owner.startsWith("L") && type != "V" && name.isNotEmpty())
+                if (owner == lifecycleStateClass && type == "Z" &&
+                    name.length == 3 && name.startsWith("A0") && name[2] in '0'..'7') {
+                    stateFieldRefs[fi.toInt()] = name[2] - '0'
+                }
+            }
         }
         // Method IDs are local to each DEX. Only actual constructor invokes
         // count; new-instance/type references or same-named methods do not.
@@ -2093,7 +2167,7 @@ class BlackBoxLoader {
                     // and outside the targeted dump classes.
                     if (dataOff == 0 || (targetIdx.isEmpty() && !dumpClass &&
                             lifecycleConstructors.isEmpty() && engineA0ARefs.isEmpty() &&
-                            stateConstructorRefs.isEmpty())) return@classEntry
+                            stateConstructorRefs.isEmpty() && stateFieldRefs.isEmpty())) return@classEntry
                     require(dataOff >= 112 && dataOff < b.size)
                     var off = dataOff
                     val (staticFields, o1) = uleb(off); off = o1
@@ -2139,6 +2213,12 @@ class BlackBoxLoader {
                                 require(insnsSize <= (b.size.toLong() - p) / 2)
                                 val end = p + (insnsSize * 2).toInt()
                                 val methodInvokes = ArrayList<String>()
+                                var methodInvokesDropped = 0
+                                // A05/A06 need all invoke owners (including java/kotlin).
+                                val allDumpInvokes = dumpSignature != null &&
+                                    (dumpSignature.startsWith(engineDumpClass + ".A05(") ||
+                                        dumpSignature.startsWith(engineDumpClass + ".A06("))
+                                var fieldsRead = 0
                                 val methodStrings = LinkedHashSet<String>()
                                 val pendingTargets = ArrayList<String>()
                                 val pendingConstructors = LinkedHashSet<String>()
@@ -2154,6 +2234,8 @@ class BlackBoxLoader {
                                 val stateInvokeSeen = HashSet<Long>()
                                 var stateInvokesDropped = 0
                                 while (p + 2 <= end) {
+                                    if ((p - code - 16) % 4096 == 0 &&
+                                        System.currentTimeMillis() >= deadline) return i to true
                                     val unit = (b[p].toInt() and 0xff) or
                                         ((b[p + 1].toInt() and 0xff) shl 8)
                                     val op = unit and 0xff
@@ -2175,6 +2257,14 @@ class BlackBoxLoader {
                                         continue
                                     }
                                     require(opcodeLen(op) * 2 <= end - p)
+                                    if (op == 0x55) { // iget-boolean, format 22c (field@BBBB)
+                                        val fieldIdx = u16(p + 2)
+                                        if (fieldIdx.toLong() !in 0 until fieldIdsSize) {
+                                            metadata.skippedEntries++
+                                        } else stateFieldRefs[fieldIdx]?.let { field ->
+                                            fieldsRead = fieldsRead or (1 shl field)
+                                        }
+                                    }
                                     if ((op in 0x6e..0x72 ||
                                             op in 0x74..0x78 ||
                                             op == 0xfa || op == 0xfb) &&
@@ -2222,16 +2312,18 @@ class BlackBoxLoader {
                                                     if (callerInvokes.size < 20) callerInvokes.add(invoke)
                                                     else callerInvokesDropped++
                                                 }
+                                            }
+                                            if (allDumpInvokes || (!rClass.startsWith("Ljava/") &&
+                                                    !rClass.startsWith("Lkotlin/"))) {
                                                 if (methodInvokes.size < 60) {
                                                     // Full descriptors for targeted dumps; legacy xrefs
                                                     // keep their existing class/name-only detail.
                                                     methodInvokes.add(rClass + "." +
                                                         if (dumpSignature != null) methodSignature(refIdx) else rName)
-                                                } else if (!methodInvokes
-                                                        .contains(
-                                                            "invoke_truncated")) {
-                                                    methodInvokes.add(
-                                                        "invoke_truncated")
+                                                } else {
+                                                    methodInvokesDropped++
+                                                    if (!methodInvokes.contains("invoke_truncated"))
+                                                        methodInvokes.add("invoke_truncated")
                                                 }
                                             }
                                         }
@@ -2268,7 +2360,19 @@ class BlackBoxLoader {
                                 }
                                 if (dumpSignature != null && !methodDumps.containsKey(dumpSignature)) {
                                     methodDumps[dumpSignature] = GatewayMethodDump(
-                                        access.toInt(), methodInvokes.toList(), methodStrings.toList())
+                                        access.toInt(), methodInvokes.toList(), methodStrings.toList(),
+                                        methodInvokesDropped)
+                                }
+                                if (fieldsRead != 0 && !classDesc.startsWith("Ltop/niunaijun/")) {
+                                    val signature = classDesc + "." + methodSignature(methodIdx)
+                                    val priority = when {
+                                        classDesc.startsWith("Lcom/facebook/aura/gateway/connection/") -> 2
+                                        classDesc.startsWith("Lcom/facebook/aura/gateway/") -> 1
+                                        else -> 0
+                                    }
+                                    for (field in 0..7) if (fieldsRead and (1 shl field) != 0) {
+                                        callerXrefs.fieldReads.record(field, signature, priority)
+                                    }
                                 }
                                 if (callsStateConstructor) {
                                     val classDesc = typeAt(classIdx)

@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 559' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.6.9"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 560' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.7.0"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.6.9'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.7.0'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -598,7 +598,7 @@ assert 'CC_TRIGGER_SENT=30' in checks
 assert 'cum checkin trigger sent/fail/skip' in checks
 trigger = (base / 'core/system/notification/GmsCheckinTrigger.java').read_text()
 assert 'android.server.checkin.CHECKIN' in trigger
-assert 'checkin-trigger-v169-' in trigger
+assert 'checkin-trigger-v170-' in trigger
 assert 'probeCheckinTriggerResult(0)' in trigger
 loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
 assert 'GmsCheckinTrigger.runOnceAsync()' in loader
@@ -667,7 +667,7 @@ assert 'getComponentInventory(pkg, userId)' in inventory
 assert 'parcel_too_large binder_alive' in inventory
 assert 'probeInventoryParcelTooLarge' in checks
 assert 'CC_COUNT=102' in checks
-assert 'checkin-trigger-v169-' in trigger
+assert 'checkin-trigger-v170-' in trigger
 assert 'COOLDOWN_MS = 30L' in trigger and 'ACTIVITY_MS = 6L' in trigger
 assert 'svcCheckinActivityCount' in trigger and 'svcCheckinActivityCount' in checks
 assert 'probeTriggerSkipReason(true)' in trigger
@@ -713,7 +713,7 @@ print('1.4.4 shadow explicit proxy component check passed')
 assert '".stub_receiver"' in trigger
 assert 'catch (SecurityException e)' in trigger
 assert 'probeSecretCodeFailReason(failReason)' in trigger
-assert 'checkin-trigger-v169-' in trigger
+assert 'checkin-trigger-v170-' in trigger
 assert 'CC_SECRET_FAIL_SECURITY=76' in checks
 assert 'cum secret_code fail reason' in checks
 print('1.4.6 secret carrier + fail reason source checks passed')
@@ -724,7 +724,7 @@ assert 'probeCheckinDelivery' in checks
 assert 'CC_SECRET_CARRIER=78' in checks
 assert 'CC_IMPLICIT_DAEMON_QUEUED=88' in checks
 assert 'cum secret delivery carrier' in checks
-assert 'checkin-trigger-v169-' in trigger
+assert 'checkin-trigger-v170-' in trigger
 proxy_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/proxy/ProxyBroadcastReceiver.java').read_text()
 assert 'probeCheckinDelivery(a, c, 0)' in proxy_src
 ams_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/am/BActivityManagerService.java').read_text()
@@ -750,7 +750,7 @@ assert 'CC_PRESENCE_FAIL_CNF=95' in checks
 assert 'cum presence fail reason' in checks
 assert 'scanPresenceCandidates' in loader_src
 assert 'tryPresenceOn' in loader_src
-assert 'checkin-trigger-v169-' in trigger
+assert 'checkin-trigger-v170-' in trigger
 print('1.4.8 presence flexible reflection source checks passed')
 
 # 1.4.9: presence candidate names recorded to diagnostics
@@ -956,13 +956,13 @@ assert '|| methodDumpUpgrade' in method_upgrade
 assert '&& !methodDumpUpgrade' in string_guard
 assert '&& !methodUpgrade' in retention
 
-# All seven section caps include omission tails; the candidate producer and
+# All eight section caps include omission tails; the candidate producer and
 # storage/export guards share 60k UTF-8 bytes, preserved whole by the 80 KiB fit.
 for fragment in ('sectionBytes + lineBytes > 4000 - 64', 'sBytes + lineBytes > 4000 - 64',
                  'xBytes + lineBytes > 6000 - 64', 'xBytes + iBytes > 6000 - 64',
                  'pBytes + lb > 4000 - 64'):
     assert fragment in loader_src, fragment
-assert 4000 + 4000 + 6000 + 4000 + 9000 + 9000 + 20000 == 56000
+assert 4000 + 4000 + 6000 + 4000 + 9000 + 8000 + 20000 + 4000 == 59000
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES - reserve' in loader_src
 assert 'candidate names omitted=' in loader_src
@@ -1026,10 +1026,10 @@ caller_output = loader_src.split('private fun describeCallerXrefs(', 1)[1].split
 for fragment in (caller_marker, '" dropped="', '" deadline_hit="',
                  '" access="', '" constructors="', '" invokes_dropped="',
                  'line.toByteArray(Charsets.UTF_8).size', 'bytes + lb > cap',
-                 'addLine(line, 6000)', '9000 - 128', 'for (row in 0 until 20)',
+                 'addLine(line, 5000)', '8000 - 128', 'for (row in 0 until 20)',
                  'caller_xref callers_omitted=', 'invoke_lines_omitted='):
     assert fragment in caller_output, fragment
-assert caller_output.index('addLine(line, 6000)') < caller_output.index('for (row in 0 until 20)')
+assert caller_output.index('addLine(line, 5000)') < caller_output.index('for (row in 0 until 20)')
 for operation in ('.invoke(', '.newInstance(', '.get(null)', 'Class.forName(', '.isAccessible ='):
     assert operation not in caller_output + caller_collection + describe, operation
 
@@ -1044,7 +1044,7 @@ assert describe.index('clazz.declaredConstructors') < describe.index('clazz.decl
 # Engine A02/A09 are exact-class/name selectors; report all found overloads
 # with full descriptors/access and the same filtered const-string path.
 assert '"Lcom/facebook/aura/gateway/connection/ConnectionEngine;"' in gateway
-assert 'engineDumpNames = linkedSetOf("A06", "A02", "A09")' in gateway
+assert 'engineDumpNames = linkedSetOf("A05", "A06", "A02", "A09")' in gateway
 for fragment in ('clazz == engineDumpClass', 'name in engineDumpNames',
                  'clazz + "." + methodSignature(methodIdx)'):
     assert fragment in matcher, fragment
@@ -1062,8 +1062,8 @@ assert f'!existing.contains("{caller_marker}")' in caller_upgrade
 assert '|| callerXrefUpgrade' in method_upgrade
 assert '&& !callerXrefUpgrade' in string_guard
 assert 'checkin-trigger-v158-' not in trigger
-assert 'checkin-trigger-v169-' in trigger
-assert 'Presence candidates (1.6.5 budgeted;' in checks
+assert 'checkin-trigger-v170-' in trigger
+assert 'Presence candidates (1.7.0 budgeted;' in checks
 print('1.5.9 constructor callers, engine dumps, describe priorities + retention source checks passed')
 
 
@@ -1125,7 +1125,7 @@ for operation in ('xrefCandidates', 'strongClasses', 'tryPresenceOn', 'tryXrefMe
     assert operation not in engine_collection, operation
 
 # Independent discovery caps; engine callers follow state callers (1.6.4),
-# before event callers, deduped in the unchanged 9k caller section.
+# before event callers, deduped in the 8k caller section.
 for fragment in (engine_marker, 'scan.engineCallers.size', 'scan.engineDropped',
                  'addLine("target " + engineA0ATarget', 'for ((key, caller) in scan.engineCallers)',
                  'if (!ordered.containsKey(key)) ordered[key] = caller',
@@ -1151,8 +1151,8 @@ assert f'!existing.contains("{engine_marker}")' in engine_upgrade
 assert '|| engineCallerUpgrade' in method_upgrade
 assert '&& !engineCallerUpgrade' in string_guard
 assert 'checkin-trigger-v159-' not in trigger
-assert 'checkin-trigger-v169-' in trigger
-assert 'Presence candidates (1.6.5 budgeted;' in checks
+assert 'checkin-trigger-v170-' in trigger
+assert 'Presence candidates (1.7.0 budgeted;' in checks
 print('1.6.0 state metadata/clinit, exact A0A dump/callers, bounded priorities + retention source checks passed')
 
 # 1.6.1: DEX evidence takes precedence over every marker/count upgrade. Empty
@@ -1212,7 +1212,7 @@ assert 3200 + 2 * 80 + 512 + 64 < 4000  # paired rows + omission tails + header 
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
 assert 'checkin-trigger-v160-' not in trigger
-assert 'checkin-trigger-v169-' in trigger
+assert 'checkin-trigger-v170-' in trigger
 print('1.6.1 evidence-first retention, capped category-only source failures + export budgets passed')
 
 # 1.6.2: metadata-only diagnostics localize the first failure for every attempted
@@ -1223,7 +1223,7 @@ metadata = loader_src.split('private class DexSourceMetadata {', 1)[1].split(
 stages = loader_src.split('private enum class DexFailureStage {', 1)[1].split('}', 1)[0]
 assert {s.strip() for s in stages.split(',')} == {
     'open', 'zip_list', 'no_dex_entry', 'dex_read', 'dex_header', 'string_table',
-    'type_table', 'proto_table', 'method_table', 'class_defs', 'other'}
+    'type_table', 'proto_table', 'field_table', 'method_table', 'class_defs', 'other'}
 headers = loader_src.split('private enum class DexHeader {', 1)[1].split('}', 1)[0]
 assert {s.strip() for s in headers.split(',')} == {'zip_pk', 'dex_magic', 'other', 'empty', 'unreadable'}
 for field in ('size=', 'header=', 'zip_entries=', 'classes_dex=', 'dex_entries=',
@@ -1285,8 +1285,8 @@ assert re.search(r'atDexStage\(metadata, DexFailureStage.method_table\) \{\s+gat
 for operation in ('.invoke(', '.get(null)', '.newInstance(', 'Class.forName(', '.isAccessible ='):
     assert operation not in scan + metadata + probes + stage_scope + parser, operation
 assert 'checkin-trigger-v161-' not in trigger
-assert 'checkin-trigger-v169-' in trigger
-assert 'Presence candidates (1.6.5 budgeted;' in checks
+assert 'checkin-trigger-v170-' in trigger
+assert 'Presence candidates (1.7.0 budgeted;' in checks
 print('1.6.2 category-only source metadata, ZIP inventory, nested failure stages + shared byte cap passed')
 
 
@@ -1324,7 +1324,7 @@ for fragment in ('off <= b.size - 2', 'off <= b.size - 4',
                  'require(opcodeLen(op) * 2 <= end - p)'):
     assert fragment in parser, fragment
 for size, off, width, stage in ((56,60,4,'string_table'), (64,68,4,'type_table'),
-                              (72,76,12,'proto_table'), (88,92,8,'method_table'),
+                              (72,76,12,'proto_table'), (80,84,8,'field_table'), (88,92,8,'method_table'),
                               (96,100,32,'class_defs')):
     table = f'table({size}, {off}, {width}, DexFailureStage.{stage})'
     assert parser.index(table) < parser.index('val invalidStrings =')
@@ -1351,9 +1351,9 @@ assert 'break' not in zip_loop.split('catch (t: Exception)', 1)[1]
 # Guard the candidate validator itself: release filename, badging, actual
 # BuildConfig and marker must all move together on the next release as well.
 candidate = (root / 'tests/check_candidate.py').read_text()
-for fragment in ('MuseSpace-1.6.9-UNSIGNED.apk', "versionCode='559' versionName='1.6.9'",
-                 "('VERSION_CODE','559')", "('VERSION_NAME','\"1.6.9\"')",
-                 'checkin-trigger-v169-', 'skipped_entries='):
+for fragment in ('MuseSpace-1.7.0-UNSIGNED.apk', "versionCode='560' versionName='1.7.0'",
+                 "('VERSION_CODE','560')", "('VERSION_NAME','\"1.7.0\"')",
+                 'checkin-trigger-v170-', 'skipped_entries='):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v162-' not in trigger + candidate
 # No new report section/budget: the extra count stays inside the method header.
@@ -1372,7 +1372,7 @@ assert 'private val stateConstructorTarget = lifecycleStateClass + "." + stateCo
 for fragment in ('val stateConstructorRefs = HashSet<Long>()',
                  'name == "<init>" && typeAt(classIdx) == lifecycleStateClass &&',
                  'methodSignature(i) == stateConstructorSignature', 'stateConstructorRefs.add(i)',
-                 'stateConstructorRefs.isEmpty())) return@classEntry',
+                 'stateConstructorRefs.isEmpty() && stateFieldRefs.isEmpty())) return@classEntry',
                  'val stateCallers = LinkedHashMap<String, CallerXref>()',
                  'val stateSeen = HashSet<String>()', 'var stateDropped = 0L'):
     assert fragment in parser + gateway, fragment
@@ -1414,7 +1414,7 @@ assert caller_output.index('stateConstructorTarget') < caller_output.index('engi
 assert caller_output.index('LinkedHashMap(scan.stateCallers)') < caller_output.index('for ((key, caller) in scan.engineCallers)')
 assert caller_output.count('if (!ordered.containsKey(key)) ordered[key] = caller') == 2
 assert '" access=" + caller.access' in caller_output
-assert '9000 - 128' in caller_output and 'for (row in 0 until 20)' in caller_output
+assert '8000 - 128' in caller_output and 'for (row in 0 until 20)' in caller_output
 
 # Manager metadata leads, with a small helper share. Every field/method still
 # reports staticness; loadClass/metadata inspection cannot initialize guests.
@@ -1440,8 +1440,8 @@ assert retention.index('if (!presenceScanHasEvidence(text)) return;') < retentio
 for fragment in (state_marker, '<init>(ZZZZZZZZ)V', manager, 'X.1bO'):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v163-' not in trigger + candidate
-assert 'checkin-trigger-v169-' in trigger
-assert 'Presence candidates (1.6.5 budgeted;' in checks
+assert 'checkin-trigger-v170-' in trigger
+assert 'Presence candidates (1.7.0 budgeted;' in checks
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
 print('1.6.4 state constructor callers, manager/helper metadata, retention upgrade + bounded export passed')
@@ -1485,10 +1485,11 @@ for operation in ('tryPresenceOn', 'tryXrefMethod', 'strongClasses.add', '.invok
 
 # Each current selector gets a bounded share, divided across overloads. Exact
 # canonical keys keep declaring classes and return types in every dump header.
-priorities = ('prioritize(engineDumpClass, "A06", 2400)',
-              'prioritize(gatewayDumpClass, "A03", 1800)',
-              'priorityBudgets[gatewayEngineTarget] = 900',
-              'prioritize(managerDumpClass, "A00", 1400)')
+priorities = ('prioritize(engineDumpClass, "A05", 1800)',
+              'prioritize(engineDumpClass, "A06", 1800)',
+              'prioritize(gatewayDumpClass, "A03", 1200)',
+              'priorityBudgets[gatewayEngineTarget] = 700',
+              'prioritize(managerDumpClass, "A00", 1000)')
 assert [gateway.index(x) for x in priorities] == sorted(gateway.index(x) for x in priorities)
 for fragment in (lifecycle_dump_marker, 'dumps.keys.filter { it.startsWith(prefix) }.sorted()',
                  'listOf(prefix + "*)") else matches',
@@ -1502,7 +1503,7 @@ for fragment in (lifecycle_dump_marker, 'dumps.keys.filter { it.startsWith(prefi
 assert gateway.index(priorities[-1]) < gateway.index('signatures.add(engineA0ATarget)')
 priority_output = gateway.split('if (signature in priorityBudgets)', 1)[1].split('} else for', 1)[0]
 assert priority_output.index('for (invoke in dump.invokes)') < priority_output.index('for (value in dump.strings)')
-assert 2400 + 1800 + 900 + 1400 == 6500 < 9000 - 128
+assert 1800 + 1800 + 1200 + 700 + 1000 == 6500 < 9000 - 128
 assert 'bytes + headerBytes > 9000 - 128' in gateway
 assert 'bytes + lb > 9000 - 128' in gateway
 assert 'dump lines omitted=' in gateway and 'method_dump lines omitted=' in gateway
@@ -1529,15 +1530,15 @@ for fragment in (lifecycle_dump_marker, 'b"A06"', 'b"A03"', 'b"A00"', 'X.6Z7', '
                  'Lcom/facebook/aura/gateway/service/HatchGatewayServiceManager;'):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v164-' not in trigger + candidate
-assert 'checkin-trigger-v169-' in trigger
-assert 'Presence candidates (1.6.5 budgeted;' in checks
+assert 'checkin-trigger-v170-' in trigger
+assert 'Presence candidates (1.7.0 budgeted;' in checks
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
-assert 4000 + 4000 + 6000 + 4000 + 9000 + 9000 + 20000 == 56000 < 60000
+assert 4000 + 4000 + 6000 + 4000 + 9000 + 8000 + 20000 + 4000 == 59000 < 60000
 assert 60000 + 1024 + 2 * 128 < 80 * 1024
 print('1.6.5 full lifecycle dispatch/entry dumps, brief helpers, retention upgrade + bounded export passed')
 
-# 1.6.9: exact lifecycle access/dispatch, on the existing bounded guest-main worker.
+# 1.7.0: exact lifecycle access/dispatch, on the existing bounded guest-main worker.
 probe = loader_src.split('private fun startMuseLifecycleProbe(', 1)[1].split(
     '// 1.4.7: restore the pre-1.3.28 presence mark', 1)[0]
 start_probe, sample_probe = probe.split('private fun sampleMuseLifecycleState(', 1)
@@ -1671,7 +1672,77 @@ for fragment in ('musespace-lifecycle-probe', 'muse-lifecycle-state-v1',
                  'lifecycle_dispatch_v1 global ok/skipped_off=',
                  'cnf/no_method/null_engine/access/invoke/other=', 'b"0ve"', 'b"A02"'):
     assert fragment in candidate, fragment
-assert 'checkin-trigger-v169-' in trigger + candidate
-assert all(old not in trigger + candidate for old in ('checkin-trigger-v165-', 'checkin-trigger-v166-', 'checkin-trigger-v167-', 'checkin-trigger-v168-'))
+assert 'checkin-trigger-v170-' in trigger + candidate
+assert all(old not in trigger + candidate for old in ('checkin-trigger-v165-', 'checkin-trigger-v166-', 'checkin-trigger-v167-', 'checkin-trigger-v168-', 'checkin-trigger-v169-'))
 assert 'private var mPresenceEnable by AppSharedPreferenceDelegate(App.getContext(), true)' in loader_src
-print('1.6.9 lifecycle dispatch, toggle/process/cadence guards, cumulative diagnostics and export source checks passed')
+print('1.7.0 lifecycle dispatch, toggle/process/cadence guards, cumulative diagnostics and export source checks passed')
+
+# 1.7.0: field-reader probe uses the same DEX walk/deadline and never adds
+# reflection/dispatch candidates. Match field owner, boolean type and A00..A07
+# before accepting only the iget-boolean opcode at an instruction boundary.
+field_refs = parser.split('val stateFieldRefs =', 1)[1].split(
+    '// Method IDs are local', 1)[0]
+for fragment in ('0 until fieldIdsSize', 'System.currentTimeMillis() >= deadline',
+                 'DexFailureStage.field_table', 'readDexEntry(metadata, invalidFields, fi.toInt())',
+                 'fieldIdsOff + (fi * 8).toInt()', 'typeAt(u16(base).toLong())',
+                 'typeAt(u16(base + 2).toLong())', 'stringAt(u32(base + 4))',
+                 'owner == lifecycleStateClass && type == "Z"',
+                 'name.length == 3 && name.startsWith("A0")', "name[2] in '0'..'7'",
+                 "stateFieldRefs[fi.toInt()] = name[2] - '0'"):
+    assert fragment in field_refs, fragment
+assert 'stateFieldRefs.isEmpty()' in skip_class
+field_opcode = parser.split('if (op == 0x55)', 1)[1].split('if ((op in 0x6e', 1)[0]
+for fragment in ('u16(p + 2)', 'fieldIdx.toLong() !in 0 until fieldIdsSize',
+                 'stateFieldRefs[fieldIdx]', 'fieldsRead = fieldsRead or (1 shl field)'):
+    assert fragment in field_opcode, fragment
+assert parser.index('p += payloadBytes.toInt()') < parser.index('if (op == 0x55)')
+assert parser.index('require(opcodeLen(op) * 2 <= end - p)') < parser.index('if (op == 0x55)')
+field_collection = parser.split('if (fieldsRead != 0', 1)[1].split('if (callsStateConstructor)', 1)[0]
+for fragment in ('!classDesc.startsWith("Ltop/niunaijun/")',
+                 'classDesc + "." + methodSignature(methodIdx)',
+                 '"Lcom/facebook/aura/gateway/connection/") -> 2',
+                 '"Lcom/facebook/aura/gateway/") -> 1', 'else -> 0',
+                 'for (field in 0..7)', 'callerXrefs.fieldReads.record(field, signature, priority)'):
+    assert fragment in field_collection, fragment
+field_scan = loader_src.split('private class FieldReadScan {', 1)[1].split(
+    'private fun describeCallerXrefs(', 1)[0]
+for fragment in ('Array(8) { LinkedHashMap<String, Int>() }', 'LongArray(8)',
+                 'if (entries.containsKey(signature)) return', 'entries.size >= 60',
+                 'minByOrNull { it.value }', 'victim.value >= priority',
+                 'entries.remove(victim.key)', 'dropped[field]++',
+                 'field_reads_6yp_v1 hits=', 'field_reads owner=', 'type=Z opcode=iget-boolean',
+                 'for (priority in 2 downTo 0)', 'filterValues { it == priority }.keys.sorted()',
+                 'for (row in 0 until 60) for (field in 0..7)',
+                 'bytes + lb > 4000 - 128', 'field_reads reader_lines_omitted='):
+    assert fragment in field_scan, fragment
+assert 'val fieldReads = FieldReadScan()' in loader_src
+assert scan.index('describeFieldReads(callerXrefs.fieldReads, methodDeadlineHit)') < scan.index(
+    'describeCallerXrefs(callerXrefs, methodDeadlineHit)')
+for operation in ('.invoke(', '.newInstance(', '.get(null)', 'Class.forName(',
+                  '.isAccessible =', 'xrefCandidates', 'strongClasses', 'tryPresenceOn', 'tryXrefMethod'):
+    assert operation not in field_refs + field_scan + field_collection, operation
+assert 'field_reads_6yp_v1 hits=' in evidence
+field_upgrade = retention.split('boolean fieldReadsUpgrade =', 1)[1].split(';', 1)[0]
+assert 'text.contains("field_reads_6yp_v1")' in field_upgrade
+assert '!existing.contains("field_reads_6yp_v1")' in field_upgrade
+assert 'fieldReadsHaveEvidence(text) && !fieldReadsHaveEvidence(existing)' in field_upgrade
+assert '|| fieldReadsUpgrade' in method_upgrade and '&& !fieldReadsUpgrade' in string_guard
+assert retention.index('fieldReadsHaveEvidence(existing) && !fieldReadsHaveEvidence(text)') < retention.index(
+    'boolean fieldReadsUpgrade =')
+
+# A05/A06 include Java/Kotlin invoke owners with exact prototypes; other
+# diagnostic callers retain their existing filters. Collection and output caps
+# both expose omissions. No guest calls are added to obtain this information.
+all_invokes = parser.split('val allDumpInvokes =', 1)[1].split('var fieldsRead =', 1)[0]
+for name in ('A05', 'A06'):
+    assert f'dumpSignature.startsWith(engineDumpClass + ".{name}(")' in all_invokes
+assert 'if (allDumpInvokes || (!rClass.startsWith("Ljava/") &&' in invokes
+assert 'methodInvokesDropped++' in invokes
+assert 'methodInvokesDropped)' in parser
+assert '" invokes_dropped=" + dump.invokesDropped' in gateway
+for marker in ('field_reads_6yp_v1', 'reader_lines_omitted=', 'b"A05"', 'b"A06"'):
+    assert marker in candidate, marker
+for path in root.rglob('*.kt'):
+    assert '.'.join(('X', '6yp')) not in path.read_text(), path
+assert 4000 + 4000 + 6000 + 4000 + 9000 + 8000 + 20000 + 4000 == 59000 < 60000
+print('1.7.0 exact boolean readers, priority caps, A05/A06 invokes, retention and export source checks passed')
