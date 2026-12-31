@@ -181,7 +181,9 @@ class BlackBoxLoader {
             eventConstructor.isAccessible = true
             val engine = getEngine.invoke(null, sample.conn) ?: return 2 // null_engine
             val flags = Array<Any>(8) { index -> (sample.pattern and (1 shl (7 - index))) != 0 }
-            flags[1] = false // Only A01 changes; never mutate the guest's sampled object.
+            // 1.6.9: A00 is visible/active; preserve A02..A07 and the sampled object.
+            flags[0] = true
+            flags[1] = false
             val state = stateConstructor.newInstance(*flags)
             val event = eventConstructor.newInstance(state)
             dispatch.invoke(null, engine, event)
