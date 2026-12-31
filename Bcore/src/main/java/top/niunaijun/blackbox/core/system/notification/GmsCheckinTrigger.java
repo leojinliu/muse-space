@@ -114,7 +114,7 @@ public final class GmsCheckinTrigger {
     // instead of sitting out a 1.4.8 cooldown.
     // 1.5.0: prefix again so the budgeted-candidate /
     // fitted-export build re-runs it after upgrade.
-    private static final String MARKER_PREFIX = "checkin-trigger-v182-";
+    private static final String MARKER_PREFIX = "checkin-trigger-v183-";
     private static final long ACTIVITY_MS = 6L * 60 * 60 * 1000;
     private static final long COOLDOWN_MS = 30L * 60 * 1000;
     private static final long FAIL_BACKOFF_MS = 10L * 60 * 1000;

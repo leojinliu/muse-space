@@ -44,7 +44,7 @@ import top.niunaijun.blackbox.core.env.BEnvironment
 
 private object NotificationChecks { const val PRESENCE_CANDIDATE_MAX_BYTES = 60000 }
 object GuestFilesTests {
-    private const val MAX_REPORT_BYTES = 96 * 1024
+    private const val MAX_REPORT_BYTES = 112 * 1024
     FITTER
     @JvmStatic fun main(args: Array<String>) {
         val root = File(args[0], "blackbox")
@@ -137,7 +137,7 @@ object GuestFilesTests {
         check(Regex("entries=128").containsMatchIn(capped))
 
         // Export truncation reserves the complete inventory and protected presence section.
-        val presence = "Presence candidates (1.8.2 budgeted; fixture)\n" + "p".repeat(60000)
+        val presence = "Presence candidates (1.8.3 budgeted; fixture)\n" + "p".repeat(60000)
         val text = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence +
             "\nMuse source\n" + "界".repeat(40000)
         val fitted = fitReport(text, utf8Size(capped) + 2) + "\n\n" + capped
@@ -153,7 +153,7 @@ object GuestFilesTests {
         val absent = File(args[0], "absent")
         check(GuestFilesInventory.collect(absent, ::dir).contains("status=unavailable"))
         check(!absent.exists())
-        println("PASS 1.8.2 actual Kotlin guest inventory: metadata, profiles, privacy, caches, symlinks, budgets, ages, read-only and export retention")
+        println("PASS 1.8.3 actual Kotlin guest inventory: metadata, profiles, privacy, caches, symlinks, budgets, ages, read-only and export retention")
     }
 }
 '''.replace('    FITTER', fitter)
@@ -181,3 +181,6 @@ object BEnvironment {
     run(work, main, compiler, stdlib, annotations, stub, fitter)
     from offline_poll import run as run_poll
     run_poll(work, main, compiler, stdlib, annotations, stub, fitter)
+
+    from checkin_probe import run as run_checkin
+    run_checkin(work, main, compiler, stdlib, annotations, stub, fitter)

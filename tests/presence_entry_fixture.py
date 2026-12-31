@@ -205,6 +205,67 @@ def routing_and_presence_fixture():
     return build_dex(methods, fields, literals, bodies)
 
 
+def notification_v183_fixture():
+    post = 'Lcom/facebook/aura/notifications/MessagePoster;'
+    route = 'Lcom/facebook/aura/DeepLinkActivity;'
+    intent, string = 'Landroid/content/Intent;', 'Ljava/lang/String;'
+    notification = 'Landroid/app/Notification;'
+    builder = 'Landroid/app/Notification$Builder;'
+    channel = 'Landroid/app/NotificationChannel;'
+    lease = 'LX/6fe;'
+    methods = [
+        (post, 'post', 'V', ()),                                  # 0
+        (route, 'onNewIntent', 'V', (intent,)),                     # 1
+        ('LX/LeaseCaller;', 'late', 'V', ()),                      # 2
+        ('LX/LeaseCaller;', 'wrongOwner', 'V', ()),                # 3
+        ('LX/LeaseCaller;', 'typeOnly', 'V', ()),                  # 4
+        (builder, 'build', notification, ()),                     # 5
+        (builder, 'setCategory', builder, (string,)),              # 6
+        ('Landroid/app/NotificationManager;', 'notify', 'V', ('I', notification)), # 7
+        (channel, '<init>', 'V', (string, 'Ljava/lang/CharSequence;', 'I')), # 8
+        ('Landroid/app/PendingIntent;', 'getActivity', 'Landroid/app/PendingIntent;',
+         ('Landroid/content/Context;', 'I', intent, 'I')),          # 9
+        (intent, 'putExtra', intent, (string, string)),            # 10
+        (intent, 'getData', 'Landroid/net/Uri;', ()),               # 11
+        ('Landroid/net/Uri;', 'parse', 'Landroid/net/Uri;', (string,)), # 12
+        (lease, 'A00', 'V', ()), (lease, 'A01', 'V', ()),          # 13,14
+        (lease, 'A02', 'Z', ()), (lease, 'release', 'V', ()),      # 15,16
+        ('LX/6feLookalike;', 'A00', 'V', ()),                      # 17
+        ('Lcom/facebook/aura/gateway/surface/SurfaceRegistry;', 'registerSurface', 'V', ()), #18
+        ('Ljava/lang/String;', 'valueOf', string, ('I',)),         #19
+        (lease, 'A03', 'V', ()),                                 #20
+        ('LX/LeaseCaller;', 'releaseOnly', 'V', ()),               #21
+        ('Ltop/niunaijun/Host;', 'post', 'V', ()),                 #22
+        (post, 'wrongRegister', 'V', ()),                         #23
+        (post, 'secretKey', 'V', ()),                             #24
+        (post, 'rangeExtra', 'V', ()),                            #25
+    ]
+    literals = ['msg', 'chat_messages', 'session_id', 'notification_id', 'security_token', 'PRIVATE_MESSAGE',
+                'hatch://conversation/PRIVATE_ID?token=SECRET', 'aura://thread/PRIVATE_ID', 'SECRET_VALUE']
+    def bodies(invoke, const, ti):
+        def c(value, reg):
+            data = const(value); data[0] |= reg << 8; return data
+        def call(index, regs, opcode=0x6e):
+            return [opcode | len(regs) << 12 | (regs[4] << 8 if len(regs) == 5 else 0), index,
+                    sum(r << (i * 4) for i, r in enumerate(regs[:4]))]
+        return {
+            0: c('chat_messages', 1) + c('PRIVATE_MESSAGE', 2) + [0x4312] + call(8, [0,1,2,3], 0x70)
+                + c('msg', 1) + call(6, [0,1]) + call(5, [0])
+                + c('session_id', 1) + c('SECRET_VALUE', 2) + call(10, [0,1,2])
+                + call(9, [0,1,2,3], 0x71) + call(7, [0,1,2]),
+            1: c('hatch://conversation/PRIVATE_ID?token=SECRET', 0) + call(12, [0], 0x71)
+                + c('aura://thread/PRIVATE_ID', 0) + call(12, [0], 0x71) + call(11, [0]),
+            2: invoke(19) * 100 + invoke(13) + invoke(14, 0x77) + invoke(15) + invoke(16) + invoke(18),
+            3: invoke(17), 4: [0x22, ti[lease]],
+            13: invoke(16), 14: invoke(18), 15: invoke(20), 16: invoke(19),
+            21: invoke(16) + invoke(20), 22: call(7, [0,1,2]),
+            23: c('session_id', 2) + call(10, [0,1,2]),
+            24: c('security_token', 1) + call(10, [0,1,2]),
+            25: c('notification_id', 5) + [0x0374, 10, 4], # invoke-virtual/range {v4..v6}
+        }
+    return build_dex(methods, [], literals, bodies)
+
+
 def prepare(source, work):
     def section(start, end):
         return start + source.split(start, 1)[1].split(end, 1)[0]
@@ -390,8 +451,8 @@ def prepare(source, work):
             check(entry.methods.values.all { it.strings.isEmpty() })
         }
         val v2report = describePresenceProbe(probes, false)
-        check(v2report.startsWith("method_dump presence_probe_v3 found=24"))
-        check(v2report.toByteArray(Charsets.UTF_8).size <= 12000)
+        check(v2report.startsWith("method_dump presence_probe_v4 found=24"))
+        check(v2report.toByteArray(Charsets.UTF_8).size <= 18000)
         check(v2report.contains("probe_dump 6fe.before():V"))
         check(v2report.contains("probe_invoke 6fe.before():V kind=call -> String.valueOf(I):String"))
         check(!v2report.contains("PRIVATE") && !v2report.contains("prefix_host_lease"))
@@ -400,7 +461,7 @@ def prepare(source, work):
         check(noisyProbe.classes.size == 12 && noisyProbe.dropped == 18L)
         for (owner in presenceProbeClasses) recordPresenceProbe(noisyProbe, owner, probes.classes[owner] ?: PresenceProbeClass())
         val bounded = describePresenceProbe(noisyProbe, true)
-        check(bounded.toByteArray(Charsets.UTF_8).size <= 12000 && bounded.contains("deadline_hit=1"))
+        check(bounded.toByteArray(Charsets.UTF_8).size <= 18000 && bounded.contains("deadline_hit=1"))
         for (owner in presenceProbeClasses) check(bounded.contains("probe_class " + owner))
         val expired = CallerXrefScan(leaseStringTargets)
         check(parseDexBytes(v2bytes, LinkedHashMap(), 0L, LinkedHashSet(), LongArray(3),
@@ -429,7 +490,7 @@ def prepare(source, work):
         check(evidence.contains("kind=release -> 6fe.release():V"))
         check(evidence.contains("kind=transport -> PresenceTransport.sendPresence():V"))
         check(!evidence.contains("PRIVATE") && !evidence.contains("SECRET"))
-        check(evidence.toByteArray(Charsets.UTF_8).size <= 12000)
+        check(evidence.toByteArray(Charsets.UTF_8).size <= 18000)
         val budgeted = budgetPresenceSection(routeReport + evidence + "legacy detail\n".repeat(10000))
         check(budgeted.startsWith(routeReport + evidence) && budgeted.toByteArray(Charsets.UTF_8).size <= 58000)
         check(budgeted.contains("presence_sections_omitted="))
@@ -442,6 +503,49 @@ def prepare(source, work):
         check(fullRoutes.keys.size == 32 && fullRoutes.dropped > 0)
         fullRoutes.reader("conversation_id", "LX/First;.onCreate()V")
         check(fullRoutes.report(true).contains("session_link_selected=none"))
+
+        val notifications = CallerXrefScan(leaseStringTargets)
+        val notificationBytes = java.io.File(java.io.File(args[0]).parentFile, "notification-v183.dex").readBytes()
+        val notificationMetadata = DexSourceMetadata()
+        parseDexBytes(notificationBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+            LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), notifications, notificationMetadata)
+        check(notificationMetadata.skippedEntries == 0L)
+        val post = notifications.notificationPost.report(false)
+        check(post.contains("notification_post_v1 found=1"))
+        for (fragment in listOf("NotificationManager;.notify", "category=message", "channel_key=chat_messages importance=high",
+                "PendingIntent;.getActivity", "key=session_id relation=operand", "key=notification_id relation=operand",
+                "scheme=hatch relation=literal_xref", "scheme=aura relation=literal_xref")) check(post.contains(fragment)) { fragment + post }
+        check(Regex("framework_calls=[1-9]").containsMatchIn(post))
+        for (line in post.lines().filter { it.startsWith("notification_extras caller=") })
+            check(!line.contains("wrongRegister") && !line.contains("secretKey"))
+        for (secret in listOf("PRIVATE", "SECRET", "security_token", "top/niunaijun", "://")) check(!post.contains(secret))
+        val leases = describePresenceProbe(notifications.presenceProbe, false)
+        for (name in listOf("A00", "A01", "A02")) check(leases.contains("target=LX/6fe;.$name("))
+        check(leases.contains("lease_caller caller=LX/LeaseCaller;.late()V"))
+        check(leases.contains("lease_caller caller=LX/LeaseCaller;.releaseOnly()V"))
+        check(leases.contains("lease_pair caller=LX/LeaseCaller;.late()V entry=LX/6fe;.A00()V release=LX/6fe;.release()V"))
+        check(leases.contains("surface_registration caller=LX/LeaseCaller;.late()V"))
+        check(!leases.contains("wrongOwner") && !leases.contains("typeOnly") && !leases.contains("6feLookalike"))
+        check(leases.toByteArray().size <= 18000 && post.toByteArray().size <= 8400)
+        // Collection priority as well as report priority: late links survive saturated generic Uri noise.
+        val priority = NotificationPostScan()
+        repeat(100) { priority.rows.add("deep_link", "notification_deep_link caller=LX/Noise$it;.read()V") }
+        priority.rows.add("deep_link", "notification_deep_link caller=LX/Late;.route()V scheme=hatch relation=literal_xref", 3)
+        check(priority.report(true).contains("scheme=hatch relation=literal_xref\n"))
+        check(Regex("lines_omitted=[1-9]").containsMatchIn(priority.report(true)))
+        val releasePriority = LeaseEntryScan()
+        repeat(100) { leaseEntryCall(releasePriority, "LX/Noise$it;.create()V", "LX/6fe;.<init>()V", 0) }
+        repeat(30) { leaseEntryCall(releasePriority, "LX/Noise$it;.call()V", "LX/6fe;.A03()V", 0) }
+        leaseEntryCall(releasePriority, "LX/Late;.close()V", "LX/6fe;.release()V", 0)
+        check(releasePriority.report().contains("caller=LX/Late;.close()V pc=0 target=LX/6fe;.release()V"))
+        check(!releasePriority.report().contains("<init>"))
+        val lateEntries = PresenceProbeScan()
+        val lateClass = PresenceProbeClass()
+        repeat(48) { lateClass.methods["LX/6fe;.noise$it()V"] = GatewayMethodDump(1, emptyList(), emptyList(), 0) }
+        for (name in listOf("A00", "A01", "A02")) lateClass.methods["LX/6fe;.$name()V"] = GatewayMethodDump(1, emptyList(), emptyList(), 0)
+        recordPresenceProbe(lateEntries, "LX/6fe;", lateClass)
+        val prioritized = describePresenceProbe(lateEntries, true)
+        for (name in listOf("A00", "A01", "A02")) check(prioritized.contains("probe_dump 6fe.$name():V access=1 invokes_dropped=0 evidence_dropped=0\n"))
 
         // Loading metadata must not initialize a guest. This fixture's static
         // initializer and methods throw if any probe accidentally invokes them.
@@ -460,7 +564,7 @@ def prepare(source, work):
         val missing = describeGatewayMethods(emptyMap(), true)
         check(missing.contains("method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1"))
         check(missing.startsWith("method_dump lease_entry_v1 targets=1 found=0 deadline_hit=1"))
-        println("PASS 1.8.2 actual Kotlin lease/entry dumps, all string refs, exact/late callers, field reads, caps, compact metadata and no initialization")
+        println("PASS 1.8.3 actual Kotlin lease/entry dumps, all string refs, exact/late callers, field reads, caps, compact metadata and no initialization")
     }
 '''
     test = work / 'PresenceEntryTests.kt'
@@ -498,4 +602,5 @@ class `5sf` {
     probe = work / 'presence-v2.dex'
     probe.write_bytes(presence_v2_fixture())
     dexes.append(probe)
+    (work / 'notification-v183.dex').write_bytes(notification_v183_fixture())
     return [test, guest], dexes

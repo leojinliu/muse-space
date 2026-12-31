@@ -131,7 +131,7 @@ import java.nio.file.Files
 import top.niunaijun.blackbox.core.env.BEnvironment
 private object NotificationChecks { const val PRESENCE_CANDIDATE_MAX_BYTES = 60000 }
 object OfflineDatabaseTests {
-    private const val MAX_REPORT_BYTES = 96 * 1024
+    private const val MAX_REPORT_BYTES = 112 * 1024
     FITTER
     @JvmStatic fun main(args: Array<String>) {
         val root = File(args[0], "offline-root").apply { mkdirs() }
@@ -316,7 +316,7 @@ object OfflineDatabaseTests {
         check(capped.lines().count { it.startsWith("head_bytes_v1 profile=") } == 48)
 
         // Preserve presence, inventory, DB probe and identity even at all byte caps.
-        val presence = "Presence candidates (1.8.2 budgeted; fixture)\n" + "p".repeat(60000)
+        val presence = "Presence candidates (1.8.3 budgeted; fixture)\n" + "p".repeat(60000)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence +
             "\nMuse source\n" + "界".repeat(40000)
         val inventory = "guest_files_v1\n" + "g".repeat(15985)
@@ -336,7 +336,7 @@ object OfflineDatabaseTests {
         check(OfflineDatabaseProbe.report().contains("status=busy"))
         DB.slowOpen = false
         Thread.sleep(650)
-        println("PASS 1.8.2 production Kotlin offline DB: privacy, buckets, caps, cancellation, errors, paths and export retention")
+        println("PASS 1.8.3 production Kotlin offline DB: privacy, buckets, caps, cancellation, errors, paths and export retention")
     }
 }
 '''.replace('    FITTER', fitter),

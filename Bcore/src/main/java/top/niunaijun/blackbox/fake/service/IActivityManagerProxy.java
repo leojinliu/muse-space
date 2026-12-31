@@ -880,6 +880,7 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                     intent.getComponent() == null ? intent.getPackage() : intent.getComponent().getPackageName(),false);
             // 1.3.80: checkin/MCS broadcast send category (enum only).
             if (intent != null) NotificationChecks.probeCheckinBroadcast(intent.getAction());
+            NotificationChecks.probeMcsConnection(intent);
             Intent proxyIntent = BlackBoxCore.getBActivityManager().sendBroadcast(intent, resolvedType, BActivityThread.getUserId());
             if (proxyIntent != null) {
                 proxyIntent.setExtrasClassLoader(BActivityThread.getApplication().getClassLoader());

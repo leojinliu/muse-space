@@ -128,6 +128,25 @@ public final class EvidenceTests {
                 "  probe_field 6fe.read():V pc=0 read LX/6fe;.active:Z\n", ""), storedFields + v3);
         assertCandidateRetention(storedFields + v3, storedFields + v3.replace(
                 "  probe_decision 6fe.read():V pc=2 op=56 target=4\n", ""), storedFields + v3);
+        String v4 = v3.replace("presence_probe_v3", "presence_probe_v4")
+                + "lease_caller caller=LX/Caller;.call()V pc=0 target=LX/6fe;.A00()V kind=entry\n"
+                + "lease_pair caller=LX/Caller;.call()V entry=LX/6fe;.A00()V release=LX/6fe;.release()V relation=same_method_candidate\n"
+                + "surface_registration caller=LX/Caller;.call()V pc=2 target=Lcom/facebook/aura/gateway/Surface;.register()V relation=candidate\n";
+        assertCandidateRetention(storedFields + v3, storedFields + v4, storedFields + v4);
+        assertCandidateRetention(storedFields + v4, storedFields + v3, storedFields + v4);
+        for (String prefix : new String[]{"lease_caller ", "lease_pair ", "surface_registration "}) {
+            String partial = v4.lines().filter(line -> !line.startsWith(prefix)).collect(java.util.stream.Collectors.joining("\n")) + "\n";
+            assertCandidateRetention(storedFields + v4, storedFields + partial, storedFields + v4);
+        }
+        String posts = "method_dump notification_post_v1 found=1 read_only=1 values=0\n"
+                + "notification_post caller=LX/Poster;.post()V pc=0 target=Landroid/app/NotificationManager;.notify(ILandroid/app/Notification;)V\n"
+                + "notification_extras caller=LX/Poster;.post()V pc=2 key=session_id relation=operand\n";
+        String current = storedFields + v4 + posts;
+        assertCandidateRetention(storedFields + v4, current, current);
+        assertCandidateRetention(current, storedFields + v4, current);
+        assertCandidateRetention(current, current.replace("notification_extras caller=LX/Poster;.post()V pc=2 key=session_id relation=operand\n", ""), current);
+        // Even a notification-only retained report survives a later empty scan.
+        assertCandidateRetention(posts, nextEmpty, posts);
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);
@@ -605,6 +624,24 @@ public final class EvidenceTests {
         NotificationChecks.WRITER.submit(() -> {}).get();
         assert report(context,false).lines().filter(s -> s.contains("sample15")).count() == 40;
         assert report(context,true).contains("00000a P22 B1 notify_unknown");
+        NotificationChecks.identify("com.google.android.gms", 53);
+        for (Object state : new Object[]{Boolean.TRUE, Boolean.FALSE, "connecting", "PRIVATE_SECRET"}) {
+            var intent = new android.content.Intent("com.google.android.gcm.intent.SERVICE_STATE");
+            intent.extras = new android.os.Bundle();
+            intent.extras.values.put("connected", state);
+            NotificationChecks.probeMcsConnection(intent);
+        }
+        NotificationChecks.probeMcsConnection(new android.content.Intent("unrelated.PRIVATE_ACTION"));
+        NotificationChecks.WRITER.submit(() -> {}).get();
+        String mcs = NotificationChecks.checkinProbeCounters(context);
+        assert mcs.contains("broadcast_control=5 state_observed=4") : mcs;
+        assert mcs.contains("connected_disconnected_connecting_unknown=1/1/1/1") : mcs;
+        assert mcs.contains("current_state=unknown") && !mcs.contains("PRIVATE") : mcs;
+        NotificationChecks.identify("com.facebook.aura", 22);
+        NotificationChecks.probeMcsConnection(new android.content.Intent("com.google.android.gcm.intent.SERVICE_STATE"));
+        NotificationChecks.WRITER.submit(() -> {}).get();
+        assert NotificationChecks.checkinProbeCounters(context).equals(mcs);
+        System.out.println("PASS 1.8.3 notification/lease evidence retention and passive MCS state positive controls");
         System.out.println("PASS source hints, unknown/ambiguous, socket accounting, bounded rings, reset, registration windows");
     }
 }

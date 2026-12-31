@@ -232,7 +232,7 @@ import top.niunaijun.blackboxa.app.AppManager
 import top.niunaijun.blackboxa.view.main.OfflineMessagePoller as Poll
 private object NotificationChecks { const val PRESENCE_CANDIDATE_MAX_BYTES = 60000 }
 object OfflinePollTests {
-    private const val MAX_REPORT_BYTES = 96 * 1024
+    private const val MAX_REPORT_BYTES = 112 * 1024
     FITTER
     @JvmStatic fun main(args: Array<String>) {
         val prefs = SharedPreferences()
@@ -315,7 +315,7 @@ object OfflinePollTests {
         }
         val poll = counts.report()
         check(poll.length <= 1024 && !poll.contains("=-"))
-        val heading = "Presence candidates (1.8.2 budgeted; fixture)\n"
+        val heading = "Presence candidates (1.8.3 budgeted; fixture)\n"
         val presence = heading + "p".repeat(61024 - heading.length)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence + "\nMuse source\n" + "界".repeat(40000)
         val inventory = "g".repeat(16000); val offline = "d".repeat(15000)
@@ -471,7 +471,7 @@ object OfflinePollTests {
         while (BlackBoxCore.discovered == 0 && System.nanoTime() < until) Thread.sleep(1)
         check(BlackBoxCore.discovered == 1)
         check(Thread.getAllStackTraces().keys.count { it.name == "musespace-offline-poll" } == 1)
-        println("PASS 1.8.2 production host poller: baseline/restart, roles, no debounce, exact foreground, failures, paths, previews, profile taps and export retention")
+        println("PASS 1.8.3 production host poller: baseline/restart, roles, no debounce, exact foreground, failures, paths, previews, profile taps and export retention")
     }
 
     private fun testPreviews() {

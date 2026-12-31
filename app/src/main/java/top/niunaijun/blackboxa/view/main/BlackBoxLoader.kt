@@ -867,6 +867,129 @@ class BlackBoxLoader {
     private val leaseContextClass = "L" + leaseContextName.replace('.', '/') + ";"
     private val leaseStringTargets = linkedSetOf("presence_surface", "host_lease", "operation_lease")
 
+    // 1.8.3: bounded static evidence only. Each lane has its own reservation;
+    // noise in one lane cannot evict posts, exact lease entries or release pairs.
+    private class ProbeRows(private val lanes: List<String>, private val limit: Int = 24) {
+        private val rows = lanes.associateWith { linkedMapOf<String, Int>() }
+        private val dropped = lanes.associateWith { 0L }.toMutableMap()
+        fun add(lane: String, line: String, priority: Int = 1) {
+            val values = rows.getValue(lane)
+            if (line in values) return
+            if (line.toByteArray(Charsets.UTF_8).size > 1536) {
+                dropped[lane] = dropped.getValue(lane) + 1; return
+            }
+            if (values.size >= limit) {
+                dropped[lane] = dropped.getValue(lane) + 1
+                val weakest = values.minByOrNull { it.value }!!
+                if (weakest.value >= priority) return
+                values.remove(weakest.key)
+            }
+            values[line] = priority
+        }
+        fun report(budget: Int): String = buildString {
+            val share = (budget - lanes.size * 100) / lanes.size
+            for (lane in lanes) {
+                var bytes = 0
+                var omitted = dropped.getValue(lane)
+                val body = StringBuilder()
+                for ((line, _) in rows.getValue(lane).entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })) {
+                    val size = line.toByteArray(Charsets.UTF_8).size + 1
+                    if (bytes + size > share) omitted++ else { body.append(line).append('\n'); bytes += size }
+                }
+                append("probe_lane ").append(lane).append(" retained=").append(rows.getValue(lane).size)
+                    .append(" lines_omitted=").append(omitted).append('\n').append(body)
+            }
+        }
+    }
+
+    private class NotificationPostScan {
+        val rows = ProbeRows(listOf("post", "builder", "channel", "pending_intent", "extras", "deep_link"))
+        var codeMethods = 0L
+        var invokes = 0L
+        var frameworkCalls = 0L
+        var strings = 0L
+        var posts = 0L
+        fun report(deadlineHit: Boolean, complete: Boolean = false): String =
+            "method_dump notification_post_v1 found=$posts read_only=1 values=0 static_evidence=1" +
+                " complete=${if (complete) 1 else 0} deadline_hit=${if (deadlineHit) 1 else 0}\n" +
+                "notification_control code_methods=$codeMethods invokes=$invokes framework_calls=$frameworkCalls" +
+                " const_strings=$strings zero_hits=not_proof_of_absence\n" + rows.report(7800)
+    }
+
+    private fun guestProbeOwner(owner: String): Boolean =
+        !owner.startsWith("Ltop/niunaijun/") && !owner.startsWith("Landroid/") &&
+            !owner.startsWith("Landroidx/") && !owner.startsWith("Ljava/") && !owner.startsWith("Lkotlin/")
+
+    // Only identifier-shaped API operands may leave the scanner. No URI suffix,
+    // title/body string, token value or arbitrary const-string is retained.
+    private fun notificationKey(value: String): Boolean = value.length in 1..80 &&
+        Regex("[A-Za-z][A-Za-z0-9_.]{0,79}").matches(value) &&
+        !Regex("[0-9]{4,}").containsMatchIn(value) &&
+        !Regex("(?i)token|secret|password|auth|cookie|credential|bearer").containsMatchIn(value)
+
+    private fun notificationCall(scan: NotificationPostScan, caller: String, target: String, pc: Int,
+            args: List<Int>, literals: Map<Int, String>, numbers: Map<Int, Int>) {
+        scan.invokes++
+        val owner = target.substringBefore(';') + ";"
+        val method = target.substringAfter(";.").substringBefore('(')
+        if (owner.startsWith("Landroid/")) scan.frameworkCalls++
+        val builder = owner in setOf("Landroid/app/Notification\$Builder;",
+            "Landroidx/core/app/NotificationCompat\$Builder;", "Landroid/support/v4/app/NotificationCompat\$Builder;")
+        val manager = owner in setOf("Landroid/app/NotificationManager;", "Landroidx/core/app/NotificationManagerCompat;",
+            "Landroid/support/v4/app/NotificationManagerCompat;")
+        fun row(lane: String, detail: String = "", priority: Int = 1) = scan.rows.add(lane,
+            "notification_$lane caller=$caller pc=$pc target=$target$detail", priority)
+        fun key(index: Int) = args.getOrNull(index)?.let { literals[it] }?.takeIf { notificationKey(it) }
+        fun importance(index: Int): String = when (args.getOrNull(index)?.let { numbers[it] }) {
+            0 -> "none"; 1 -> "min"; 2 -> "low"; 3 -> "default"; 4 -> "high"; 5 -> "max"; else -> "unknown"
+        }
+        if (manager && method == "notify" && target.contains("Landroid/app/Notification;")) {
+            scan.posts++; row("post", " message_kind=unknown")
+        }
+        if (builder && method in setOf("<init>", "build", "setContentIntent", "setCategory", "setChannelId")) {
+            val category = args.getOrNull(1)?.let { literals[it] }
+            row("builder", if (method == "setCategory") " category=" + (if (category == "msg") "message" else "unknown") else "", if (method in setOf("build", "setCategory", "setContentIntent")) 3 else 1)
+            if (method == "setChannelId" || method == "<init>" && target.contains("Landroid/content/Context;Ljava/lang/String;"))
+                row("channel", " channel_key=" + (key(if (method == "<init>") 2 else 1) ?: "unknown"))
+        }
+        if (owner == "Landroid/app/NotificationChannel;" && method in setOf("<init>", "setImportance"))
+            row("channel", " channel_key=" + (if (method == "<init>") key(1) ?: "unknown" else "unknown") +
+                " importance=" + importance(if (method == "<init>") 3 else 1))
+        if (owner == "Landroid/app/PendingIntent;" && method in setOf("getActivity", "getActivities", "getBroadcast", "getService", "getForegroundService"))
+            row("pending_intent", " extras_relation=same_method_candidate")
+        if (owner in setOf("Landroid/content/Intent;", "Landroid/os/Bundle;") &&
+            (method.startsWith("put") || method.startsWith("get") || method == "hasExtra") && target.contains("(Ljava/lang/String;"))
+            key(1)?.let { row("extras", " key=$it relation=operand") }
+        if (owner == "Landroid/content/Intent;" && method in setOf("getData", "getDataString", "setData") ||
+            owner == "Landroid/net/Uri;" && method in setOf("parse", "getScheme", "getHost", "getPath"))
+            row("deep_link", " relation=handler_candidate")
+    }
+
+    private class LeaseEntryScan {
+        val rows = ProbeRows(listOf("A00", "A01", "A02", "release", "surface"), 24)
+        var invokes = 0L
+        var entryHits = 0L
+        fun report(): String = "lease_entry_control invokes=$invokes entry_hits=$entryHits" +
+            " pairing=static_candidate runtime_state=unknown\n" + rows.report(5800)
+    }
+
+    private fun leaseEntryCall(scan: LeaseEntryScan, caller: String, target: String, pc: Int) {
+        scan.invokes++
+        val owner = target.substringBefore(';') + ";"
+        val name = target.substringAfter(";.").substringBefore('(')
+        if (owner == "LX/6fe;" && name !in setOf("<init>", "<clinit>", "equals", "hashCode", "toString")) {
+            val lane = if (name in setOf("A00", "A01", "A02")) name else "release"
+            if (lane != "release") scan.entryHits++
+            scan.rows.add(lane, "lease_caller caller=$caller pc=$pc target=$target kind=" +
+                (if (lane == "release") "paired_method_candidate" else "entry"),
+                if (probeCallKind(target) == "release") 3 else 2)
+        }
+        val nearGateway = caller.startsWith("Lcom/facebook/aura/gateway/") || owner.startsWith("Lcom/facebook/aura/gateway/")
+        if (nearGateway && (name.contains("register", true) || name.contains("surface", true) ||
+                owner.contains("Surface") || owner.contains("Lease")))
+            scan.rows.add("surface", "surface_registration caller=$caller pc=$pc target=$target relation=candidate")
+    }
+
     // 1.8.0: DEX-only evidence. Never enters reflection loading or guest dispatch.
     private val presenceProbeClasses = linkedSetOf("LX/6fe;", "LX/6fg;", "LX/7Uv;",
         leaseDumpClass, gatewayDumpClass, hostDumpClass, engineDumpClass)
@@ -883,6 +1006,7 @@ class BlackBoxLoader {
     private class PresenceProbeScan {
         val classes = LinkedHashMap<String, PresenceProbeClass>()
         var dropped = 0L
+        val leaseEntry = LeaseEntryScan()
     }
     private fun recordPresenceProbe(scan: PresenceProbeScan, owner: String, entry: PresenceProbeClass) {
         if (owner.startsWith("Ltop/niunaijun/") || scan.classes.containsKey(owner)) return
@@ -894,11 +1018,20 @@ class BlackBoxLoader {
     private fun probePriority(dump: GatewayMethodDump): Int =
         dump.fields.size * 4 + dump.decisions.size * 2 + dump.invokes.count { probeCallKind(it) != "call" } * 8
 
+    private fun probeMethodPriority(signature: String, dump: GatewayMethodDump): Int =
+        probePriority(dump) + when {
+            signature.startsWith("LX/6fe;.") && signature.substringAfter(";.").substringBefore('(') in setOf("A00", "A01", "A02") -> 10000
+            probeCallKind(signature) != "call" -> 1000
+            else -> 0
+        }
+
     private fun probeCallKind(signature: String): String {
         val low = signature.lowercase()
         return when {
-            listOf("release", ".close(", ".remove(").any { it in low } -> "release"
+            listOf("release", ".close(", ".remove(", ".unregister(", ".dispose(").any { it in low } -> "release"
+            signature.startsWith("LX/6fe;.") && signature.substringAfter(";.").substringBefore('(') in setOf("A00", "A01", "A02") -> "lease_entry"
             listOf("acquire", ".put(", ".add(").any { it in low } -> "lease_write"
+            "register" in low && ("surface" in low || "gateway" in low) -> "surface_registration"
             "snapshot" in low || signature.startsWith(gatewayDumpClass + ".A03(") -> "snapshot"
             "transport" in low || "sendpresence" in low || "publishpresence" in low -> "transport"
             else -> "call"
@@ -906,9 +1039,10 @@ class BlackBoxLoader {
     }
 
     private fun describePresenceProbe(scan: PresenceProbeScan, deadlineHit: Boolean): String {
-        val out = StringBuilder("method_dump presence_probe_v3 found=" + scan.classes.values.sumOf { it.methods.size } +
+        val out = StringBuilder("method_dump presence_probe_v4 found=" + scan.classes.values.sumOf { it.methods.size } +
             " classes=" + scan.classes.size + " classes_dropped=" + scan.dropped +
             " deadline_hit=" + (if (deadlineHit) 1 else 0) + " read_only=1 values=0 static_evidence=1\n")
+        out.append(scan.leaseEntry.report())
         val dynamic = scan.classes.keys.filter { it !in presenceProbeClasses }.sorted()
         var omitted = 0L
         // Correlation uses exact field descriptors shared by writers and snapshot readers.
@@ -936,7 +1070,7 @@ class BlackBoxLoader {
                 if (bytes + size > budget) omitted++ else { out.append(value); bytes += size }
             }
             val ranked = entry?.methods.orEmpty().entries.sortedWith(
-                compareByDescending<Map.Entry<String, GatewayMethodDump>> { probePriority(it.value) }.thenBy { it.key })
+                compareByDescending<Map.Entry<String, GatewayMethodDump>> { probeMethodPriority(it.key, it.value) }.thenBy { it.key })
             var headerBytes = 0
             for ((signature, dump) in ranked) {
                 val value = "probe_dump " + shortFieldReader(signature) + " access=" + dump.access +
@@ -965,7 +1099,7 @@ class BlackBoxLoader {
                     " kind=call -> " + shortFieldReader(invoke) + " pc=" + (dump.invokePcs.getOrNull(row) ?: -1) + "\n")
             }
         }
-        return out.append("presence_probe_v3 lines_omitted=").append(omitted).append('\n').toString()
+        return out.append("presence_probe_v4 lines_omitted=").append(omitted).append('\n').toString()
     }
 
     // 1.8.2: static guest DEX strings and adjacent Intent getter operands only.
@@ -1049,6 +1183,7 @@ class BlackBoxLoader {
     }
     // Separate from XrefCandidate: diagnostic callers must never enter tries.
     private class CallerXrefScan(leaseTargets: Set<String>) {
+        val notificationPost = NotificationPostScan()
         val presenceProbe = PresenceProbeScan()
         val sessionLink = SessionLinkScan()
         val leaseCallers = LeaseMethodRefs()
@@ -1993,6 +2128,8 @@ class BlackBoxLoader {
                 .append(pOmitted).append("\n")
         }
         return Triple(sb.toString(),
+            callerXrefs.notificationPost.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
+                skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
             callerXrefs.sessionLink.report(!methodDeadlineHit && errors == 0 && skippedEntries == 0L &&
                 sourcesOk == unique.size && dexParsed > 0) +
             describePresenceProbe(callerXrefs.presenceProbe, methodDeadlineHit) +
@@ -2470,7 +2607,7 @@ class BlackBoxLoader {
                     require(classDesc.startsWith("L"))
                     val probeClass = PresenceProbeClass()
                     val namedProbe = namedPresenceProbe(classDesc)
-                    val collectProbe = namedProbe || leaseTargetIdx.isNotEmpty()
+                    val collectProbe = namedProbe || guestProbeOwner(classDesc)
                     if (namedProbe) recordPresenceProbe(callerXrefs.presenceProbe, classDesc, probeClass)
                     val superIdx = u32(base + 8)
                     if (superIdx != 0xffffffffL) require(typeAt(superIdx).startsWith("L"))
@@ -2502,7 +2639,7 @@ class BlackBoxLoader {
                         typeAt(classIdx) == lifecycleStateClass
                     // Invoke callers must be found even without xref strings
                     // and outside the targeted dump classes.
-                    if (dataOff == 0 || (targetIdx.isEmpty() && leaseTargetIdx.isEmpty() && sessionTargetIdx.isEmpty() && !dumpClass && !namedProbe &&
+                    if (dataOff == 0 || (!guestProbeOwner(classDesc) && targetIdx.isEmpty() && leaseTargetIdx.isEmpty() && sessionTargetIdx.isEmpty() && !dumpClass && !namedProbe &&
                             lifecycleConstructors.isEmpty() && engineA0ARefs.isEmpty() &&
                             stateConstructorRefs.isEmpty() && stateFieldRefs.isEmpty() &&
                             presenceMethodRefs.isEmpty() && leaseMethodRefs.isEmpty())) return@classEntry
@@ -2539,6 +2676,8 @@ class BlackBoxLoader {
                             }
                             readDexEntry(metadata, invalidMethods, methodIdx.toInt()) methodEntry@{
                                 validateMethod(methodIdx)
+                                val staticCaller = classDesc + "." + methodSignature(methodIdx)
+                                val staticGuest = guestProbeOwner(classDesc)
                                 val probeSignature = if (collectProbe) classDesc + "." + methodSignature(methodIdx) else null
                                 val probeInvokes = ArrayList<String>()
                                 val probeInvokePcs = ArrayList<Int>()
@@ -2553,9 +2692,9 @@ class BlackBoxLoader {
                                         probeDropped, probeFields.toList(), probeDecisions.toList(), probeEvidenceDropped, probeInvokePcs.toList())
                                     if (probeSignature.length > 1024) { probeClass.dropped++; return }
                                     if (probeClass.methods.size >= 48) {
-                                        val weakest = probeClass.methods.minByOrNull { probePriority(it.value) }!!
+                                        val weakest = probeClass.methods.minByOrNull { probeMethodPriority(it.key, it.value) }!!
                                         probeClass.dropped++
-                                        if (probePriority(weakest.value) >= probePriority(dump)) return
+                                        if (probeMethodPriority(weakest.key, weakest.value) >= probeMethodPriority(probeSignature, dump)) return
                                         probeClass.methods.remove(weakest.key)
                                     }
                                     probeClass.methods[probeSignature] = dump
@@ -2566,6 +2705,11 @@ class BlackBoxLoader {
                                     atDexStage(metadata, DexFailureStage.method_table) {
                                         gatewaySignature(methodIdx, access)
                                     } else null
+                                if (staticGuest) callerXrefs.notificationPost.codeMethods++
+                                val literalRegisters = HashMap<Int, String>()
+                                val numberRegisters = HashMap<Int, Int>()
+                                val leaseTargets = linkedSetOf<String>()
+                                val releaseTargets = linkedSetOf<String>()
                                 val code = codeOff.toInt()
                                 require(codeOff >= 112L && codeOff % 4L == 0L && codeOff <= b.size.toLong() - 16)
                                 val insnsSize = u32(code + 12)
@@ -2623,6 +2767,7 @@ class BlackBoxLoader {
                                         }
                                         require(payloadBytes <= (end - p).toLong())
                                         sessionKey = null; sessionRegister = -1
+                                        literalRegisters.clear(); numberRegisters.clear()
                                         p += payloadBytes.toInt()
                                         continue
                                     }
@@ -2672,6 +2817,23 @@ class BlackBoxLoader {
                                                 u16(rBase).toLong())
                                             val rName = stringAt(
                                                 u32(rBase + 4))
+                                            if (staticGuest) {
+                                                val target = rClass + "." + methodSignature(refIdx)
+                                                val pc = (p - code - 16) / 2
+                                                val args = if (op in 0x74..0x78) {
+                                                    val count = unit ushr 8
+                                                    if (count <= 16) List(count) { u16(p + 4) + it } else emptyList()
+                                                } else if (op in 0x6e..0x72) {
+                                                    val packed = u16(p + 4)
+                                                    val count = unit ushr 12
+                                                    if (count <= 5) List(count) { if (it == 4) (unit ushr 8) and 15 else (packed ushr (it * 4)) and 15 } else emptyList()
+                                                } else emptyList()
+                                                notificationCall(callerXrefs.notificationPost, staticCaller, target, pc, args, literalRegisters, numberRegisters)
+                                                leaseEntryCall(callerXrefs.presenceProbe.leaseEntry, staticCaller, target, pc)
+                                                if (rClass == "LX/6fe;" && rName in setOf("A00", "A01", "A02") && leaseTargets.size < 12)
+                                                    leaseTargets.add(target)
+                                                if (probeCallKind(target) == "release" && releaseTargets.size < 12) releaseTargets.add(target)
+                                            }
                                             // getStringExtra's key argument must be the immediately preceding
                                             // const-string register. Mere co-occurrence never establishes a route.
                                             val keyRegister = if (op == 0x6e && (unit ushr 12) == 2)
@@ -2777,6 +2939,39 @@ class BlackBoxLoader {
                                             }
                                         }
                                     }
+                                    // Conservative straight-line operand tracking. Clear at control flow,
+                                    // unknown writes and calls; never infer a key from mere adjacency.
+                                    if (staticGuest) {
+                                        if (sIdx in 0 until stringIdsSize) {
+                                            callerXrefs.notificationPost.strings++
+                                            val value = stringAt(sIdx)
+                                            val scheme = Regex("^(hatch|aura)(?:://|$)", RegexOption.IGNORE_CASE).find(value)?.groupValues?.get(1)?.lowercase()
+                                            if (scheme != null) callerXrefs.notificationPost.rows.add("deep_link",
+                                                "notification_deep_link caller=$staticCaller pc=${(p - code - 16) / 2} scheme=$scheme relation=literal_xref", 3)
+                                            val reg = unit ushr 8
+                                            numberRegisters.remove(reg)
+                                            if (notificationKey(value)) literalRegisters[reg] = value else literalRegisters.remove(reg)
+                                        } else if (op in setOf(0x12, 0x13, 0x14)) {
+                                            val reg = if (op == 0x12) (unit ushr 8) and 15 else unit ushr 8
+                                            val value = when (op) {
+                                                0x12 -> (unit.toShort().toInt() shr 12)
+                                                0x13 -> u16(p + 2).toShort().toInt()
+                                                else -> u32(p + 2).toInt()
+                                            }
+                                            literalRegisters.remove(reg); numberRegisters[reg] = value
+                                        } else if (op in setOf(0x01, 0x07, 0x02, 0x08, 0x03, 0x09)) {
+                                            val dest = if (op in setOf(0x01, 0x07)) (unit ushr 8) and 15 else if (op in setOf(0x02, 0x08)) unit ushr 8 else u16(p + 2)
+                                            val from = if (op in setOf(0x01, 0x07)) unit ushr 12 else if (op in setOf(0x02, 0x08)) u16(p + 2) else u16(p + 4)
+                                            val text = literalRegisters[from]; val number = numberRegisters[from]
+                                            literalRegisters.remove(dest); numberRegisters.remove(dest)
+                                            if (text != null) literalRegisters[dest] = text
+                                            if (number != null) numberRegisters[dest] = number
+                                        } else {
+                                            // new-instance writes one destination but preserves other constants.
+                                            if (op == 0x22) { literalRegisters.remove(unit ushr 8); numberRegisters.remove(unit ushr 8) }
+                                            else { literalRegisters.clear(); numberRegisters.clear() }
+                                        }
+                                    }
                                     sessionKey = sessionTargetIdx[sIdx]
                                     sessionRegister = if (sessionKey != null) unit ushr 8 else -1
                                     val target = targetIdx[sIdx]
@@ -2788,6 +2983,11 @@ class BlackBoxLoader {
                                     p += opcodeLen(op) * 2
                                 }
                                 recordProbeMethod()
+                                if (leaseTargets.isNotEmpty()) {
+                                    for (entry in leaseTargets) for (release in releaseTargets)
+                                        callerXrefs.presenceProbe.leaseEntry.rows.add("release",
+                                            "lease_pair caller=$staticCaller entry=$entry release=$release relation=same_method_candidate", 3)
+                                }
                                 if (leaseStrings.any { it == "host_lease" || it == "operation_lease" })
                                     recordPresenceProbe(callerXrefs.presenceProbe, classDesc, probeClass)
                                 if (dumpSignature != null && !methodDumps.containsKey(dumpSignature)) {

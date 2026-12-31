@@ -1340,7 +1340,11 @@ public final class NotificationChecks {
             CC_PRESENCE_FAIL_INVOKE=99,
             CC_PRESENCE_FAIL_OTHER=100,
             CC_PRESENCE_SCAN_CANDIDATES=101,
-            CC_COUNT=102;
+            // Passive GMS broadcast observations; append-only persisted slots.
+            CC_MCS_CONTROL=102, CC_MCS_STATE_OBSERVED=103,
+            CC_MCS_CONNECTED=104, CC_MCS_DISCONNECTED=105,
+            CC_MCS_CONNECTING=106, CC_MCS_UNKNOWN=107,
+            CC_COUNT=108;
     private static File checkinCountersFile(Context ctx) {
         return new File(ctx.getNoBackupFilesDir(),"checkin-counters-v1");
     }
@@ -1873,13 +1877,16 @@ public final class NotificationChecks {
 
     private static boolean presenceProbeHasEvidence(String report) {
         return report != null && java.util.regex.Pattern.compile(
-                "(?m)^method_dump presence_probe_v[23] found=0*[1-9][0-9]*(?=[ \\t\\r\\n]|$)")
+                "(?m)^method_dump presence_probe_v[234] found=0*[1-9][0-9]*(?=[ \\t\\r\\n]|$)")
                 .matcher(report).find();
     }
 
     private static boolean preservesPresenceProbe(String existing, String next) {
         if (!presenceProbeHasEvidence(existing)) return true;
         if (!presenceProbeHasEvidence(next)) return false;
+        // v4 adds independent entry lanes; positive upgrades may replace v3 formatting.
+        if (existing.contains("method_dump presence_probe_v4") && !next.contains("method_dump presence_probe_v4")) return false;
+        if (!existing.contains("method_dump presence_probe_v4") && next.contains("method_dump presence_probe_v4")) return true;
         // v3 changes to compact prioritized evidence; never let v2 overwrite it.
         if (existing.contains("method_dump presence_probe_v3") && !next.contains("method_dump presence_probe_v3")) return false;
         if (!existing.contains("method_dump presence_probe_v3") && next.contains("method_dump presence_probe_v3")) return true;
@@ -1888,8 +1895,23 @@ public final class NotificationChecks {
                 java.util.Arrays.asList(next.split("\\r?\\n")));
         for (String line : existing.split("\\r?\\n")) {
             if ((line.startsWith("probe_dump ") || line.startsWith("  probe_invoke ") ||
-                    line.startsWith("  probe_field ") || line.startsWith("  probe_decision ") || line.startsWith("probe_correlate "))
+                    line.startsWith("  probe_field ") || line.startsWith("  probe_decision ") || line.startsWith("probe_correlate ") ||
+                    line.startsWith("lease_caller ") || line.startsWith("lease_pair ") || line.startsWith("surface_registration "))
                     && !nextLines.contains(line)) return false;
+        }
+        return true;
+    }
+
+    private static boolean notificationPostHasEvidence(String report) {
+        return report != null && java.util.regex.Pattern.compile(
+                "(?m)^notification_(?:post|builder|channel|pending_intent|extras|deep_link) caller=").matcher(report).find();
+    }
+
+    private static boolean preservesNotificationPost(String existing, String next) {
+        if (!notificationPostHasEvidence(existing)) return true;
+        java.util.Set<String> lines = new java.util.HashSet<>(java.util.Arrays.asList(next.split("\\r?\\n")));
+        for (String line : existing.split("\\r?\\n")) {
+            if (line.startsWith("notification_") && line.contains(" caller=") && !lines.contains(line)) return false;
         }
         return true;
     }
@@ -1931,6 +1953,7 @@ public final class NotificationChecks {
                         if (lock == null) return;
                         String existing = readPresenceCandidates(ctx);
                         if (text.equals(existing)) return;
+                        if (!preservesNotificationPost(existing, text)) return;
                         // A budgeted (1.5.0+) report replaces
                         // an older unbudgeted one even when
                         // its scan was partial: the old
@@ -2011,7 +2034,9 @@ public final class NotificationChecks {
                                     && !existing.contains("method_dump lease_entry_v1");
                             boolean presenceProbeUpgrade =
                                     presenceProbeHasEvidence(text) && (!presenceProbeHasEvidence(existing)
-                                        || text.contains("method_dump presence_probe_v3") && !existing.contains("method_dump presence_probe_v3"));
+                                        || text.contains("method_dump presence_probe_v3") && !existing.contains("method_dump presence_probe_v3")
+                                        || text.contains("method_dump presence_probe_v4") && !existing.contains("method_dump presence_probe_v4"));
+                            boolean notificationPostUpgrade = notificationPostHasEvidence(text) && !notificationPostHasEvidence(existing);
                             boolean sessionLinkUpgrade = text.contains("session_link_v1") && !existing.contains("session_link_v1");
                             // 1.7.1: compact, filtered readers replace the v1 report;
                             // positive readers also replace an earlier zero-hit probe.
@@ -2046,6 +2071,7 @@ public final class NotificationChecks {
                                     || leaseEntryUpgrade
                                     || sessionLinkUpgrade
                                     || presenceProbeUpgrade
+                                    || notificationPostUpgrade
                                     || fieldReadsUpgrade;
                             // A complete string scan is not
                             // replaced by a deadline-truncated
@@ -2066,7 +2092,7 @@ public final class NotificationChecks {
                                     && !presenceEntryUpgrade
                                     && !leaseEntryUpgrade
                                     && !sessionLinkUpgrade
-                                    && !presenceProbeUpgrade
+                                    && !presenceProbeUpgrade && !notificationPostUpgrade
                                     && !fieldReadsUpgrade
                                     && existing.contains("xref_scan")
                                     && text.contains("string_scan")
@@ -2351,6 +2377,43 @@ public final class NotificationChecks {
             else if (a.contains("mcs") || a.contains("gcm")) client(Client.gms_bc_mcs_send);
         } catch (RuntimeException | LinkageError ignored) { }
     }
+    // 1.8.3: observe an existing GMS broadcast only. No extra dispatch/query.
+    // These are reported state events, never proof of an authenticated/live MCS session.
+    public static void probeMcsConnection(android.content.Intent intent) {
+        if (providerProcess == 0 || intent == null) return;
+        bumpCumulative(CC_MCS_CONTROL);
+        String action = intent.getAction();
+        if (!("com.google.android.gcm.intent.SERVICE_STATE".equals(action)
+                || "com.google.android.gcm.intent.CONNECTION".equals(action)
+                || "com.google.android.gsf.action.CONNECTION_STATE_CHANGED".equals(action))) return;
+        bumpCumulative(CC_MCS_STATE_OBSERVED);
+        int category = CC_MCS_UNKNOWN;
+        try {
+            android.os.Bundle extras = intent.getExtras();
+            Object state = extras == null ? null : extras.get("connected");
+            if (state == null && extras != null) state = extras.get("connection_state");
+            if (Boolean.TRUE.equals(state) || "connected".equals(state)) category = CC_MCS_CONNECTED;
+            else if (Boolean.FALSE.equals(state) || "disconnected".equals(state)) category = CC_MCS_DISCONNECTED;
+            else if ("connecting".equals(state)) category = CC_MCS_CONNECTING;
+        } catch (RuntimeException | LinkageError ignored) { }
+        bumpCumulative(category);
+    }
+
+    public static String checkinProbeCounters(Context ctx) {
+        int[] cc = readCheckinCounters(ctx);
+        synchronized (ccPending) {
+            for (int i = 0; i < CC_COUNT; i++) cc[i] = (int) Math.min(Integer.MAX_VALUE, (long) cc[i] + ccPending[i]);
+        }
+        return "checkin_probe_v2 counters=cumulative values=0\n"
+                + "checkin_control gservices_query=" + cc[CC_GSF_QUERY] + " guest_route=" + cc[CC_GSF_ROUTE_GUEST]
+                + " same_route=" + cc[CC_GSF_ROUTE_SAME] + " results_null_nonnull_error="
+                + cc[CC_GSF_RESULT_NULL] + "/" + cc[CC_GSF_RESULT_NONNULL] + "/" + cc[CC_GSF_RESULT_ERROR] + "\n"
+                + "mcs_connection broadcast_control=" + cc[CC_MCS_CONTROL] + " state_observed=" + cc[CC_MCS_STATE_OBSERVED]
+                + " connected_disconnected_connecting_unknown=" + cc[CC_MCS_CONNECTED] + "/" + cc[CC_MCS_DISCONNECTED]
+                + "/" + cc[CC_MCS_CONNECTING] + "/" + cc[CC_MCS_UNKNOWN]
+                + " current_state=unknown evidence=reported_event zero_is_not_disconnected\n";
+    }
+
     // 1.3.81: registration bind intent field categories.
     // keys is the extras key set only; extraPkg/callerPkg are
     // classified, never recorded. No sender value is read.
@@ -3074,7 +3137,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.8.2 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.8.3 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);

@@ -27,7 +27,7 @@ internal object DiagnosticSync {
     private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
     private const val PERIOD = 15L * 60 * 1000
     private val lock = Any()
-    private const val MAX_REPORT_BYTES = 96 * 1024
+    private const val MAX_REPORT_BYTES = 112 * 1024
 
     // 1.5.0: never fail export with too_large because
     // our own diagnostics grew (1.4.9 candidate names
@@ -202,6 +202,7 @@ internal object DiagnosticSync {
         val guestFiles = GuestFilesInventory.report()
         val offlineDb = OfflineDatabaseProbe.report()
         val offlinePoll = OfflineMessagePoller.report()
+        val checkin = CheckinProbe.report() + NotificationChecks.checkinProbeCounters(ctx)
         val body = fitReport("$TITLE · ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
             "Android API ${android.os.Build.VERSION.SDK_INT} · UTC · $reason\n" +
             "Generated ${stamp(System.currentTimeMillis())}\n" +
@@ -213,8 +214,8 @@ internal object DiagnosticSync {
             "Notifications · newest first\nP process · N request · labels reset on service restart\nSystem $enabled · Daemon setting $daemon\n" +
             "Host at export · background restricted $restricted · device idle $idle · power save mode $power · interactive $interactive · battery $battery · battery optimization exempt $exempt · data saver $data\n$notifications" +
             (if (share.isEmpty()) "" else "\n\nShare · oldest first · P process · A attempt\n$share"),
-            utf8Size(guestFiles) + 2 + utf8Size(offlineDb) + 2 + utf8Size(offlinePoll) + 2)
-        return body + "\n\n" + guestFiles + "\n\n" + offlineDb + "\n\n" + offlinePoll
+            utf8Size(guestFiles) + 2 + utf8Size(offlineDb) + 2 + utf8Size(offlinePoll) + 2 + utf8Size(checkin) + 2)
+        return body + "\n\n" + guestFiles + "\n\n" + offlineDb + "\n\n" + offlinePoll + "\n\n" + checkin
     }
 
     // The selected URI stays in no-backup storage. Neither URI nor credentials

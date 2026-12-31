@@ -116,7 +116,10 @@ fixture = r'''
     }
 '''.replace('COLLECTOR', collector)
 
-cache = Path(os.environ.get('GRADLE_USER_HOME', Path.home() / '.gradle')) / 'caches/modules-2/files-2.1'
+cache_home = Path(os.environ.get('GRADLE_USER_HOME', Path.home() / '.gradle'))
+if 'GRADLE_USER_HOME' not in os.environ and not cache_home.exists():
+    cache_home = Path.home() / 'tools/gradle-cache'
+cache = cache_home / 'caches/modules-2/files-2.1'
 version = re.search(r'kotlin = "([^"]+)"', (root / 'gradle/libs.versions.toml').read_text())[1]
 
 def jar(group, name, version='*'):
@@ -139,7 +142,7 @@ with TemporaryDirectory() as work:
     entry_sources, dexes = prepare(source, work)
     subprocess.run(['java', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                     '-no-stdlib', '-no-reflect', '-classpath', os.pathsep.join([stdlib, annotations]),
-                    '-d', str(work / 'classes'), str(test), *map(str, entry_sources)], check=True, timeout=60)
+                    '-d', str(work / 'classes'), str(test), *map(str, entry_sources)], check=True, timeout=120)
     subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'classes'), stdlib]),
                     'FieldReaderTests'], check=True, timeout=20)
     subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'classes'), stdlib]),
