@@ -87,38 +87,39 @@ internal object ProtobufPayload {
         return longest
     }
 
-    private val urlOnly = Regex("(?i)(?:[a-z][a-z0-9+.-]*://|www\\.)\\S+")
-    private val spaces = Regex("\\s+")
-    private val identifier = Regex("[\\p{ASCII}&&[\\w@./:+\\-=]]+")
+    private val englishWords = Regex("[A-Za-z]+(?:'[A-Za-z]+)?")
     fun humanText(text: String): Boolean {
-        // Check the original field too: trim must not hide boundary wire/control bytes.
-        if (text.any { it.isISOControl() && it !in "\t\n\r" }) return false
-        val plain = text.trim()
-        if (plain.length < 2 || identifier.matches(plain)) return false
-        // Match each token once; repeated URL schemes cannot cause nested-regex backtracking.
-        if (plain.splitToSequence(spaces).all { urlOnly.matches(it.trim('<', '>', '"', '\'')) }) return false
-        var count = 0; var letters = 0; var cjk = 0; var spaces = 0; var punct = 0
+        // Evaluate the whole candidate before normalization or clipping. Unknown is generic.
+        val plain = text.trim(' ')
+        var count = 0; var cjk = 0; var latin = 0; var symbols = 0; var spaces = 0
         var index = 0
         while (index < plain.length) {
             val point = plain.codePointAt(index)
             val type = Character.getType(point)
-            if (point == 0xfffd || type in listOf(Character.FORMAT.toInt(), Character.SURROGATE.toInt(),
-                    Character.PRIVATE_USE.toInt(), Character.UNASSIGNED.toInt()) ||
-                (Character.isISOControl(point) && point !in listOf(9, 10, 13))) return false
-            if (Character.isLetter(point)) letters++
-            if (point in 0x3400..0x9fff || point in 0xf900..0xfaff || point in 0x20000..0x323af ||
-                point in 0x3040..0x30ff || point in 0xac00..0xd7af) cjk++
-            if (Character.isWhitespace(point)) spaces++
-            if (type in listOf(Character.CONNECTOR_PUNCTUATION.toInt(), Character.DASH_PUNCTUATION.toInt(),
-                    Character.START_PUNCTUATION.toInt(), Character.END_PUNCTUATION.toInt(),
-                    Character.OTHER_PUNCTUATION.toInt(), Character.INITIAL_QUOTE_PUNCTUATION.toInt(),
-                    Character.FINAL_QUOTE_PUNCTUATION.toInt())) punct++
+            if (point == 0xfffd || Character.isISOControl(point) || type in listOf(
+                    Character.FORMAT.toInt(), Character.SURROGATE.toInt(),
+                    Character.PRIVATE_USE.toInt(), Character.UNASSIGNED.toInt())) return false
+            val asian = point in 0x3400..0x9fff || point in 0xf900..0xfaff ||
+                point in 0x20000..0x323af || point in 0x3040..0x30ff || point in 0xac00..0xd7af
+            // Non-ASCII Latin/other scripts in an English candidate are uncertain;
+            // this also rejects common UTF-8-as-Latin-1 mojibake (even inside a sentence).
+            if (Character.isLetter(point) && !asian && point !in 65..90 && point !in 97..122) return false
+            when {
+                asian -> cjk++
+                point in 65..90 || point in 97..122 -> latin++
+                point == 32 -> spaces++
+                else -> symbols++
+            }
             count++
             index += Character.charCount(point)
         }
-        // Natural-language signals, not merely printable bytes or a wire-tag fragment like @z.
-        return (letters >= 4 || cjk >= 2) && (cjk >= 2 || spaces > 0 || punct > 0) &&
-            (cjk + spaces + punct) * 100 >= count * 8 && punct * 2 <= count
+        if (count < 8 || symbols * 100 > count * 20) return false
+        if (cjk * 100 >= count * 60) return true
+        // Spaced English, allowing a small amount of mixed CJK and normal punctuation.
+        val words = englishWords.findAll(plain).map { it.value }.toList()
+        return spaces > 0 && latin * 100 >= count * 60 &&
+            (latin + cjk) * 100 >= count * 65 && words.count { it.length >= 2 } >= 2 &&
+            words.none { it.length > 24 }
     }
 
     fun shape(bytes: ByteArray, maxBytes: Int, guard: () -> Unit): String {

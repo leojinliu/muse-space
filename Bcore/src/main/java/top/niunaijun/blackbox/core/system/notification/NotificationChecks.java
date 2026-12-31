@@ -1860,20 +1860,35 @@ public final class NotificationChecks {
         return report != null && PRESENCE_SCAN_EVIDENCE.matcher(report).find();
     }
 
+    // Only a complete, unambiguous static Intent getter probe may supply an extra key.
+    // No session value is stored here or included in diagnostics.
+    public static String sessionLinkExtra(Context ctx) {
+        String report = readPresenceCandidates(ctx);
+        if (report == null || !report.contains("session_link_v1 read_only=1 values=0 complete=1 dropped=0\n")) return null;
+        java.util.regex.Matcher match = java.util.regex.Pattern.compile(
+                "(?m)^session_link_selected=((?i:(?:[a-z][a-z0-9_]*\\.)*(?:extra[_.]?)?(?:session|chat|conversation)[_.]?id))$")
+                .matcher(report);
+        return match.find() && match.group(1).length() <= 80 ? match.group(1) : null;
+    }
+
     private static boolean presenceProbeHasEvidence(String report) {
         return report != null && java.util.regex.Pattern.compile(
-                "(?m)^method_dump presence_probe_v2 found=0*[1-9][0-9]*(?=[ \\t\\r\\n]|$)")
+                "(?m)^method_dump presence_probe_v[23] found=0*[1-9][0-9]*(?=[ \\t\\r\\n]|$)")
                 .matcher(report).find();
     }
 
     private static boolean preservesPresenceProbe(String existing, String next) {
         if (!presenceProbeHasEvidence(existing)) return true;
         if (!presenceProbeHasEvidence(next)) return false;
+        // v3 changes to compact prioritized evidence; never let v2 overwrite it.
+        if (existing.contains("method_dump presence_probe_v3") && !next.contains("method_dump presence_probe_v3")) return false;
+        if (!existing.contains("method_dump presence_probe_v3") && next.contains("method_dump presence_probe_v3")) return true;
         // Partial/deadline/budget scans must not erase signatures or invoke evidence.
         java.util.Set<String> nextLines = new java.util.HashSet<>(
                 java.util.Arrays.asList(next.split("\\r?\\n")));
         for (String line : existing.split("\\r?\\n")) {
-            if ((line.startsWith("probe_dump ") || line.startsWith("  probe_invoke "))
+            if ((line.startsWith("probe_dump ") || line.startsWith("  probe_invoke ") ||
+                    line.startsWith("  probe_field ") || line.startsWith("  probe_decision ") || line.startsWith("probe_correlate "))
                     && !nextLines.contains(line)) return false;
         }
         return true;
@@ -1995,7 +2010,9 @@ public final class NotificationChecks {
                                     text.contains("method_dump lease_entry_v1")
                                     && !existing.contains("method_dump lease_entry_v1");
                             boolean presenceProbeUpgrade =
-                                    presenceProbeHasEvidence(text) && !presenceProbeHasEvidence(existing);
+                                    presenceProbeHasEvidence(text) && (!presenceProbeHasEvidence(existing)
+                                        || text.contains("method_dump presence_probe_v3") && !existing.contains("method_dump presence_probe_v3"));
+                            boolean sessionLinkUpgrade = text.contains("session_link_v1") && !existing.contains("session_link_v1");
                             // 1.7.1: compact, filtered readers replace the v1 report;
                             // positive readers also replace an earlier zero-hit probe.
                             boolean fieldReadsUpgrade =
@@ -2027,6 +2044,7 @@ public final class NotificationChecks {
                                     || lifecycleDumpUpgrade
                                     || presenceEntryUpgrade
                                     || leaseEntryUpgrade
+                                    || sessionLinkUpgrade
                                     || presenceProbeUpgrade
                                     || fieldReadsUpgrade;
                             // A complete string scan is not
@@ -2047,6 +2065,7 @@ public final class NotificationChecks {
                                     && !lifecycleDumpUpgrade
                                     && !presenceEntryUpgrade
                                     && !leaseEntryUpgrade
+                                    && !sessionLinkUpgrade
                                     && !presenceProbeUpgrade
                                     && !fieldReadsUpgrade
                                     && existing.contains("xref_scan")
@@ -3055,7 +3074,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.8.1 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.8.2 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);

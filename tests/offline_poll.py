@@ -200,6 +200,10 @@ object BlackBoxCore {
 ''',
         'Channel.kt': r'''
 package top.niunaijun.blackbox.core.system.notification
+object NotificationChecks {
+    var extra: String? = null
+    fun sessionLinkExtra(host: android.content.Context) = extra
+}
 object NotificationChannelManager {
     val APP_CHANNEL = android.app.NotificationChannel("host")
     fun get() = this
@@ -256,62 +260,62 @@ object OfflinePollTests {
             if (postThrows) error("PRIVATE_NOTIFICATION")
             if (!blocked) posts.add(p.id)
             !blocked
-        }, { wall }, { tick })
+        })
         var monitor = monitor()
-        fun advance(ms: Long = 15000) { tick += ms; wall += ms; row++; timestamp++ }
+        fun advance(ms: Long = 10000) { tick += ms; wall += ms; row++; timestamp++ }
         monitor.poll(p1)
         check(posts.isEmpty() && prefs.values["profile.412.rowid"] == 10L)
         roles = longArrayOf(1, 1, 1, 0, 0); advance(); monitor.poll(p1)
         check(posts.isEmpty())
         roles = longArrayOf(0, 0, 0, 1, 1); advance(); monitor.poll(p1)
         check(posts == listOf(412))
-        advance(59999); monitor.poll(p1); check(posts.size == 1)
-        advance(1); monitor.poll(p1); check(posts.size == 2)
-        monitor.poll(p2); check(posts.size == 2) // Every profile seeds independently.
-        advance(1); monitor.poll(p2); check(posts.last() == 987 && posts.size == 3)
-        monitor = monitor() // Restart: preferences retain both watermarks and cooldown.
+        advance(1); monitor.poll(p1); check(posts.size == 2) // No debounce, even within 60s.
         advance(1); monitor.poll(p1); check(posts.size == 3)
-        foreground = true; advance(60000); monitor.poll(p1)
-        check(posts.size == 3 && prefs.values["profile.412.rowid"] == row)
+        monitor.poll(p2); check(posts.size == 3) // Every profile seeds independently.
+        advance(1); monitor.poll(p2); check(posts.last() == 987 && posts.size == 4)
+        prefs.values["profile.412.notify_ms"] = wall // Old release cooldown is ignored.
+        monitor = monitor()
+        advance(1); monitor.poll(p1); check(posts.size == 5)
+        foreground = true; advance(); monitor.poll(p1)
+        check(posts.size == 5 && prefs.values["profile.412.rowid"] == row)
         foreground = false; roles = longArrayOf(0, 0, 0, 0, 0); monitor.poll(p1)
-        check(posts.size == 3) // Suppressed rows do not become queued alerts.
+        check(posts.size == 5) // Suppressed rows do not become queued alerts.
         roles[4] = 1; foregroundThrows = true; advance(); monitor.poll(p1)
-        check(posts.size == 4) // Unknown foreground tracking permits alerts.
+        check(posts.size == 6) // Unknown foreground tracking permits alerts.
         foregroundThrows = false
-        // Monotonic debounce survives an in-process wall clock jump.
-        wall -= 1_000_000; advance(1); monitor.poll(p1); check(posts.size == 4)
+        wall -= 1_000_000; advance(1); monitor.poll(p1); check(posts.size == 7)
         val saved = prefs.values.toMap()
         readThrows = true; advance(); monitor.poll(p1)
         check(prefs.values == saved)
-        readThrows = false; blocked = true; advance(60000); monitor.poll(p1)
-        check(posts.size == 4 && prefs.values["profile.412.rowid"] == row)
+        readThrows = false; blocked = true; advance(); monitor.poll(p1)
+        check(posts.size == 7 && prefs.values["profile.412.rowid"] == row)
         blocked = false; postThrows = true; advance(); monitor.poll(p1)
-        check(posts.size == 4 && prefs.values["profile.412.rowid"] == row)
+        check(posts.size == 7 && prefs.values["profile.412.rowid"] == row)
         postThrows = false; prefs.succeeds = false; advance(); monitor.poll(p1)
-        check(posts.size == 4)
-        prefs.succeeds = true; preview = null; advance(); monitor.poll(p2); check(posts.size == 5)
+        check(posts.size == 7)
+        prefs.succeeds = true; preview = null; advance(); monitor.poll(p2); check(posts.size == 8)
         row = 1; timestamp = 1; monitor.poll(p1)
-        check(posts.size == 5 && prefs.values["profile.412.rowid"] == 1L) // DB reset is baseline-only.
-        row = Long.MIN_VALUE; timestamp = Long.MIN_VALUE; monitor.poll(p1) // Empty DB baseline.
-        advance(60000); row = 1; timestamp = 100; monitor.poll(p1); check(posts.size == 6)
+        check(posts.size == 8 && prefs.values["profile.412.rowid"] == 1L)
+        row = Long.MIN_VALUE; timestamp = Long.MIN_VALUE; monitor.poll(p1)
+        advance(); row = 1; timestamp = 100; monitor.poll(p1); check(posts.size == 9)
         val report = counts.report()
-        for (part in listOf("offline_poll_v1", "ok=", "fail=2", "notify=6", "reset=2",
-                "baseline=2", "foreground=1", "debounce=3", "blocked=1", "notify_fail=1",
-                "preview_ok=6", "preview_fallback=2", "tap_target=profile_only",
-                "preview_source=snippet count=0", "preview_source=title count=0",
-                "preview_source=message count=6", "preview_source=fallback count=2",
+        for (part in listOf("offline_poll_v1", "ok=", "fail=2", "notify=9", "reset=2",
+                "baseline=2", "foreground=1", "foreground_unknown=1", "blocked=1", "notify_fail=1",
+                "preview_ok=9", "preview_fallback=2", "tap_target=probed_extra_or_profile",
+                "interval_s=10 debounce_s=0", "preview_source=snippet count=0", "preview_source=title count=0",
+                "preview_source=message count=9", "preview_source=fallback count=2",
                 "user=1", "human=1", "system=1", "unknown=")) check(report.contains(part)) { report }
         check(!report.contains("PRIVATE") && !report.contains("412") && !report.contains("987"))
         check(Poll.title("  My remark ", "Name") == "My remark")
         check(Poll.title(" ", " Name ") == "Name" && Poll.title(null, null) == "MuseSpace")
-        for (key in listOf("ok", "fail", "new", "notify", "baseline", "reset", "foreground", "debounce",
+        for (key in listOf("ok", "fail", "new", "notify", "baseline", "reset", "foreground", "foreground_unknown", "tap_session", "tap_profile",
                 "blocked", "notify_fail", "preview_ok", "preview_fallback",
                 "user", "human", "system", "assistant", "unknown")) {
             counts.add(key, Long.MAX_VALUE); counts.add(key)
         }
         val poll = counts.report()
         check(poll.length <= 1024 && !poll.contains("=-"))
-        val heading = "Presence candidates (1.8.1 budgeted; fixture)\n"
+        val heading = "Presence candidates (1.8.2 budgeted; fixture)\n"
         val presence = heading + "p".repeat(61024 - heading.length)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence + "\nMuse source\n" + "界".repeat(40000)
         val inventory = "g".repeat(16000); val offline = "d".repeat(15000)
@@ -332,10 +336,10 @@ object OfflinePollTests {
         File(args[0], "sql.txt").writeText(DB.sql)
         check(DB.previewReads == 0)
         DB.snapshot = listOf(11L, 101L, 0L, 0L, 0L, 1L, 0L, 11L)
-        DB.payload = """{"body":"**PRIVATE_PREVIEW**"}""".toByteArray()
+        DB.payload = """{"body":"Private preview text"}""".toByteArray()
         DB.session = "PRIVATE_SESSION".toByteArray()
         val fresh = Poll.read(db, Poll.Baseline(10, 100))
-        check(fresh.preview == "PRIVATEPREVIEW" && DB.previewBound == listOf("11"))
+        check(fresh.preview == "Private preview text" && DB.previewBound == listOf("11"))
         check(fresh.sessionId == "PRIVATE_SESSION" && DB.sessionBound == listOf("11"))
         File(args[0], "preview-sql.txt").writeText(DB.previewSql)
         File(args[0], "session-sql.txt").writeText(DB.sessionSql)
@@ -345,8 +349,7 @@ object OfflinePollTests {
         val sourceCounts = Poll.Counters()
         val sourcePrefs = SharedPreferences()
         var selected = fresh
-        val sourceMonitor = Poll.Monitor(sourcePrefs, sourceCounts, { _, _ -> selected }, { false }, { _, _ -> true },
-            { wall }, { tick })
+        val sourceMonitor = Poll.Monitor(sourcePrefs, sourceCounts, { _, _ -> selected }, { false }, { _, _ -> true })
         sourceMonitor.poll(p1)
         fun source(expected: Poll.PreviewSource, expectedText: String?) {
             selected = Poll.read(db, Poll.Baseline(10, 100))
@@ -364,16 +367,16 @@ object OfflinePollTests {
         DB.snippetMissing = true
         source(Poll.PreviewSource.title, "Thread title")
         DB.snippetMissing = false; DB.titleMissing = true
-        source(Poll.PreviewSource.message, "PRIVATEPREVIEW")
+        source(Poll.PreviewSource.message, "Private preview text")
         DB.titleMissing = false; DB.threadMissing = true
-        source(Poll.PreviewSource.message, "PRIVATEPREVIEW")
+        source(Poll.PreviewSource.message, "Private preview text")
         DB.threadMissing = false; DB.snippet = null; DB.title = null; DB.payload = null
         source(Poll.PreviewSource.fallback, null)
         val sourcesReport = sourceCounts.report()
         for (part in listOf("preview_source=snippet count=1", "preview_source=title count=2",
                 "preview_source=message count=2", "preview_source=fallback count=1")) check(sourcesReport.contains(part))
         check(!sourcesReport.contains("Thread") && !sourcesReport.contains("PRIVATE"))
-        DB.payload = """{"body":"**PRIVATE_PREVIEW**"}""".toByteArray()
+        DB.payload = """{"body":"Private preview text"}""".toByteArray()
         for (invalid in listOf(null, byteArrayOf(0xff.toByte()), "bad\nvalue".toByteArray(), ByteArray(513))) {
             DB.session = invalid
             val beforeThread = DB.threadReads
@@ -430,6 +433,11 @@ object OfflinePollTests {
         val method = Poll.javaClass.getDeclaredMethod("post", Context::class.java, Poll.Profile::class.java, String::class.java, String::class.java)
         method.isAccessible = true
         AppManager.mRemarkSharedPreferences.strings["Remark412"] = "Remark"
+        check(method.invoke(Poll, host, p1, "garbled_123", "SESSION_ONE") == true)
+        check("session_id" !in host.manager.posts.last().second.contentIntent!!.intent.extras)
+        check(host.manager.posts.last().second.text == "New message")
+        host.manager.posts.clear()
+        top.niunaijun.blackbox.core.system.notification.NotificationChecks.extra = "conversation_id"
         check(method.invoke(Poll, host, p1, null, "SESSION_ONE") == true)
         check(host.manager.posts.single().let { it.first == "musespace-offline:412" &&
             it.second.title == "Remark" && it.second.text == "New message" && it.second.channel == "host" })
@@ -443,6 +451,7 @@ object OfflinePollTests {
         for ((tap, profile) in listOf(firstTap to p1, secondTap to p2)) {
             check(tap.intent.cls == ShortcutActivity::class.java && tap.intent.action == Intent.ACTION_MAIN)
             check(tap.intent.extras == mapOf("pkg" to "com.facebook.aura", "userId" to profile.id,
+                "session_extra_key" to "conversation_id",
                 "session_id" to if (profile.id == p1.id) "SESSION_ONE" else "SESSION_TWO"))
         }
         check(method.invoke(Poll, host, p1, "Replacement", "SESSION_REPLACED") == true)
@@ -451,7 +460,7 @@ object OfflinePollTests {
         check(secondTap.intent.extras["session_id"] == "SESSION_TWO")
         check(method.invoke(Poll, host, p1, "No session", null) == true)
         check("session_id" !in firstTap.intent.extras)
-        check(!Poll.report().contains("SESSION") && Poll.report().contains("tap_target=profile_only"))
+        check(!Poll.report().contains("SESSION") && Poll.report().contains("tap_target=probed_extra_or_profile"))
         host.manager.enabled = false; check(method.invoke(Poll, host, p1, null, "SESSION_ONE") == false)
         host.manager.enabled = true; host.manager.channel.importance = 0
         check(method.invoke(Poll, host, p1, null, "SESSION_ONE") == false)
@@ -462,7 +471,7 @@ object OfflinePollTests {
         while (BlackBoxCore.discovered == 0 && System.nanoTime() < until) Thread.sleep(1)
         check(BlackBoxCore.discovered == 1)
         check(Thread.getAllStackTraces().keys.count { it.name == "musespace-offline-poll" } == 1)
-        println("PASS 1.8.1 production host poller: baseline/restart, roles, debounce, foreground, failures, paths, previews, profile taps and export retention")
+        println("PASS 1.8.2 production host poller: baseline/restart, roles, no debounce, exact foreground, failures, paths, previews, profile taps and export retention")
     }
 
     private fun testPreviews() {
@@ -505,11 +514,11 @@ object OfflinePollTests {
             check(MessagePreview.extract(bytes) == longer)
         // Thread fields recover plain UTF-8, JSON strings/objects, wire fields and printable runs.
         fun thread(value: String) = MessagePreview.extractThread(value.toByteArray())
-        check(thread("Hello") == "Hello" && thread("Planning") == "Planning")
+        check(thread("Hello") == null && thread("Planning") == null)
         check(thread("Raw Unicode 你好 reply") == "Raw Unicode 你好 reply")
-        check(thread("test-title") == "test-title")
-        check(thread("a".repeat(200)) == "a".repeat(120))
-        check(thread("""{"message":{"text":"**Thread** reply"}}""") == "Thread reply")
+        check(thread("test-title") == null)
+        check(thread("a".repeat(200)) == null)
+        check(thread("""{"message":{"text":"Thread reply"}}""") == "Thread reply")
         check(thread("\"Thread title\"") == "Thread title")
         check(thread("""{"id":"PRIVATE_METADATA"}""") == null)
         check(thread("{broken human text") == null)
@@ -521,16 +530,16 @@ object OfflinePollTests {
         check(exactly32.length == 32)
         check(MessagePreview.extractThread(text(1, exactly32)) == exactly32)
         check(MessagePreview.extractThread(byteArrayOf(0xff.toByte(), 0) + "A printable thread reply".toByteArray() +
-            byteArrayOf(0, 0xff.toByte())) == "A printable thread reply")
-        check(MessagePreview.extractThread(byteArrayOf(0, 1) + "只有中文".toByteArray()) == "只有中文")
+            byteArrayOf(0, 0xff.toByte())) == null)
+        check(MessagePreview.extractThread(byteArrayOf(0, 1) + "只有中文".toByteArray()) == null)
         check(MessagePreview.extractThread(byteArrayOf(0, 1) + "token-123_456".toByteArray()) == null)
         check(thread("界".repeat(119) + "😀more") == "界".repeat(119))
         check(thread("界".repeat(200)) == "界".repeat(120))
         check(MessagePreview.extractThread(ByteArray(MessagePreview.MAX_BYTES + 1) { 65 }) == null)
         check(MessagePreview.extractThread(byteArrayOf(0x1f, 0x8b.toByte(), 0)) == null)
         check(MessagePreview.extractThread(gzip("Thread compressed reply".toByteArray())) == "Thread compressed reply")
-        check(MessagePreview.extract(text(1, "只有中文")) == "只有中文")
-        check(MessagePreview.extract(text(1, "好的")) == "好的")
+        check(MessagePreview.extract(text(1, "只有中文")) == null)
+        check(MessagePreview.extract(text(1, "好的")) == null)
         check(MessagePreview.extract(text(1, "word ".repeat(100)))?.length == 120)
         check(MessagePreview.extract(text(1, "界".repeat(119) + "😀more")) == "界".repeat(119))
         check(MessagePreview.extract(field(1, byteArrayOf(0xff.toByte())) + text(2, longer)) == longer)
@@ -562,25 +571,32 @@ object OfflinePollTests {
                 zlib(ByteArray(MessagePreview.MAX_BYTES + 1) { 65 }), byteArrayOf(0x1f, 0x8b.toByte(), 0)))
             check(MessagePreview.extract(bytes) == null)
         check(MessagePreview.extract(base64(base64(base64(base64(json.toByteArray()))))) == null)
-        check(preview("""{"text":"**Hello** _world_ [link](https://example.test)"}""") == "Hello world link")
-        check(preview("""{"envelope":[{"message":{"content":[{"text":"# Heading\n> Reply\n- item"}]}}]}""") == "Heading Reply item")
-        check(preview("""{"id":"PRIVATE_ID","data":{"BODY":"nested"}}""") == "nested")
-        check(preview("""{"text":" ","content":["First", "Second"]}""") == "First")
+        check(preview("""{"text":"Hello world link"}""") == "Hello world link")
+        check(preview("""{"envelope":[{"message":{"content":[{"text":"# Heading\n> Reply\n- item"}]}}]}""") == null)
+        check(preview("""{"id":"PRIVATE_ID","data":{"BODY":"nested"}}""") == null)
+        check(preview("""{"text":" ","content":["First", "Second"]}""") == null)
         check(preview("""{"id":"PRIVATE_ID","other":"PRIVATE_METADATA","text":42,"body":true}""") == null)
-        check(preview("""{"content":{"id":"PRIVATE_ID"},"message":"Usable"}""") == "Usable")
-        check(preview("""{"text":"```kotlin\nval answer = 42\n```"}""") == "val answer = 42")
-        check(preview("""{"text":"line\n\t\u0000next"}""") == "line next")
-        check(preview("""[{"wrapper":{"text":"你好，世界 👋"}}]""") == "你好，世界 👋")
+        check(preview("""{"content":{"id":"PRIVATE_ID"},"message":"Usable"}""") == null)
+        check(preview("""{"text":"```kotlin\nval answer = 42\n```"}""") == null)
+        check(preview("""{"text":"line\n\t\u0000next"}""") == null)
+        check(preview("""[{"wrapper":{"text":"你好，世界 👋"}}]""") == null)
         check(preview("""{"text":"escaped \"quote\" \\ path { literal }"}""") == "escaped \"quote\" \\ path { literal }")
         for (bad in listOf("", "{broken", "[]", "null", "42", "\"raw string\"",
                 "/*comment*/{}",
                 """{"text":"***   ```"}""", "[".repeat(33) + "]".repeat(33))) check(preview(bad) == null)
+        for (bad in listOf("abc def", "garbled_12345678", "A human text\uFFFD", "A human\u0000text",
+                "Human text\nwith controls", "abcdefgh#$%^&*()!", "Ã¤Â½Â Ã¥Â¥Â½", "English\u202E hidden", "Hello ÃÂ world")) {
+            check(thread(bad) == null) { "unsafe thread accepted" }
+            check(MessagePreview.clean(bad) == null) { "unsafe display accepted" }
+        }
+        check(thread("这是一个可以显示的正常消息") == "这是一个可以显示的正常消息")
+        check(thread("Hello there") == "Hello there")
         check(MessagePreview.extract(null) == null)
         val long = """{"text":"${"a".repeat(119)}😀more"}"""
-        check(preview(long) == "a".repeat(119))
+        check(preview(long) == null)
         check(preview("""{"text":"${"界".repeat(200)}"}""") == "界".repeat(120))
-        val exact = """{"text":"${"x".repeat(MessagePreview.MAX_BYTES - 11)}"}"""
-        check(exact.toByteArray().size == MessagePreview.MAX_BYTES && preview(exact) == "x".repeat(120))
+        val exact = """{"text":"${"human ".repeat((MessagePreview.MAX_BYTES - 11) / 6)}${" ".repeat((MessagePreview.MAX_BYTES - 11) % 6)}"}"""
+        check(exact.toByteArray().size == MessagePreview.MAX_BYTES && preview(exact) == "human ".repeat(20))
         check(preview(exact + " ") == null)
         check(preview("[" + "{},".repeat(2100) + """{"text":"too late"}]""") == null)
     }

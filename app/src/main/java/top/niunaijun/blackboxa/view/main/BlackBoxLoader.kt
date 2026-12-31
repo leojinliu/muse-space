@@ -359,8 +359,8 @@ class BlackBoxLoader {
                 presenceCandidateReport(
                     if (initialReason == 0) "cnf" else "loaded",
                     loaded, loadFail, scan,
-                    methodSection + stringSection +
-                        describeSection))
+                    budgetPresenceSection(stringSection + methodSection +
+                        describeSection)))
             for ((_, c) in loaded) {
                 if (c == null) continue
                 val r = tryPresenceOn(c)
@@ -718,6 +718,7 @@ class BlackBoxLoader {
         data class Entry(val name: String, val text: String, val score: Int)
         val entries = ArrayList<Entry>()
         var complete = if (scan.complete) 1 else 0
+        if (methodSection.contains("presence_sections_omitted=")) complete = 0
         for (i in loaded.indices) {
             val (name, c) = loaded[i]
             if (System.currentTimeMillis() > deadline) {
@@ -745,7 +746,7 @@ class BlackBoxLoader {
         }
         entries.sortWith(compareByDescending<Entry> { it.score }
             .thenBy { it.name })
-        val body = StringBuilder()
+        val body = StringBuilder(methodSection)
         // Byte budget (not chars) with space reserved for
         // the header and every candidate name, so the
         // omitted-names tail can never be cut off by
@@ -779,14 +780,13 @@ class BlackBoxLoader {
                     utf8(methodSection) - 900)
             var namesOmitted = 0
             for (name in omitted) {
-                if (utf8(body.toString()) + utf8(name) + 1 > nameBudget) {
+                if (utf8(body.toString()) - utf8(methodSection) + utf8(name) + 1 > nameBudget) {
                     namesOmitted++
                 } else body.append(name).append('\n')
             }
             if (namesOmitted > 0) body.append("candidate names omitted=")
                 .append(namesOmitted).append('\n')
         }
-        body.append(methodSection)
         return "scan=(lifecycle|presence)|aura+(surface|visibility|foreground|background) inner excluded " +
             scan.stats() +
             " candidates=" + loaded.size +
@@ -813,6 +813,22 @@ class BlackBoxLoader {
         val target: String,
         val invokes: List<String> = emptyList()
     )
+
+    // Producers reserve the first 58k for ordered evidence, before legacy class details.
+    // Whole lines only: session and v3 sections lead, so the shared 60k cap cannot cut them.
+    private fun budgetPresenceSection(text: String): String {
+        if (text.toByteArray(Charsets.UTF_8).size <= 58000) return text
+        val out = StringBuilder()
+        var bytes = 0
+        var omitted = 0
+        var full = false
+        for (line in text.lineSequence()) {
+            val size = line.toByteArray(Charsets.UTF_8).size + 1
+            if (full || bytes + size > 57900) { omitted++; full = true }
+            else { out.append(line).append('\n'); bytes += size }
+        }
+        return out.append("presence_sections_omitted=").append(omitted).append('\n').toString()
+    }
 
     private data class DexMethodHit(
         val clazz: String, val name: String,
@@ -852,12 +868,13 @@ class BlackBoxLoader {
     private val leaseStringTargets = linkedSetOf("presence_surface", "host_lease", "operation_lease")
 
     // 1.8.0: DEX-only evidence. Never enters reflection loading or guest dispatch.
-    private val presenceProbeClasses = linkedSetOf("LX/6fe;", "LX/6fg;", "LX/7Uv;")
+    private val presenceProbeClasses = linkedSetOf("LX/6fe;", "LX/6fg;", "LX/7Uv;",
+        leaseDumpClass, gatewayDumpClass, hostDumpClass, engineDumpClass)
     private fun namedPresenceProbe(owner: String): Boolean {
         val name = owner.substringAfterLast('/').lowercase()
         return owner in presenceProbeClasses ||
             (owner.startsWith("Lcom/facebook/aura/gateway/") &&
-                (name.contains("lease") || name.contains("surface")))
+                (name.contains("lease") || name.contains("surface") || name.contains("presence") || name.contains("transport")))
     }
     private class PresenceProbeClass {
         val methods = LinkedHashMap<String, GatewayMethodDump>()
@@ -874,14 +891,39 @@ class BlackBoxLoader {
         scan.classes[owner] = entry
     }
 
+    private fun probePriority(dump: GatewayMethodDump): Int =
+        dump.fields.size * 4 + dump.decisions.size * 2 + dump.invokes.count { probeCallKind(it) != "call" } * 8
+
+    private fun probeCallKind(signature: String): String {
+        val low = signature.lowercase()
+        return when {
+            listOf("release", ".close(", ".remove(").any { it in low } -> "release"
+            listOf("acquire", ".put(", ".add(").any { it in low } -> "lease_write"
+            "snapshot" in low || signature.startsWith(gatewayDumpClass + ".A03(") -> "snapshot"
+            "transport" in low || "sendpresence" in low || "publishpresence" in low -> "transport"
+            else -> "call"
+        }
+    }
+
     private fun describePresenceProbe(scan: PresenceProbeScan, deadlineHit: Boolean): String {
-        val out = StringBuilder("method_dump presence_probe_v2 found=" + scan.classes.values.sumOf { it.methods.size } +
+        val out = StringBuilder("method_dump presence_probe_v3 found=" + scan.classes.values.sumOf { it.methods.size } +
             " classes=" + scan.classes.size + " classes_dropped=" + scan.dropped +
-            " deadline_hit=" + (if (deadlineHit) 1 else 0) + " read_only=1 values=0\n")
+            " deadline_hit=" + (if (deadlineHit) 1 else 0) + " read_only=1 values=0 static_evidence=1\n")
         val dynamic = scan.classes.keys.filter { it !in presenceProbeClasses }.sorted()
         var omitted = 0L
+        // Correlation uses exact field descriptors shared by writers and snapshot readers.
+        // These are code sites, not a claim about runtime lease state or branch outcomes.
+        val accesses = scan.classes.values.flatMap { it.methods.values }.flatMap { it.fields }.groupBy { it.field }
+        var correlationBytes = 0
+        for ((field, sites) in accesses.toSortedMap()) {
+            if (sites.none { it.write } || sites.none { !it.write }) continue
+            val line = "probe_correlate field=" + field + " writes=" + sites.count { it.write } +
+                " reads=" + sites.count { !it.write } + "\n"
+            val size = line.toByteArray(Charsets.UTF_8).size
+            if (correlationBytes + size > 1200) omitted++ else { out.append(line); correlationBytes += size }
+        }
         for (owner in presenceProbeClasses + dynamic) {
-            // Independent shares ensure late fixed targets survive dynamic class noise.
+            // Independent shares and priority selection protect late release/transport methods.
             val budget = if (owner in presenceProbeClasses) 1200 else 2000 / maxOf(1, dynamic.size)
             val entry = scan.classes[owner]
             val header = "probe_class " + owner + " methods=" + (entry?.methods?.size ?: 0) +
@@ -889,23 +931,81 @@ class BlackBoxLoader {
             var bytes = header.toByteArray(Charsets.UTF_8).size
             if (bytes > budget) { omitted++; continue }
             out.append(header)
-            val shown = LinkedHashMap<String, GatewayMethodDump>()
-            for ((signature, dump) in entry?.methods.orEmpty()) {
-                val line = "probe_dump " + signature + " access=" + dump.access +
-                    " invokes_dropped=" + dump.invokesDropped + "\n"
-                val size = line.toByteArray(Charsets.UTF_8).size
-                if (bytes + size > budget / 2) { omitted += 1 + dump.invokes.size; continue }
-                out.append(line); bytes += size; shown[signature] = dump
+            fun line(value: String) {
+                val size = value.toByteArray(Charsets.UTF_8).size
+                if (bytes + size > budget) omitted++ else { out.append(value); bytes += size }
             }
-            // Every invoke names its full caller; no string constants or field values.
-            for (row in 0 until 40) for ((signature, dump) in shown) {
-                if (row >= dump.invokes.size) continue
-                val line = "  probe_invoke " + signature + " -> " + dump.invokes[row] + "\n"
-                val size = line.toByteArray(Charsets.UTF_8).size
-                if (bytes + size > budget) omitted++ else { out.append(line); bytes += size }
+            val ranked = entry?.methods.orEmpty().entries.sortedWith(
+                compareByDescending<Map.Entry<String, GatewayMethodDump>> { probePriority(it.value) }.thenBy { it.key })
+            var headerBytes = 0
+            for ((signature, dump) in ranked) {
+                val value = "probe_dump " + shortFieldReader(signature) + " access=" + dump.access +
+                    " invokes_dropped=" + dump.invokesDropped + " evidence_dropped=" + dump.evidenceDropped + "\n"
+                val size = value.toByteArray(Charsets.UTF_8).size
+                if (headerBytes + size > budget / 3) omitted++ else { line(value); headerBytes += size }
+            }
+            // Important calls first; then interleave each method's field/branch sites.
+            // Ordinary call spam can never consume the release/transport budget.
+            for ((signature, dump) in ranked) for ((index, invoke) in dump.invokes.withIndex()) {
+                if (probeCallKind(invoke) == "call") continue
+                line("  probe_invoke " + shortFieldReader(signature) + " kind=" + probeCallKind(invoke) +
+                    " -> " + shortFieldReader(invoke) + " pc=" + (dump.invokePcs.getOrNull(index) ?: -1) + "\n")
+            }
+            for (row in 0 until 24) for ((signature, dump) in ranked) {
+                val caller = shortFieldReader(signature)
+                dump.fields.getOrNull(row)?.let { field ->
+                    line("  probe_field " + caller + " pc=" + field.pc +
+                        (if (field.write) " write " else " read ") + field.field + "\n")
+                }
+                dump.decisions.getOrNull(row)?.let { line("  probe_decision " + caller + " " + it + "\n") }
+            }
+            for (row in 0 until 40) for ((signature, dump) in ranked) {
+                val invoke = dump.invokes.getOrNull(row) ?: continue
+                if (probeCallKind(invoke) == "call") line("  probe_invoke " + shortFieldReader(signature) +
+                    " kind=call -> " + shortFieldReader(invoke) + " pc=" + (dump.invokePcs.getOrNull(row) ?: -1) + "\n")
             }
         }
-        return out.append("presence_probe_v2 lines_omitted=").append(omitted).append('\n').toString()
+        return out.append("presence_probe_v3 lines_omitted=").append(omitted).append('\n').toString()
+    }
+
+    // 1.8.2: static guest DEX strings and adjacent Intent getter operands only.
+    // Schemes are candidates, never launched. No URI tails, values or guest invocation.
+    private class SessionLinkScan {
+        val keys = linkedSetOf<String>()
+        val schemes = linkedSetOf<String>()
+        val readers = linkedMapOf<String, MutableSet<String>>()
+        var dropped = 0
+        fun key(value: String): Boolean = value.length <= 80 && Regex(
+            "(?i)(?:[a-z][a-z0-9_]*\\.)*(?:extra[_.]?)?(?:session|chat|conversation)[_.]?id").matches(value)
+        fun literal(value: String): String? {
+            if (key(value)) {
+                if (value !in keys && keys.size >= 32) { dropped++; return null }
+                keys.add(value); return value
+            }
+            val scheme = Regex("^([a-z][a-z0-9+.-]{1,31})://").find(value)?.groupValues?.get(1)
+            if (scheme != null && scheme !in setOf("http", "https", "file", "content")) {
+                if (schemes.size < 16) schemes.add(scheme) else if (scheme !in schemes) dropped++
+            }
+            return null
+        }
+        fun reader(key: String, caller: String) {
+            if (key !in keys || !this.key(key) || caller.startsWith("Ltop/niunaijun/")) return
+            val owners = readers.getOrPut(key) { linkedSetOf() }
+            if (caller.length <= 512 && owners.size < 8) owners.add(caller) else dropped++
+        }
+        fun report(complete: Boolean): String {
+            val proven = readers.filterValues { it.isNotEmpty() }.keys
+            val selected = proven.singleOrNull()?.takeIf { complete && dropped == 0 }
+            val out = StringBuilder("session_link_v1 read_only=1 values=0 complete=" +
+                (if (complete) 1 else 0) + " dropped=" + dropped + "\n")
+            out.append("session_link_selected=").append(selected ?: "none").append('\n')
+            for (key in keys.sorted()) {
+                out.append("session_link_key ").append(key).append(" getter_hits=")
+                    .append(readers[key]?.size ?: 0).append('\n')
+            }
+            for (scheme in schemes.sorted()) out.append("session_link_scheme ").append(scheme).append('\n')
+            return out.toString()
+        }
     }
 
     private fun isLeaseDumpMethod(name: String, params: List<String>): Boolean =
@@ -950,6 +1050,7 @@ class BlackBoxLoader {
     // Separate from XrefCandidate: diagnostic callers must never enter tries.
     private class CallerXrefScan(leaseTargets: Set<String>) {
         val presenceProbe = PresenceProbeScan()
+        val sessionLink = SessionLinkScan()
         val leaseCallers = LeaseMethodRefs()
         val leaseStrings = leaseTargets.associateWith { LeaseMethodRefs() }
         val fieldReads = FieldReadScan()
@@ -1137,11 +1238,17 @@ class BlackBoxLoader {
         return sb.toString()
     }
 
+    private data class ProbeField(val field: String, val write: Boolean, val pc: Int)
+
     private data class GatewayMethodDump(
         val access: Int,
         val invokes: List<String>,
         val strings: List<String>,
-        val invokesDropped: Int = 0
+        val invokesDropped: Int = 0,
+        val fields: List<ProbeField> = emptyList(),
+        val decisions: List<String> = emptyList(),
+        val evidenceDropped: Int = 0,
+        val invokePcs: List<Int> = emptyList()
     )
 
     private fun describeGatewayMethods(
@@ -1886,6 +1993,8 @@ class BlackBoxLoader {
                 .append(pOmitted).append("\n")
         }
         return Triple(sb.toString(),
+            callerXrefs.sessionLink.report(!methodDeadlineHit && errors == 0 && skippedEntries == 0L &&
+                sourcesOk == unique.size && dexParsed > 0) +
             describePresenceProbe(callerXrefs.presenceProbe, methodDeadlineHit) +
                 describeFieldReads(callerXrefs.fieldReads, methodDeadlineHit) +
                 describeCallerXrefs(callerXrefs, methodDeadlineHit) +
@@ -2211,6 +2320,7 @@ class BlackBoxLoader {
         }
         val targetIdx = HashMap<Long, String>()
         val leaseTargetIdx = HashMap<Long, String>()
+        val sessionTargetIdx = HashMap<Long, String>()
         metadata.stage = DexFailureStage.string_table
         var si = 0L
         while (si < stringIdsSize) {
@@ -2222,6 +2332,11 @@ class BlackBoxLoader {
             stringCounters[0]++
             readDexEntry(metadata, invalidStrings, si.toInt()) {
                 val (off, end) = stringBounds(si)
+                if (end - off in 4..160 && listOf("session", "chat", "conversation", "://").any { containsAscii(off, end, it) }) {
+                    callerXrefs.sessionLink.literal(String(b, off, end - off, Charsets.UTF_8))?.let {
+                        sessionTargetIdx[si] = it
+                    }
+                }
                 if (end - off in 10..16) {
                     val raw = String(b, off, end - off, Charsets.UTF_8)
                     if (raw in leaseStringTargets) leaseTargetIdx[si] = raw
@@ -2387,7 +2502,7 @@ class BlackBoxLoader {
                         typeAt(classIdx) == lifecycleStateClass
                     // Invoke callers must be found even without xref strings
                     // and outside the targeted dump classes.
-                    if (dataOff == 0 || (targetIdx.isEmpty() && leaseTargetIdx.isEmpty() && !dumpClass && !namedProbe &&
+                    if (dataOff == 0 || (targetIdx.isEmpty() && leaseTargetIdx.isEmpty() && sessionTargetIdx.isEmpty() && !dumpClass && !namedProbe &&
                             lifecycleConstructors.isEmpty() && engineA0ARefs.isEmpty() &&
                             stateConstructorRefs.isEmpty() && stateFieldRefs.isEmpty() &&
                             presenceMethodRefs.isEmpty() && leaseMethodRefs.isEmpty())) return@classEntry
@@ -2426,13 +2541,24 @@ class BlackBoxLoader {
                                 validateMethod(methodIdx)
                                 val probeSignature = if (collectProbe) classDesc + "." + methodSignature(methodIdx) else null
                                 val probeInvokes = ArrayList<String>()
+                                val probeInvokePcs = ArrayList<Int>()
                                 var probeDropped = 0
+                                val probeFields = ArrayList<ProbeField>()
+                                val probeDecisions = ArrayList<String>()
+                                var probeEvidenceDropped = 0
                                 fun recordProbeMethod() {
                                     if (probeSignature == null) return
                                     if (probeClass.methods.containsKey(probeSignature)) return
-                                    if (probeSignature.length > 1024 || probeClass.methods.size >= 48) probeClass.dropped++
-                                    else probeClass.methods[probeSignature] = GatewayMethodDump(
-                                        access.toInt(), probeInvokes.toList(), emptyList(), probeDropped)
+                                    val dump = GatewayMethodDump(access.toInt(), probeInvokes.toList(), emptyList(),
+                                        probeDropped, probeFields.toList(), probeDecisions.toList(), probeEvidenceDropped, probeInvokePcs.toList())
+                                    if (probeSignature.length > 1024) { probeClass.dropped++; return }
+                                    if (probeClass.methods.size >= 48) {
+                                        val weakest = probeClass.methods.minByOrNull { probePriority(it.value) }!!
+                                        probeClass.dropped++
+                                        if (probePriority(weakest.value) >= probePriority(dump)) return
+                                        probeClass.methods.remove(weakest.key)
+                                    }
+                                    probeClass.methods[probeSignature] = dump
                                 }
                                 if (codeOff == 0L) recordProbeMethod()
                                 if (codeOff == 0L) return@methodEntry
@@ -2474,6 +2600,8 @@ class BlackBoxLoader {
                                 var presenceCallsDropped = 0
                                 var callsLeaseA00 = false
                                 val leaseStrings = LinkedHashSet<String>()
+                                var sessionKey: String? = null
+                                var sessionRegister = -1
                                 while (p + 2 <= end) {
                                     if ((p - code - 16) % 4096 == 0 &&
                                         System.currentTimeMillis() >= deadline) return i to true
@@ -2494,10 +2622,30 @@ class BlackBoxLoader {
                                             else -> throw IllegalArgumentException()
                                         }
                                         require(payloadBytes <= (end - p).toLong())
+                                        sessionKey = null; sessionRegister = -1
                                         p += payloadBytes.toInt()
                                         continue
                                     }
                                     require(opcodeLen(op) * 2 <= end - p)
+                                    if (probeSignature != null && op in 0x52..0x6d) {
+                                        val fieldIdx = u16(p + 2)
+                                        readDexEntry(metadata, invalidFields, fieldIdx) {
+                                            require(fieldIdx.toLong() in 0 until fieldIdsSize)
+                                            val fieldBase = fieldIdsOff + fieldIdx * 8
+                                            val field = typeAt(u16(fieldBase).toLong()) + "." + stringAt(u32(fieldBase + 4)) +
+                                                ":" + typeAt(u16(fieldBase + 2).toLong())
+                                            if (probeFields.size < 24 && field.length <= 512)
+                                                probeFields.add(ProbeField(field, op in 0x59..0x5f || op in 0x67..0x6d,
+                                                    (p - code - 16) / 2))
+                                            else probeEvidenceDropped++
+                                        }
+                                    }
+                                    if (probeSignature != null && (op in 0x32..0x3d || op in 0x2b..0x2c)) {
+                                        val pc = (p - code - 16) / 2
+                                        val offset = if (op in 0x32..0x3d) u16(p + 2).toShort().toInt() else u32(p + 2).toInt()
+                                        if (probeDecisions.size < 12) probeDecisions.add("pc=" + pc + " op=" + op + " target=" + (pc + offset))
+                                        else probeEvidenceDropped++
+                                    }
                                     if (op == 0x55) { // iget-boolean, format 22c (field@BBBB)
                                         val fieldIdx = u16(p + 2)
                                         if (fieldIdx.toLong() !in 0 until fieldIdsSize) {
@@ -2524,10 +2672,34 @@ class BlackBoxLoader {
                                                 u16(rBase).toLong())
                                             val rName = stringAt(
                                                 u32(rBase + 4))
+                                            // getStringExtra's key argument must be the immediately preceding
+                                            // const-string register. Mere co-occurrence never establishes a route.
+                                            val keyRegister = if (op == 0x6e && (unit ushr 12) == 2)
+                                                (u16(p + 4) ushr 4) and 15
+                                                else if (op == 0x74 && (unit ushr 8) == 2) u16(p + 4) + 1 else -1
+                                            if (sessionKey != null && keyRegister == sessionRegister &&
+                                                rClass == "Landroid/content/Intent;" &&
+                                                methodSignature(refIdx) == "getStringExtra(Ljava/lang/String;)Ljava/lang/String;" &&
+                                                (classDesc.startsWith("Lcom/facebook/aura/") || classDesc.startsWith("LX/")) &&
+                                                (methodSignature(methodIdx).startsWith("onCreate(") ||
+                                                    methodSignature(methodIdx).startsWith("onNewIntent("))) {
+                                                callerXrefs.sessionLink.reader(sessionKey!!, classDesc + "." + methodSignature(methodIdx))
+                                            }
                                             if (probeSignature != null) {
                                                 val invoke = rClass + "." + methodSignature(refIdx)
-                                                if (probeInvokes.size < 40 && invoke.length <= 1024) probeInvokes.add(invoke)
-                                                else probeDropped++
+                                                if (probeInvokes.size < 40 && invoke.length <= 1024) {
+                                                    probeInvokes.add(invoke); probeInvokePcs.add((p - code - 16) / 2)
+                                                }
+                                                else {
+                                                    probeDropped++
+                                                    if (invoke.length <= 1024 && probeCallKind(invoke) != "call") {
+                                                        val replace = probeInvokes.indexOfLast { probeCallKind(it) == "call" }
+                                                        if (replace >= 0) {
+                                                            probeInvokes[replace] = invoke
+                                                            probeInvokePcs[replace] = (p - code - 16) / 2
+                                                        }
+                                                    }
+                                                }
                                             }
                                             // Detect the target even after the invoke-detail caps.
                                             if (refIdx in leaseMethodRefs) callsLeaseA00 = true
@@ -2605,6 +2777,8 @@ class BlackBoxLoader {
                                             }
                                         }
                                     }
+                                    sessionKey = sessionTargetIdx[sIdx]
+                                    sessionRegister = if (sessionKey != null) unit ushr 8 else -1
                                     val target = targetIdx[sIdx]
                                     leaseTargetIdx[sIdx]?.let { leaseStrings.add(it) }
                                     if (target != null &&

@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.8.1-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.8.2-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='571' versionName='1.8.1'" in info
+assert "package: name='com.local.musespace' versionCode='572' versionName='1.8.2'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -64,11 +64,11 @@ for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycl
              b"SELECT COUNT(*) FROM", b"SELECT MAX(CASE WHEN typeof(", b"max_age=",
              b"profile_labels=report_local", b"musespace-offline-db", b"musespace-offline-db-deadline",
              b"offline_poll_v1", b"musespace-offline-poll", b"offline_messages", b"roles_new ",
-             b"musespace-offline:", b"New message", b"notify_ms",
+             b"musespace-offline:", b"New message", b"foreground_unknown",
              b"preview_ok", b"preview_fallback", b"length(CAST(json AS BLOB))",
              b"json_shape_v1", b"structure_only=1", b"paths_omitted=", b"ORDER BY rowid DESC LIMIT 3",
              b"Ljava/util/zip/GZIPInputStream;", b"Ljava/util/zip/InflaterInputStream;", b"Landroid/util/Base64;",
-             b"checkin-trigger-v181-", b"method_dump gateway_entry_v1", b"caller_xref lifecycle_constructors_v1",
+             b"checkin-trigger-v182-", b"method_dump gateway_entry_v1", b"caller_xref lifecycle_constructors_v1",
              b"caller_xref engine_a0a_v1", b"A0A()V", b"LX/6yp;", b"6yp", b"X.7Sj",
              b"caller_xref state_6yp_constructor_v1", b"<init>(ZZZZZZZZ)V", b"X.1bO",
              b"com.facebook.aura.gateway.service.HatchGatewayServiceManager",
@@ -89,15 +89,15 @@ for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycl
              b"Lcom/facebook/aura/gateway/service/HatchGatewayServiceManager;",
              b"clinit const-string "]:
     assert name in dex, name
-for marker in (b"proto_shape_v1", b"fields_omitted=", b"session_id", b"tap_target=profile_only",
-               b"presence_probe_v2", b"probe_class ", b"probe_dump ", b"probe_invoke ",
+for marker in (b"proto_shape_v1", b"fields_omitted=", b"session_id", b"tap_target=probed_extra_or_profile",
+               b"presence_probe_v3", b"probe_class ", b"probe_dump ", b"probe_invoke ",
                b"LX/6fe;", b"LX/6fg;", b"LX/7Uv;"):
     assert marker in dex, marker
-print("PASS 1.8.1 protobuf structure, session fallback and read-only presence probes")
+print("PASS 1.8.2 protobuf structure, session fallback and read-only presence probes")
 for marker in (b"head_bytes_v1", b"magic_only=1", b"printable_ratio=", b"entropy=",
                b"offline_threads", b"preview_source=", b"snippet", b"title", b"message", b"fallback"):
     assert marker in dex, marker
-print("PASS 1.8.1 thread previews, source counters and bounded header magic")
+print("PASS 1.8.2 thread previews, source counters and bounded header magic")
 assert b"skipPresence" not in dex
 for method in (b"registerFrameCommitCallback", b"unregisterFrameCommitCallback"):
     assert method in dex, method
@@ -111,7 +111,7 @@ assert b"guest_lifecycle" in dex
 print('PASS presence A/B markers in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','571'),('VERSION_NAME','"1.8.1"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','572'),('VERSION_NAME','"1.8.2"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -312,3 +312,9 @@ print("PASS covered Back retention, revalidation and disarm reason labels in rel
 for word in ("prepareSpaceTask", "_ms_launch_life", "launchLife", "launch_process_died"):
     assert word.encode() in dex,word
 print("PASS Space launch process lifetime and early death diagnostic in release DEX")
+
+for marker in (b"session_link_v1", b"session_link_selected=", b"session_extra_key", b"probe_correlate field=",
+               b"probe_field ", b"probe_decision ", b"evidence_dropped=", b"tap_session", b"tap_profile",
+               b"interval_s=10 debounce_s=0"):
+    assert marker in dex, marker
+print("PASS 1.8.2 strict preview, 10s notification polling, probed session taps and presence v3")

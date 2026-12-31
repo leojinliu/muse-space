@@ -16,7 +16,7 @@ internal object MessagePreview {
     private val marks = Regex("[*_`~]")
     private val whitespace = Regex("[\\p{Cc}\\p{Cf}\\s]+")
 
-    // Only snippet/title columns are allowed plain text and printable recovery.
+    // Only snippet/title columns are allowed complete, strictly decoded plain text.
     // Message JSON keeps its stricter metadata/wire-boundary rules below.
     fun extractThread(blob: ByteArray?): String? {
         if (blob == null || blob.isEmpty() || blob.size > MAX_BYTES) return null
@@ -41,29 +41,10 @@ internal object MessagePreview {
                 // accidental base64 interpretations of ordinary words or titles.
                 if (text != null && text.none { it.isISOControl() && it !in "\t\n\r" } && '\uFFFD' !in text)
                     clean(text)?.let { return it }
-                // Valid wire metadata is not a reason to scan through field boundaries.
-                if (wire.fields == null) printableScan(variant.bytes)?.let { return it }
             }
             null
         } catch (_: Exception) { null }
           catch (_: LinkageError) { null }
-    }
-
-    private fun printableScan(bytes: ByteArray): String? {
-        // Invalid UTF-8 and controls delimit runs; never silently join their neighbours.
-        val text = String(bytes, Charsets.UTF_8)
-        var start = 0
-        var longest: String? = null
-        fun consider(end: Int) {
-            val run = text.substring(start, end)
-            if (ProtobufPayload.humanText(run) && run.length > (longest?.length ?: 0)) longest = run
-        }
-        for (index in text.indices) if (text[index] == '\uFFFD' || text[index].isISOControl()) {
-            consider(index)
-            start = index + 1
-        }
-        consider(text.length)
-        return longest?.let(::clean)
     }
 
     fun extract(blob: ByteArray?): String? {
@@ -118,10 +99,11 @@ internal object MessagePreview {
         return find(root, 0)
     }
 
-    private fun clean(text: String): String? {
+    internal fun clean(text: String): String? {
+        if (!ProtobufPayload.humanText(text)) return null
         val plain = whitespace.replace(marks.replace(prefixes.replace(
             links.replace(fences.replace(text, ""), "$1"), ""), ""), " ").trim()
-        if (plain.none { it.isLetterOrDigit() }) return null
+        if (!ProtobufPayload.humanText(plain)) return null
         val clipped = plain.take(MAX_CHARS)
         // Do not leave half an emoji at the notification boundary.
         return if (clipped.lastOrNull()?.isHighSurrogate() == true) clipped.dropLast(1) else clipped

@@ -110,6 +110,24 @@ public final class EvidenceTests {
         assertCandidateRetention(probeStored, storedFields + probePositive.replace(
                 "  probe_invoke LX/6fe;.read()V -> Ljava/lang/String;.valueOf(I)Ljava/lang/String;\n", ""), probeStored);
         assertCandidateRetention(probeStored, storedFields + probePositive.replace("found=1", "found=0"), probeStored);
+        // Candidate-only, ambiguous and partial reports cannot authorize a tap extra.
+        for (String key : new String[]{"session_id", "conversationId", "com.facebook.aura.extra_chat_id"}) {
+            String route = "session_link_v1 read_only=1 values=0 complete=1 dropped=0\n"
+                    + "session_link_selected=" + key + "\n";
+            assertCandidateRetention("", route, route);
+            assert key.equals(NotificationChecks.sessionLinkExtra(BlackBoxCore.getContext()));
+            assertCandidateRetention("", route.replace("complete=1", "complete=0"), route.replace("complete=1", "complete=0"));
+            assert NotificationChecks.sessionLinkExtra(BlackBoxCore.getContext()) == null;
+        }
+        String v3 = probePositive.replace("presence_probe_v2", "presence_probe_v3")
+                + "  probe_field 6fe.read():V pc=0 read LX/6fe;.active:Z\n"
+                + "  probe_decision 6fe.read():V pc=2 op=56 target=4\n";
+        assertCandidateRetention(probeStored, storedFields + v3, storedFields + v3);
+        assertCandidateRetention(storedFields + v3, probeStored, storedFields + v3);
+        assertCandidateRetention(storedFields + v3, storedFields + v3.replace(
+                "  probe_field 6fe.read():V pc=0 read LX/6fe;.active:Z\n", ""), storedFields + v3);
+        assertCandidateRetention(storedFields + v3, storedFields + v3.replace(
+                "  probe_decision 6fe.read():V pc=2 op=56 target=4\n", ""), storedFields + v3);
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);

@@ -11,7 +11,6 @@ import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.os.Handler
 import android.os.Looper
 import android.os.Build
-import android.os.SystemClock
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -31,7 +30,6 @@ import top.niunaijun.blackboxa.util.AppShortcutIntent
 internal object OfflineMessagePoller {
     private const val PREFS = "offline_poll_v1"
     private const val DATABASE = "hatch_offline_conversation.db"
-    internal const val DEBOUNCE_MS = 60_000L
     private val started = AtomicBoolean(false)
     private val diagnostics = Counters()
 
@@ -56,7 +54,7 @@ internal object OfflineMessagePoller {
                     }
                 } catch (_: Exception) { diagnostics.add("fail") }
                   catch (_: LinkageError) { diagnostics.add("fail") }
-            }, 0L, 15L, TimeUnit.SECONDS)
+            }, 0L, 10L, TimeUnit.SECONDS)
         } catch (_: Exception) {
             worker.shutdownNow()
             started.set(false)
@@ -66,13 +64,13 @@ internal object OfflineMessagePoller {
 
     // SpaceSessions belongs to the main looper. Read only its existing live tracking;
     // no tracker, timeout or dead root is evidence of foreground visibility.
-    private fun foreground(profile: Profile): Boolean {
-        if (Build.VERSION.SDK_INT < 29) return false
+    private fun foreground(profile: Profile): Boolean? {
+        if (Build.VERSION.SDK_INT < 29) return null
         val task = FutureTask { SpaceSessions.isProfileForeground(profile.id) }
         val main = Handler(Looper.getMainLooper())
         return try {
-            if (!main.post(task)) false else task.get(250L, TimeUnit.MILLISECONDS)
-        } catch (_: Exception) { false }
+            if (!main.post(task)) null else task.get(250L, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) { null }
         finally { task.cancel(false); main.removeCallbacks(task) }
     }
 
@@ -93,15 +91,18 @@ internal object OfflineMessagePoller {
         val label = title(AppManager.mRemarkSharedPreferences.getString("Remark${profile.id}", null), profile.name)
         val open = PendingIntent.getActivity(host, profile.id,
             AppShortcutIntent.create(host, "com.facebook.aura", profile.id).apply {
-                // No established guest session route exists in the shortcut/intent code.
-                // Carry the bounded session ID as host metadata without guessing guest extras.
-                sessionId?.let { putExtra("session_id", it) }
+                val extra = top.niunaijun.blackbox.core.system.notification.NotificationChecks.sessionLinkExtra(host)
+                if (sessionId != null && extra != null) {
+                    putExtra("session_id", sessionId)
+                    putExtra("session_extra_key", extra)
+                    diagnostics.add("tap_session")
+                } else diagnostics.add("tap_profile")
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = builder
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(label)
-            .setContentText(preview ?: "New message")
+            .setContentText(preview?.let(MessagePreview::clean) ?: "New message")
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setAutoCancel(true)
             .setContentIntent(open)
@@ -121,11 +122,13 @@ internal object OfflineMessagePoller {
     }
 
     internal class Counters {
+        private val roleKeys = setOf("user", "human", "system", "assistant", "unknown")
         private val sources = PreviewSource.values().associateWith { 0L }.toMutableMap()
         private val counts = linkedMapOf("ok" to 0L, "fail" to 0L, "new" to 0L, "notify" to 0L,
-            "baseline" to 0L, "reset" to 0L, "foreground" to 0L, "debounce" to 0L,
+            "baseline" to 0L, "reset" to 0L, "foreground" to 0L, "foreground_unknown" to 0L,
             "blocked" to 0L, "notify_fail" to 0L,
             "preview_ok" to 0L, "preview_fallback" to 0L,
+            "tap_session" to 0L, "tap_profile" to 0L,
             "user" to 0L, "human" to 0L, "system" to 0L, "assistant" to 0L, "unknown" to 0L)
         @Synchronized fun add(key: String, amount: Long = 1L) {
             val old = counts.getValue(key)
@@ -135,9 +138,9 @@ internal object OfflineMessagePoller {
             sources[source] = minOf(sources.getValue(source), Long.MAX_VALUE - 1) + 1
         }
         @Synchronized fun report(): String =
-            "offline_poll_v1 process_lifetime=1 interval_s=15 debounce_s=60 read_only=1 tap_target=profile_only\n" +
-                "poll " + counts.entries.take(12).joinToString(" ") { "${it.key}=${it.value}" } +
-                "\nroles_new " + counts.entries.drop(12).joinToString(" ") { "${it.key}=${it.value}" } + "\n" +
+            "offline_poll_v1 process_lifetime=1 interval_s=10 debounce_s=0 read_only=1 tap_target=probed_extra_or_profile\n" +
+                "poll " + counts.entries.filter { it.key !in roleKeys }.joinToString(" ") { "${it.key}=${it.value}" } +
+                "\nroles_new " + counts.entries.filter { it.key in roleKeys }.joinToString(" ") { "${it.key}=${it.value}" } + "\n" +
                 sources.entries.joinToString("") { "preview_source=${it.key} count=${it.value}\n" }
     }
 
@@ -145,11 +148,8 @@ internal object OfflineMessagePoller {
 
     internal class Monitor(private val prefs: SharedPreferences, private val counters: Counters,
             private val read: (Profile, Baseline?) -> Sample,
-            private val foreground: (Profile) -> Boolean,
-            private val post: (Profile, Sample) -> Boolean,
-            private val wall: () -> Long = System::currentTimeMillis,
-            private val elapsed: () -> Long = SystemClock::elapsedRealtime) {
-        private val lastElapsed = mutableMapOf<Int, Long>()
+            private val foreground: (Profile) -> Boolean?,
+            private val post: (Profile, Sample) -> Boolean) {
 
         fun poll(profile: Profile) {
             try { collect(profile) }
@@ -181,24 +181,17 @@ internal object OfflineMessagePoller {
                 counters.add(category, sample.roles[index])
             counters.add("new", sample.candidates)
             if (sample.candidates == 0L) return
-            if (try { foreground(profile) } catch (_: Exception) { false } catch (_: LinkageError) { false }) {
+            val visible = try { foreground(profile) } catch (_: Exception) { null } catch (_: LinkageError) { null }
+            if (visible == true) {
                 counters.add("foreground")
                 return
             }
-            val now = wall()
-            val tick = elapsed()
-            val last = lastElapsed[profile.id]
-            val cooling = if (last != null) tick - last in 0L until DEBOUNCE_MS
-                else prefs.contains(key + "notify_ms") &&
-                    now - prefs.getLong(key + "notify_ms", 0L) in 0L until DEBOUNCE_MS
-            if (cooling) { counters.add("debounce"); return }
+            if (visible == null) counters.add("foreground_unknown")
             counters.add(if (sample.preview != null) "preview_ok" else "preview_fallback")
             counters.preview(if (sample.preview == null) PreviewSource.fallback else sample.previewSource)
             try {
                 if (!post(profile, sample)) { counters.add("blocked"); return }
-                lastElapsed[profile.id] = tick
                 counters.add("notify") // Accepted by NotificationManager; not proof of delivery.
-                if (!prefs.edit().putLong(key + "notify_ms", now).commit()) counters.add("notify_fail")
             } catch (_: Exception) { counters.add("notify_fail") }
               catch (_: LinkageError) { counters.add("notify_fail") }
         }

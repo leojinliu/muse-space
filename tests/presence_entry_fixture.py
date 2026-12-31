@@ -180,6 +180,31 @@ def presence_v2_fixture():
     return build_dex(methods, [], literals, bodies)
 
 
+def routing_and_presence_fixture():
+    owner = 'Lcom/facebook/aura/MainActivity;'
+    intent = 'Landroid/content/Intent;'
+    engine = 'Lcom/facebook/aura/gateway/connection/ConnectionEngine;'
+    lease = 'LX/6fe;'
+    methods = [(owner, 'onCreate', 'V', ()), (owner, 'noise', 'V', ()),
+               (intent, 'getStringExtra', 'Ljava/lang/String;', ('Ljava/lang/String;',)),
+               (lease, 'acquire', 'V', ()), (lease, 'snapshot', 'V', ()),
+               (lease, 'release', 'V', ()), (engine, 'decision', 'V', ()),
+               ('Lcom/facebook/aura/gateway/PresenceTransport;', 'sendPresence', 'V', ()),
+               ('Ljava/lang/String;', 'valueOf', 'V', ())]
+    fields = [(lease, 'active', 'Z')]
+    literals = ['session_id', 'chat_id', 'conversation_id', 'muse://conversation/PRIVATE_ID?token=SECRET',
+                'https://example.test/chat/PRIVATE', 'PRIVATE_MESSAGE', 'operation_lease', 'museapp://']
+    def bodies(invoke, const, ti):
+        # Const-string v0 then invoke-virtual {v1,v0}; the argument is proven.
+        # A different key in an unrelated method has no route evidence.
+        return {0: const('session_id') + [0x206e, 2, 0x0001],
+                1: const('chat_id') + [0x206e, 2, 0x0021],
+                3: [0x5c, 0] + const('operation_lease'),
+                4: [0x55, 0], 5: [0x5c, 0],
+                6: [0x55, 0, 0x38, 2] + invoke(8) * 45 + invoke(5) + invoke(7)}
+    return build_dex(methods, fields, literals, bodies)
+
+
 def prepare(source, work):
     def section(start, end):
         return start + source.split(start, 1)[1].split(end, 1)[0]
@@ -365,22 +390,59 @@ def prepare(source, work):
             check(entry.methods.values.all { it.strings.isEmpty() })
         }
         val v2report = describePresenceProbe(probes, false)
-        check(v2report.startsWith("method_dump presence_probe_v2 found=24"))
-        check(v2report.toByteArray(Charsets.UTF_8).size <= 6000)
-        check(v2report.contains("probe_dump LX/6fe;.before()V"))
-        check(v2report.contains("probe_invoke LX/6fe;.before()V -> Ljava/lang/String;.valueOf(I)Ljava/lang/String;"))
+        check(v2report.startsWith("method_dump presence_probe_v3 found=24"))
+        check(v2report.toByteArray(Charsets.UTF_8).size <= 12000)
+        check(v2report.contains("probe_dump 6fe.before():V"))
+        check(v2report.contains("probe_invoke 6fe.before():V kind=call -> String.valueOf(I):String"))
         check(!v2report.contains("PRIVATE") && !v2report.contains("prefix_host_lease"))
         val noisyProbe = PresenceProbeScan()
         repeat(30) { recordPresenceProbe(noisyProbe, "LX/Noise$it;", PresenceProbeClass()) }
         check(noisyProbe.classes.size == 12 && noisyProbe.dropped == 18L)
-        for (owner in presenceProbeClasses) recordPresenceProbe(noisyProbe, owner, probes.classes.getValue(owner))
+        for (owner in presenceProbeClasses) recordPresenceProbe(noisyProbe, owner, probes.classes[owner] ?: PresenceProbeClass())
         val bounded = describePresenceProbe(noisyProbe, true)
-        check(bounded.toByteArray(Charsets.UTF_8).size <= 6000 && bounded.contains("deadline_hit=1"))
+        check(bounded.toByteArray(Charsets.UTF_8).size <= 12000 && bounded.contains("deadline_hit=1"))
         for (owner in presenceProbeClasses) check(bounded.contains("probe_class " + owner))
         val expired = CallerXrefScan(leaseStringTargets)
         check(parseDexBytes(v2bytes, LinkedHashMap(), 0L, LinkedHashSet(), LongArray(3),
             ArrayList(), LinkedHashMap(), expired, DexSourceMetadata()).second)
         check(describePresenceProbe(expired.presenceProbe, true).contains("found=0"))
+        val routing = CallerXrefScan(leaseStringTargets)
+        val routingBytes = java.io.File(args[args.size - 2]).readBytes()
+        val routingMeta = DexSourceMetadata()
+        parseDexBytes(routingBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+            LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), routing, routingMeta)
+        check(routingMeta.skippedEntries == 0L)
+        val routeReport = routing.sessionLink.report(true)
+        check(routeReport.contains("session_link_selected=session_id\n"))
+        check(routeReport.contains("session_link_key chat_id getter_hits=0"))
+        check(routeReport.contains("session_link_scheme muse\n") && routeReport.contains("session_link_scheme museapp\n"))
+        check(routing.sessionLink.key("com.facebook.aura.extra_conversation_id"))
+        check(!routeReport.contains("PRIVATE") && !routeReport.contains("SECRET") && !routeReport.contains("://"))
+        check(routing.sessionLink.report(false).contains("session_link_selected=none"))
+        routing.sessionLink.reader("chat_id", "LX/Second;.onCreate()V")
+        check(routing.sessionLink.report(true).contains("session_link_selected=none"))
+        val evidence = describePresenceProbe(routing.presenceProbe, false)
+        check(evidence.contains("probe_correlate field=LX/6fe;.active:Z writes=2 reads=2"))
+        check(evidence.contains("probe_field 6fe.acquire():V pc=0 write LX/6fe;.active:Z"))
+        check(evidence.contains("probe_field 6fe.snapshot():V pc=0 read LX/6fe;.active:Z"))
+        check(evidence.contains("probe_decision ConnectionEngine.decision():V pc=2 op=56 target=4"))
+        check(evidence.contains("kind=release -> 6fe.release():V"))
+        check(evidence.contains("kind=transport -> PresenceTransport.sendPresence():V"))
+        check(!evidence.contains("PRIVATE") && !evidence.contains("SECRET"))
+        check(evidence.toByteArray(Charsets.UTF_8).size <= 12000)
+        val budgeted = budgetPresenceSection(routeReport + evidence + "legacy detail\n".repeat(10000))
+        check(budgeted.startsWith(routeReport + evidence) && budgeted.toByteArray(Charsets.UTF_8).size <= 58000)
+        check(budgeted.contains("presence_sections_omitted="))
+        // Do not silently select one key after a saturated pool or a partial scan.
+        val fullRoutes = SessionLinkScan()
+        repeat(64) { n ->
+            val key = "conversation_id".mapIndexed { index, c -> if (n and (1 shl index) != 0) c.uppercaseChar() else c }.joinToString("")
+            fullRoutes.literal(key)
+        }
+        check(fullRoutes.keys.size == 32 && fullRoutes.dropped > 0)
+        fullRoutes.reader("conversation_id", "LX/First;.onCreate()V")
+        check(fullRoutes.report(true).contains("session_link_selected=none"))
+
         // Loading metadata must not initialize a guest. This fixture's static
         // initializer and methods throw if any probe accidentally invokes them.
         val description = describeXrefClasses(PresenceEntryTests::class.java.classLoader, emptyList(), null, 20000)
@@ -398,7 +460,7 @@ def prepare(source, work):
         val missing = describeGatewayMethods(emptyMap(), true)
         check(missing.contains("method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1"))
         check(missing.startsWith("method_dump lease_entry_v1 targets=1 found=0 deadline_hit=1"))
-        println("PASS 1.8.1 actual Kotlin lease/entry dumps, all string refs, exact/late callers, field reads, caps, compact metadata and no initialization")
+        println("PASS 1.8.2 actual Kotlin lease/entry dumps, all string refs, exact/late callers, field reads, caps, compact metadata and no initialization")
     }
 '''
     test = work / 'PresenceEntryTests.kt'
@@ -430,6 +492,9 @@ class `5sf` {
         path = work / name
         path.write_bytes(lease_dex_fixture(with_strings, strings_only))
         dexes.append(path)
+    routing = work / 'routing-presence-v3.dex'
+    routing.write_bytes(routing_and_presence_fixture())
+    dexes.append(routing)
     probe = work / 'presence-v2.dex'
     probe.write_bytes(presence_v2_fixture())
     dexes.append(probe)

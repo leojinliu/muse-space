@@ -54,8 +54,13 @@ internal object SpaceSessions {
     fun idle() = pending == null
 
     // Main looper only; unknown/untracked or dead guests do not suppress host alerts.
-    fun isProfileForeground(user: Int): Boolean = sessions.values.any {
-        it.user == user && it.state.phase == Phase.VISIBLE && it.live()
+    fun isProfileForeground(user: Int): Boolean? {
+        val tracked = sessions.values.filter { it.user == user }
+        if (tracked.isEmpty()) return null
+        return tracked.any {
+            it.user == user && it.state.phase == Phase.VISIBLE && it.live() &&
+                it.task(BlackBoxCore.getContext(), true) != null
+        }
     }
 
     // Main looper only. A fixed vocabulary, with no titles, URIs, IDs,

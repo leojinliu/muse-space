@@ -35,7 +35,21 @@ class ShortcutActivity : AppCompatActivity() {
         lifecycleScope.launch {
             if (!pkg.isNullOrBlank() && userID >= 0) {
                 withContext(Dispatchers.IO) {
-                    if (targetUri == null) {
+                    val sessionId = request.getStringExtra("session_id")?.takeIf {
+                        it.isNotBlank() && it.toByteArray(Charsets.UTF_8).size <= 512 &&
+                            it.none { c -> c.isISOControl() || c == '\uFFFD' }
+                    }
+                    val extra = if (pkg == "com.facebook.aura" && sessionId != null)
+                        top.niunaijun.blackbox.core.system.notification.NotificationChecks.sessionLinkExtra(applicationContext)
+                        else null
+                    if (targetUri == null && extra != null && extra == request.getStringExtra("session_extra_key")) {
+                        val target = BlackBoxCore.getBPackageManager().getLaunchIntentForPackage(pkg, userID)
+                        if (target != null) {
+                            target.putExtra(extra, sessionId)
+                            target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            BlackBoxCore.get().startActivity(target, userID)
+                        } else BlackBoxCore.get().launchApk(pkg, userID)
+                    } else if (targetUri == null) {
                         // App shortcuts created by Muse Space intentionally have no deep link.
                         Log.d(TAG, "App shortcut user=$userID")
                         SpaceTrace.event(pkg, userID, "click.launcher", null)
