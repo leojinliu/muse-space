@@ -1690,6 +1690,105 @@ public final class NotificationChecks {
         for (int i = 0; i < Math.max(0, candidates); i++)
             bumpCumulative(CC_PRESENCE_SCAN_CANDIDATES);
     }
+    // 1.6.7: fixed-size, global cumulative state observations, separate from
+    // notification/checkin counters. Latest successful sample includes its
+    // existing opaque profile label and wall time; failures never erase it.
+    // No guest objects stored.
+    private static File museLifecycleFile(Context ctx) {
+        return new File(ctx.getNoBackupFilesDir(), "muse-lifecycle-state-v1");
+    }
+    private static final class MuseLifecycleSnapshot {
+        int pattern = -1, profile = -1;
+        long sampledAt, samples;
+        final long[] failures = new long[7];
+    }
+    // Caller holds the journal lock: AtomicFile.openRead may recover a backup.
+    private static MuseLifecycleSnapshot readMuseLifecycle(Context ctx) {
+        try (DataInputStream in = new DataInputStream(
+                new AtomicFile(museLifecycleFile(ctx)).openRead())) {
+            if (in.readInt() != 1) return new MuseLifecycleSnapshot();
+            MuseLifecycleSnapshot state = new MuseLifecycleSnapshot();
+            state.pattern = in.readInt();
+            state.profile = in.readInt();
+            state.sampledAt = in.readLong();
+            state.samples = in.readLong();
+            if (state.pattern < -1 || state.pattern > 255
+                    || state.profile < -1 || state.profile > 0xffffff
+                    || state.sampledAt < 0 || state.samples < 0)
+                return new MuseLifecycleSnapshot();
+            for (int i = 0; i < state.failures.length; i++)
+                state.failures[i] = Math.max(0, in.readLong());
+            return state;
+        } catch (Throwable ignored) { return new MuseLifecycleSnapshot(); }
+    }
+    private static long incrementMuseLifecycle(long count) {
+        return count == Long.MAX_VALUE ? count : count + 1;
+    }
+    // pattern: 0..255 success (A00 is bit 7), -1 failure. reason: -1 success,
+    // 0 cnf, 1 no_method, 2 null_conn, 3 null_state, 4 access, 5 invoke, 6 other.
+    public static void recordMuseLifecycleState(int pattern, int reason) {
+        try {
+            if (!((pattern >= 0 && pattern <= 255 && reason == -1)
+                    || (pattern == -1 && reason >= 0 && reason < 7))) return;
+            final int profile = traceLabel;
+            final long sampledAt = System.currentTimeMillis();
+            WRITER.execute(() -> {
+                try {
+                    Context ctx = BlackBoxCore.getContext();
+                    try (RandomAccessFile f = new RandomAccessFile(
+                            Registration.journal(ctx), "rw");
+                         java.nio.channels.FileLock lock = writerLock(f)) {
+                        if (lock == null) return;
+                        MuseLifecycleSnapshot state = readMuseLifecycle(ctx);
+                        if (reason == -1) {
+                            state.samples = incrementMuseLifecycle(state.samples);
+                            if (sampledAt >= state.sampledAt) {
+                                state.pattern = pattern;
+                                state.profile = profile;
+                                state.sampledAt = sampledAt;
+                            }
+                        } else state.failures[reason] = incrementMuseLifecycle(state.failures[reason]);
+                        AtomicFile store = new AtomicFile(museLifecycleFile(ctx));
+                        FileOutputStream stream = store.startWrite();
+                        try {
+                            DataOutputStream out = new DataOutputStream(stream);
+                            out.writeInt(1);
+                            out.writeInt(state.pattern);
+                            out.writeInt(state.profile);
+                            out.writeLong(state.sampledAt);
+                            out.writeLong(state.samples);
+                            for (long count : state.failures) out.writeLong(count);
+                            out.flush();
+                            store.finishWrite(stream);
+                        } catch (Throwable failure) { store.failWrite(stream); }
+                    }
+                } catch (Throwable ignored) { }
+            });
+        } catch (Throwable ignored) { }
+    }
+    private static String museLifecycleForSummary(Context ctx) {
+        MuseLifecycleSnapshot state;
+        // Do not recover an AtomicFile backup while another process writes it.
+        try (RandomAccessFile f = new RandomAccessFile(Registration.journal(ctx), "rw");
+             java.nio.channels.FileLock lock = writerLock(f)) {
+            if (lock == null) return "lifecycle_state_v1 busy\n";
+            state = readMuseLifecycle(ctx);
+        } catch (Throwable ignored) { return "lifecycle_state_v1 unavailable\n"; }
+        StringBuilder bits = new StringBuilder(8);
+        for (int bit = 7; bit >= 0; bit--)
+            bits.append(state.pattern < 0 ? '-' : ((state.pattern >> bit) & 1) == 0 ? '0' : '1');
+        StringBuilder text = new StringBuilder("lifecycle_state_v1 global samples=")
+                .append(state.samples).append(" latest_profile=")
+                .append(state.profile < 0 ? "unknown"
+                        : String.format(java.util.Locale.US, "%06x", state.profile))
+                .append(" A00-A07=").append(bits).append(" sampled_ms=").append(state.sampledAt)
+                .append("\nlifecycle_fail cnf/no_method/null_conn/null_state/access/invoke/other=");
+        for (int i = 0; i < state.failures.length; i++) {
+            if (i > 0) text.append('/');
+            text.append(state.failures[i]);
+        }
+        return text.append('\n').toString();
+    }
     // 1.4.9: presence candidate class/method names for
     // diagnostics (1.4.8 scan found 24 candidates, none
     // matched, names never recorded). Names/signatures
@@ -2866,6 +2965,7 @@ public final class NotificationChecks {
             + " (1.4.8+; flexible reflection + dex scan)"
             + "\nPresence candidates (1.6.5 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
+            + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);
         java.util.function.IntFunction<Integer> n =
                 code -> c[code];

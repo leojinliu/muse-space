@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 556' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.6.6"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 557' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.6.7"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.6.6'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.6.7'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -598,7 +598,7 @@ assert 'CC_TRIGGER_SENT=30' in checks
 assert 'cum checkin trigger sent/fail/skip' in checks
 trigger = (base / 'core/system/notification/GmsCheckinTrigger.java').read_text()
 assert 'android.server.checkin.CHECKIN' in trigger
-assert 'checkin-trigger-v165-' in trigger
+assert 'checkin-trigger-v167-' in trigger
 assert 'probeCheckinTriggerResult(0)' in trigger
 loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
 assert 'GmsCheckinTrigger.runOnceAsync()' in loader
@@ -667,7 +667,7 @@ assert 'getComponentInventory(pkg, userId)' in inventory
 assert 'parcel_too_large binder_alive' in inventory
 assert 'probeInventoryParcelTooLarge' in checks
 assert 'CC_COUNT=102' in checks
-assert 'checkin-trigger-v165-' in trigger
+assert 'checkin-trigger-v167-' in trigger
 assert 'COOLDOWN_MS = 30L' in trigger and 'ACTIVITY_MS = 6L' in trigger
 assert 'svcCheckinActivityCount' in trigger and 'svcCheckinActivityCount' in checks
 assert 'probeTriggerSkipReason(true)' in trigger
@@ -713,7 +713,7 @@ print('1.4.4 shadow explicit proxy component check passed')
 assert '".stub_receiver"' in trigger
 assert 'catch (SecurityException e)' in trigger
 assert 'probeSecretCodeFailReason(failReason)' in trigger
-assert 'checkin-trigger-v165-' in trigger
+assert 'checkin-trigger-v167-' in trigger
 assert 'CC_SECRET_FAIL_SECURITY=76' in checks
 assert 'cum secret_code fail reason' in checks
 print('1.4.6 secret carrier + fail reason source checks passed')
@@ -724,7 +724,7 @@ assert 'probeCheckinDelivery' in checks
 assert 'CC_SECRET_CARRIER=78' in checks
 assert 'CC_IMPLICIT_DAEMON_QUEUED=88' in checks
 assert 'cum secret delivery carrier' in checks
-assert 'checkin-trigger-v165-' in trigger
+assert 'checkin-trigger-v167-' in trigger
 proxy_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/proxy/ProxyBroadcastReceiver.java').read_text()
 assert 'probeCheckinDelivery(a, c, 0)' in proxy_src
 ams_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/am/BActivityManagerService.java').read_text()
@@ -750,7 +750,7 @@ assert 'CC_PRESENCE_FAIL_CNF=95' in checks
 assert 'cum presence fail reason' in checks
 assert 'scanPresenceCandidates' in loader_src
 assert 'tryPresenceOn' in loader_src
-assert 'checkin-trigger-v165-' in trigger
+assert 'checkin-trigger-v167-' in trigger
 print('1.4.8 presence flexible reflection source checks passed')
 
 # 1.4.9: presence candidate names recorded to diagnostics
@@ -1062,7 +1062,7 @@ assert f'!existing.contains("{caller_marker}")' in caller_upgrade
 assert '|| callerXrefUpgrade' in method_upgrade
 assert '&& !callerXrefUpgrade' in string_guard
 assert 'checkin-trigger-v158-' not in trigger
-assert 'checkin-trigger-v165-' in trigger
+assert 'checkin-trigger-v167-' in trigger
 assert 'Presence candidates (1.6.5 budgeted;' in checks
 print('1.5.9 constructor callers, engine dumps, describe priorities + retention source checks passed')
 
@@ -1151,7 +1151,7 @@ assert f'!existing.contains("{engine_marker}")' in engine_upgrade
 assert '|| engineCallerUpgrade' in method_upgrade
 assert '&& !engineCallerUpgrade' in string_guard
 assert 'checkin-trigger-v159-' not in trigger
-assert 'checkin-trigger-v165-' in trigger
+assert 'checkin-trigger-v167-' in trigger
 assert 'Presence candidates (1.6.5 budgeted;' in checks
 print('1.6.0 state metadata/clinit, exact A0A dump/callers, bounded priorities + retention source checks passed')
 
@@ -1212,7 +1212,7 @@ assert 3200 + 2 * 80 + 512 + 64 < 4000  # paired rows + omission tails + header 
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
 assert 'checkin-trigger-v160-' not in trigger
-assert 'checkin-trigger-v165-' in trigger
+assert 'checkin-trigger-v167-' in trigger
 print('1.6.1 evidence-first retention, capped category-only source failures + export budgets passed')
 
 # 1.6.2: metadata-only diagnostics localize the first failure for every attempted
@@ -1285,7 +1285,7 @@ assert re.search(r'atDexStage\(metadata, DexFailureStage.method_table\) \{\s+gat
 for operation in ('.invoke(', '.get(null)', '.newInstance(', 'Class.forName(', '.isAccessible ='):
     assert operation not in scan + metadata + probes + stage_scope + parser, operation
 assert 'checkin-trigger-v161-' not in trigger
-assert 'checkin-trigger-v165-' in trigger
+assert 'checkin-trigger-v167-' in trigger
 assert 'Presence candidates (1.6.5 budgeted;' in checks
 print('1.6.2 category-only source metadata, ZIP inventory, nested failure stages + shared byte cap passed')
 
@@ -1351,9 +1351,9 @@ assert 'break' not in zip_loop.split('catch (t: Exception)', 1)[1]
 # Guard the candidate validator itself: release filename, badging, actual
 # BuildConfig and marker must all move together on the next release as well.
 candidate = (root / 'tests/check_candidate.py').read_text()
-for fragment in ('MuseSpace-1.6.6-UNSIGNED.apk', "versionCode='556' versionName='1.6.6'",
-                 "('VERSION_CODE','556')", "('VERSION_NAME','\"1.6.6\"')",
-                 'checkin-trigger-v165-', 'skipped_entries='):
+for fragment in ('MuseSpace-1.6.7-UNSIGNED.apk', "versionCode='557' versionName='1.6.7'",
+                 "('VERSION_CODE','557')", "('VERSION_NAME','\"1.6.7\"')",
+                 'checkin-trigger-v167-', 'skipped_entries='):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v162-' not in trigger + candidate
 # No new report section/budget: the extra count stays inside the method header.
@@ -1440,7 +1440,7 @@ assert retention.index('if (!presenceScanHasEvidence(text)) return;') < retentio
 for fragment in (state_marker, '<init>(ZZZZZZZZ)V', manager, 'X.1bO'):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v163-' not in trigger + candidate
-assert 'checkin-trigger-v165-' in trigger
+assert 'checkin-trigger-v167-' in trigger
 assert 'Presence candidates (1.6.5 budgeted;' in checks
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
@@ -1529,10 +1529,92 @@ for fragment in (lifecycle_dump_marker, 'b"A06"', 'b"A03"', 'b"A00"', 'X.6Z7', '
                  'Lcom/facebook/aura/gateway/service/HatchGatewayServiceManager;'):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v164-' not in trigger + candidate
-assert 'checkin-trigger-v165-' in trigger
+assert 'checkin-trigger-v167-' in trigger
 assert 'Presence candidates (1.6.5 budgeted;' in checks
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
 assert 4000 + 4000 + 6000 + 4000 + 9000 + 9000 + 20000 == 56000 < 60000
 assert 60000 + 512 + 2 * 128 < 80 * 1024
 print('1.6.5 full lifecycle dispatch/entry dumps, brief helpers, retention upgrade + bounded export passed')
+
+# 1.6.7: the confirmed static accessors only, on a bounded guest-main worker.
+probe = loader_src.split('private fun startMuseLifecycleProbe(', 1)[1].split(
+    '// 1.4.7: restore the pre-1.3.28 presence mark', 1)[0]
+start_probe, sample_probe = probe.split('private fun sampleMuseLifecycleState(', 1)
+sample_probe, read_state = sample_probe.split('private fun readMuseLifecycleState(', 1)
+assert 'startMuseLifecycleProbe(packageName, processName, application)' in loader_src.split(
+    'override fun afterApplicationOnCreate(', 1)[1].split('override fun onStoragePermissionNeeded', 1)[0]
+assert 'startMuseLifecycleProbe' not in loader_src.split('override fun afterApplicationOnCreate(', 1)[0]
+for fragment in ('packageName != MUSE_PKG || processName != MUSE_PKG || application == null',
+                 'lifecycleProbeStarted.compareAndSet(false, true)', 'application.classLoader',
+                 'newSingleThreadScheduledExecutor', '"musespace-lifecycle-probe"',
+                 'isDaemon = true', 'scheduleWithFixedDelay',
+                 '0L, 60L, java.util.concurrent.TimeUnit.SECONDS', 'catch (t: Throwable)',
+                 'worker?.shutdownNow()', 'lifecycleProbeStarted.set(false)'):
+    assert fragment in start_probe, fragment
+assert start_probe.index('packageName != MUSE_PKG') < start_probe.index('compareAndSet') < start_probe.index('application.classLoader')
+assert 'private val lifecycleProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)' in loader_src
+assert 'mPresenceEnable' not in probe  # Passive evidence also covers the A/B-off case.
+assert probe.count('scheduleWithFixedDelay') == 1 and 'scheduleAtFixedRate' not in probe
+for fragment in ('readMuseLifecycleState(loader)', 'catch (t: Throwable)',
+                 'is ClassNotFoundException, is NoClassDefFoundError -> 0',
+                 'is NoSuchMethodException -> 1',
+                 'is IllegalAccessException, is SecurityException -> 4',
+                 'is java.lang.reflect.InvocationTargetException -> 5', 'else -> 6',
+                 'if (result >= 0) pattern = result else reason = -result - 1',
+                 'NotificationChecks.recordMuseLifecycleState(pattern, reason)',
+                 'catch (ignored: Throwable)'):
+    assert fragment in sample_probe, fragment
+for name in ('com.facebook.aura.gateway.service.HatchGatewayServiceManager',
+             'com.facebook.aura.gateway.HatchGatewayConnection', 'X.6yp'):
+    assert f'loader.loadClass("{name}")' in read_state
+assert read_state.count('getDeclaredMethod(') == 2
+assert 'manager.getDeclaredMethod("A00")' in read_state
+assert 'connection.getDeclaredMethod("A03", connection)' in read_state
+assert read_state.count('.invoke(') == 2
+assert 'getConnection.invoke(null) ?: return -3' in read_state
+assert 'getState.invoke(null, conn) ?: return -4' in read_state
+for fragment in ('isStatic(getConnection.modifiers)', 'getConnection.returnType != connection',
+                 'isStatic(getState.modifiers)', 'getState.returnType != stateClass',
+                 'throw NoSuchMethodException()', 'getConnection.isAccessible = true',
+                 'getState.isAccessible = true', 'stateClass.getDeclaredField(name)',
+                 'field.type != Boolean::class.javaPrimitiveType', 'isStatic(field.modifiers)',
+                 'field.isAccessible = true', 'field.getBoolean(state)', 'pattern shl 1'):
+    assert fragment in read_state, fragment
+assert 'arrayOf("A00", "A01", "A02", "A03", "A04", "A05", "A06", "A07")' in read_state
+assert '.set(' not in read_state and '.setBoolean(' not in read_state
+for forbidden in ('.newInstance(', '.setBoolean(', '.declaredMethods', '.declaredFields',
+                  'ConnectionEngine', 'LifecycleChanged', 'getDeclaredMethod("A02"',
+                  'getDeclaredMethod("A06"', 'Log.', '.message', 'Thread.sleep'):
+    assert forbidden not in probe, forbidden
+
+lifecycle_store = checks.split('private static File museLifecycleFile(', 1)[1].split(
+    '// 1.4.9: presence candidate', 1)[0]
+for fragment in ('"muse-lifecycle-state-v1"', 'new long[7]', 'WRITER.execute',
+                 'writerLock(f)', 'new AtomicFile(museLifecycleFile(ctx))',
+                 'store.finishWrite(stream)', 'store.failWrite(stream)', 'catch (Throwable',
+                 'Long.MAX_VALUE', 'final int profile = traceLabel;', '"%06x"',
+                 'sampledAt >= state.sampledAt', 'state.samples = incrementMuseLifecycle',
+                 'state.failures[reason] = incrementMuseLifecycle', 'bit = 7; bit >= 0; bit--',
+                 '"lifecycle_state_v1 global samples="',
+                 'cnf/no_method/null_conn/null_state/access/invoke/other='):
+    assert fragment in lifecycle_store, fragment
+for forbidden in ('bumpCumulative', 'ccPending', 'Client.', 'Event.', 'getUserId', 'userId',
+                  'getMessage()', 'printStackTrace'):
+    assert forbidden not in lifecycle_store, forbidden
+assert 'CC_COUNT=102' in checks
+# State summary plus heading fit the existing protected 512-byte allowance;
+# the candidate report still has its entire 60,000-byte budget.
+state_summary = lifecycle_store.split('private static String museLifecycleForSummary(', 1)[1]
+assert state_summary.index('writerLock(f)') < state_summary.index('readMuseLifecycle(ctx)')
+assert 'if (lock == null) return "lifecycle_state_v1 busy\\n";' in state_summary
+assert checks.index('+ museLifecycleForSummary(ctx)') < checks.index('+ presenceCandidatesForSummary(ctx)')
+assert 'NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES + 512' in sync_src
+assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
+for fragment in ('musespace-lifecycle-probe', 'muse-lifecycle-state-v1',
+                 'lifecycle_state_v1 global samples=', 'A00-A07=',
+                 'cnf/no_method/null_conn/null_state/access/invoke/other='):
+    assert fragment in candidate, fragment
+assert 'checkin-trigger-v167-' in trigger + candidate
+assert all(old not in trigger + candidate for old in ('checkin-trigger-v165-', 'checkin-trigger-v166-'))
+print('1.6.7 read-only lifecycle sampler, process/cadence guards, cumulative diagnostics and export source checks passed')

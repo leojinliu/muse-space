@@ -254,9 +254,81 @@ public final class EvidenceTests {
         java.nio.file.Files.delete(file);
         System.out.println("PASS 1.5.8/1.5.9/1.6.0/1.6.4/1.6.5 candidate retention upgrades and UTF-8 storage/export budgets");
     }
+    static void lifecycleState() throws Exception {
+        var context = BlackBoxCore.getContext();
+        var file = new java.io.File(context.getNoBackupFilesDir(), "muse-lifecycle-state-v1").toPath();
+        var summary = NotificationChecks.class.getDeclaredMethod(
+                "museLifecycleForSummary", android.content.Context.class);
+        summary.setAccessible(true);
+        java.nio.file.Files.deleteIfExists(file);
+        String empty = (String) summary.invoke(null, context);
+        assert empty.contains("global samples=0 latest_profile=unknown A00-A07=-------- sampled_ms=0");
+        assert empty.endsWith("=0/0/0/0/0/0/0\n");
+        NotificationChecks.identify("com.facebook.aura", 17, "a1b2c3");
+        NotificationChecks.recordMuseLifecycleState(0x81, -1);
+        NotificationChecks.WRITER.submit(() -> {}).get();
+        String first = (String) summary.invoke(null, context);
+        assert first.contains("samples=1 latest_profile=a1b2c3 A00-A07=10000001");
+        for (int reason = 0; reason < 7; reason++)
+            NotificationChecks.recordMuseLifecycleState(-1, reason);
+        NotificationChecks.WRITER.submit(() -> {}).get();
+        String failed = (String) summary.invoke(null, context);
+        // Failures preserve both the last good pattern and its timestamp.
+        assert failed.split("\n")[0].equals(first.split("\n")[0]);
+        assert failed.endsWith("=1/1/1/1/1/1/1\n");
+        NotificationChecks.identify("com.facebook.aura", 18, "d4e5f6");
+        NotificationChecks.recordMuseLifecycleState(0x06, -1);
+        NotificationChecks.WRITER.submit(() -> {}).get();
+        String next = (String) summary.invoke(null, context);
+        assert next.contains("samples=2 latest_profile=d4e5f6 A00-A07=00000110");
+        assert next.endsWith("=1/1/1/1/1/1/1\n");
+        String diagnostics = NotificationChecks.diagnostics(context);
+        assert diagnostics.contains(next);
+        assert diagnostics.indexOf("\nPresence candidates") < diagnostics.indexOf(next);
+        // Fixed storage and validation; a busy export never interferes with a writer.
+        byte[] stored = java.nio.file.Files.readAllBytes(file);
+        assert stored.length == 84;
+        try (var journal = new java.io.RandomAccessFile(
+                new java.io.File(context.getNoBackupFilesDir(), "registration-trace-v1"), "rw");
+             var lock = journal.getChannel().lock()) {
+            assert summary.invoke(null, context).equals("lifecycle_state_v1 busy\n");
+            assert java.util.Arrays.equals(stored, java.nio.file.Files.readAllBytes(file));
+        }
+        for (int[] bad : new int[][]{{256,-1}, {-2,0}, {0,0}, {-1,-1}, {-1,7}})
+            NotificationChecks.recordMuseLifecycleState(bad[0], bad[1]);
+        NotificationChecks.WRITER.submit(() -> {}).get();
+        assert java.util.Arrays.equals(stored, java.nio.file.Files.readAllBytes(file));
+        assert next.equals(summary.invoke(null, context));
+        // Simulate restart by reading only the persisted snapshot; counts saturate.
+        try (var out = new java.io.DataOutputStream(java.nio.file.Files.newOutputStream(file))) {
+            out.writeInt(1); out.writeInt(255); out.writeInt(0xffffff);
+            out.writeLong(Long.MAX_VALUE); out.writeLong(Long.MAX_VALUE);
+            for (int i = 0; i < 7; i++) out.writeLong(Long.MAX_VALUE);
+        }
+        NotificationChecks.recordMuseLifecycleState(0, -1);
+        for (int reason = 0; reason < 7; reason++) NotificationChecks.recordMuseLifecycleState(-1, reason);
+        NotificationChecks.WRITER.submit(() -> {}).get();
+        String largest = (String) summary.invoke(null, context);
+        assert largest.contains("samples=" + Long.MAX_VALUE);
+        assert largest.contains("A00-A07=11111111 sampled_ms=" + Long.MAX_VALUE);
+        assert largest.endsWith("=" + String.join("/", java.util.Collections.nCopies(7,
+                Long.toString(Long.MAX_VALUE))) + "\n");
+        String heading = "Presence candidates (1.6.5 budgeted; metadata/filtered string constants, one deduped copy):\n";
+        assert (heading + largest).getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 512;
+        // A partial file is unknown, never a fabricated all-false state; next write recovers.
+        java.nio.file.Files.write(file, new byte[]{0,0,0,1});
+        assert empty.equals(summary.invoke(null, context));
+        NotificationChecks.recordMuseLifecycleState(0, -1);
+        NotificationChecks.WRITER.submit(() -> {}).get();
+        assert ((String) summary.invoke(null, context)).contains("samples=1 latest_profile=d4e5f6 A00-A07=00000000");
+        java.nio.file.Files.delete(file);
+        NotificationChecks.identify("com.facebook.aura", 0);
+        System.out.println("PASS 1.6.7 lifecycle state persistence, bit order, failure retention, saturation and protected export budget");
+    }
     static void run() throws Exception {
         candidateRetention();
         emptyScanRetention();
+        lifecycleState();
         var fcm = frame("com.google.firebase.messaging.FirebaseMessagingService", "dispatchMessage");
         var sync = frame("android.content.AbstractThreadedSyncAdapter$SyncThread", "run");
         var ws = frame("okhttp3.internal.ws.RealWebSocket", "onReadMessage");

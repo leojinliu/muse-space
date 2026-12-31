@@ -65,6 +65,7 @@ class BlackBoxLoader {
                     if (packageName == MUSE_PKG && processName == MUSE_PKG && application != null) {
                         NotificationChecks.client(NotificationChecks.Client.guest_lifecycle)
                     }
+                    startMuseLifecycleProbe(packageName, processName, application)
                     enableMuseBackgroundPresence(packageName, processName, application, userId, true)
                 }
 
@@ -73,6 +74,77 @@ class BlackBoxLoader {
         } catch (e: Exception) {
             Log.e(TAG, "Error adding lifecycle callback: ${e.message}")
         }
+    }
+
+    // 1.6.7: read-only lifecycle state, independent of the presence A/B.
+    // This base's presence scan runs once, so sample every 60s after startup.
+    // One daemon worker per guest process; fixed delay prevents catch-up bursts.
+    private fun startMuseLifecycleProbe(
+        packageName: String?, processName: String?,
+        application: Application?
+    ) {
+        var worker: java.util.concurrent.ScheduledExecutorService? = null
+        try {
+            if (packageName != MUSE_PKG || processName != MUSE_PKG || application == null) return
+            if (!lifecycleProbeStarted.compareAndSet(false, true)) return
+            val loader = application.classLoader
+            worker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { task ->
+                Thread(task, "musespace-lifecycle-probe").apply { isDaemon = true }
+            }
+            worker.scheduleWithFixedDelay({ sampleMuseLifecycleState(loader) },
+                0L, 60L, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (t: Throwable) {
+            try { worker?.shutdownNow() } catch (ignored: Throwable) { }
+            lifecycleProbeStarted.set(false)
+        }
+    }
+
+    private fun sampleMuseLifecycleState(loader: ClassLoader) {
+        var pattern = -1
+        var reason = -1
+        try {
+            val result = readMuseLifecycleState(loader)
+            if (result >= 0) pattern = result else reason = -result - 1
+        } catch (t: Throwable) {
+            reason = when (t) {
+                is ClassNotFoundException, is NoClassDefFoundError -> 0 // cnf
+                is NoSuchMethodException -> 1 // no_method (including signature drift)
+                is IllegalAccessException, is SecurityException -> 4 // access
+                is java.lang.reflect.InvocationTargetException -> 5 // invoke
+                else -> 6 // other, including missing/non-boolean fields
+            }
+        }
+        try {
+            NotificationChecks.recordMuseLifecycleState(pattern, reason)
+        } catch (ignored: Throwable) { }
+    }
+
+    // Only these two exact static accessors may be invoked. No dispatch,
+    // constructors, instance search, guest field writes or guest toString().
+    // Negative results encode -(reason + 1); bits run left to right A00..A07.
+    private fun readMuseLifecycleState(loader: ClassLoader): Int {
+        val manager = loader.loadClass("com.facebook.aura.gateway.service.HatchGatewayServiceManager")
+        val connection = loader.loadClass("com.facebook.aura.gateway.HatchGatewayConnection")
+        val stateClass = loader.loadClass("X.6yp")
+        val getConnection = manager.getDeclaredMethod("A00")
+        val getState = connection.getDeclaredMethod("A03", connection)
+        if (!java.lang.reflect.Modifier.isStatic(getConnection.modifiers) ||
+            getConnection.returnType != connection ||
+            !java.lang.reflect.Modifier.isStatic(getState.modifiers) ||
+            getState.returnType != stateClass) throw NoSuchMethodException()
+        getConnection.isAccessible = true
+        getState.isAccessible = true
+        val conn = getConnection.invoke(null) ?: return -3 // null_conn
+        val state = getState.invoke(null, conn) ?: return -4 // null_state
+        var pattern = 0
+        for (name in arrayOf("A00", "A01", "A02", "A03", "A04", "A05", "A06", "A07")) {
+            val field = stateClass.getDeclaredField(name)
+            if (field.type != Boolean::class.javaPrimitiveType ||
+                java.lang.reflect.Modifier.isStatic(field.modifiers)) throw IllegalArgumentException()
+            field.isAccessible = true
+            pattern = (pattern shl 1) or (if (field.getBoolean(state)) 1 else 0)
+        }
+        return pattern
     }
 
     // 1.4.7: restore the pre-1.3.28 presence mark as an
@@ -2382,6 +2454,7 @@ class BlackBoxLoader {
     }
 
     companion object {
+        private val lifecycleProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val TAG = "BlackBoxLoader"
         private const val MUSE_PKG = "com.facebook.aura"
         private const val MUSE_PRESENCE_OWNER = "musespace_presence"
