@@ -74,6 +74,16 @@ public final class EvidenceTests {
         assertCandidateRetention(old169, nextEmpty + fieldEmpty, old169);
         assertCandidateRetention(old169, nextEmpty + fieldEvidence, nextEmpty + fieldEvidence);
         String storedFields = old169 + fieldEvidence;
+        // 1.7.3: marker-only/empty scans cannot displace DEX or reader evidence.
+        String entryEmpty = "method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1\n"
+                + "caller_xref presence_entry_v1 hits=0 dropped=0 deadline_hit=1\n";
+        assertCandidateRetention(old169, nextEmpty + entryEmpty, old169);
+        assertCandidateRetention(storedFields, nextEmpty + entryEmpty, storedFields);
+        assertCandidateRetention(storedFields, old169 + entryEmpty, storedFields);
+        assertCandidateRetention(old169, nextEmpty + entryEmpty.replace("found=0", "found=1"),
+                nextEmpty + entryEmpty.replace("found=0", "found=1"));
+        assertCandidateRetention(old169, nextEmpty + entryEmpty.replace("hits=0", "hits=1"),
+                nextEmpty + entryEmpty.replace("hits=0", "hits=1"));
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);
@@ -103,6 +113,8 @@ public final class EvidenceTests {
                 "caller_xref state_6yp_constructor_v1 hits=1 dropped=0 deadline_hit=1\n",
                 "method_dump gateway_entry_v1 targets=9 found=1 deadline_hit=1\n",
                 "method_dump lifecycle_dispatch_v1 targets=4 found=1 deadline_hit=1\n",
+                "method_dump presence_entry_v1 targets=2 found=1 deadline_hit=1\n",
+                "caller_xref presence_entry_v1 hits=1 dropped=0 deadline_hit=1\n",
                 "field_reads_6yp_v2 hits=0001 dropped=0 deadline_hit=1\n",
                 "field_reads_6yp_v1 hits=0001 dropped=0 deadline_hit=1\n",
                 "method_scan sources=0001/2\r\n",
@@ -271,6 +283,23 @@ public final class EvidenceTests {
                     + engineMarker + "0\n" + stateMarker + "0\n" + lifecycleDump + "1\n"
                     + fieldMarker + "1\n", complete);
         }
+        // The new entry marker upgrades an otherwise complete 1.7.2 report
+        // with every older marker, even with fewer candidates/partial scans.
+        String entryMarker = "method_dump presence_entry_v1 targets=2 found=2 deadline_hit=";
+        for (boolean deadline : new boolean[]{false, true}) {
+            String next = candidateReport(6, false, deadline, true)
+                    + callerMarker + "0\n" + engineMarker + "0\n" + stateMarker + "0\n"
+                    + lifecycleDump + "0\n" + fieldMarker + "0\n"
+                    + entryMarker + (deadline ? 1 : 0) + "\n";
+            assertCandidateRetention(complete, next, next);
+        }
+        complete += entryMarker + "0\n";
+        for (String partial : new String[]{candidateReport(6, false, true, true),
+                candidateReport(6, true, false, true), candidateReport(24, false, false, true)}) {
+            assertCandidateRetention(complete, partial + callerMarker + "0\n"
+                    + engineMarker + "0\n" + stateMarker + "0\n" + lifecycleDump + "1\n"
+                    + fieldMarker + "1\n" + entryMarker + "1\n", complete);
+        }
         var utf8 = java.nio.charset.StandardCharsets.UTF_8;
         String tail = "class X.4ue final_candidate_tail\n";
         int room = NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES
@@ -403,7 +432,7 @@ public final class EvidenceTests {
         assert largest.endsWith(dispatchFailures + String.join("/", java.util.Collections.nCopies(6,
                 Long.toString(Long.MAX_VALUE))) + "\n");
         assert java.util.Arrays.equals(stored, java.nio.file.Files.readAllBytes(file));
-        String heading = "Presence candidates (1.7.2 budgeted; metadata/filtered string constants, one deduped copy):\n";
+        String heading = "Presence candidates (1.7.3 budgeted; metadata/filtered string constants, one deduped copy):\n";
         assert (heading + largest).getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 1024;
         // A partial file is unknown, never a fabricated all-false state; next write recovers.
         java.nio.file.Files.write(file, java.util.Arrays.copyOf(stored, 84));

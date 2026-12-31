@@ -1963,6 +1963,11 @@ public final class NotificationChecks {
                             boolean lifecycleDumpUpgrade =
                                     text.contains("method_dump lifecycle_dispatch_v1")
                                     && !existing.contains("method_dump lifecycle_dispatch_v1");
+                            // 1.7.3: entry dumps/callers upgrade the prior probe only
+                            // after the existing evidence and field-reader guards.
+                            boolean presenceEntryUpgrade =
+                                    text.contains("method_dump presence_entry_v1")
+                                    && !existing.contains("method_dump presence_entry_v1");
                             // 1.7.1: compact, filtered readers replace the v1 report;
                             // positive readers also replace an earlier zero-hit probe.
                             boolean fieldReadsUpgrade =
@@ -1992,6 +1997,7 @@ public final class NotificationChecks {
                                     || engineCallerUpgrade
                                     || stateCallerUpgrade
                                     || lifecycleDumpUpgrade
+                                    || presenceEntryUpgrade
                                     || fieldReadsUpgrade;
                             // A complete string scan is not
                             // replaced by a deadline-truncated
@@ -2009,6 +2015,7 @@ public final class NotificationChecks {
                                     && !engineCallerUpgrade
                                     && !stateCallerUpgrade
                                     && !lifecycleDumpUpgrade
+                                    && !presenceEntryUpgrade
                                     && !fieldReadsUpgrade
                                     && existing.contains("xref_scan")
                                     && text.contains("string_scan")
@@ -3016,7 +3023,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.7.2 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.7.3 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);

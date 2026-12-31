@@ -1,4 +1,4 @@
-"""Run the real Kotlin field-reader collector/formatter with cached compiler jars.
+"""Run the real Kotlin field-reader and presence-entry probes with cached compiler jars.
 
 JDK 21 on PATH; GRADLE_USER_HOME points to the populated project Gradle cache.
 No Android build, downloads or APK are needed; JVM outputs are temporary.
@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
+from presence_entry_fixture import prepare
 
 root = Path(__file__).resolve().parents[1]
 source = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
@@ -135,8 +136,11 @@ with TemporaryDirectory() as work:
     work = Path(work)
     test = work / 'FieldReaderTests.kt'
     test.write_text('object FieldReaderTests {\n' + constants + '\n' + helpers + fixture + '\n}')
+    entry_sources, dexes = prepare(source, work)
     subprocess.run(['java', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                     '-no-stdlib', '-no-reflect', '-classpath', os.pathsep.join([stdlib, annotations]),
-                    '-d', str(work / 'classes'), str(test)], check=True, timeout=60)
+                    '-d', str(work / 'classes'), str(test), *map(str, entry_sources)], check=True, timeout=60)
     subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'classes'), stdlib]),
                     'FieldReaderTests'], check=True, timeout=20)
+    subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'classes'), stdlib]),
+                    'PresenceEntryTests', *map(str, dexes)], check=True, timeout=20)
