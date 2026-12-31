@@ -1566,8 +1566,9 @@ for fragment in ('readMuseLifecycleState(loader)', 'catch (t: Throwable)',
                  'catch (ignored: Throwable)'):
     assert fragment in sample_probe, fragment
 for name in ('com.facebook.aura.gateway.service.HatchGatewayServiceManager',
-             'com.facebook.aura.gateway.HatchGatewayConnection', 'X.6yp'):
+             'com.facebook.aura.gateway.HatchGatewayConnection'):
     assert f'loader.loadClass("{name}")' in read_state
+assert 'loader.loadClass("X." + "6yp")' in read_state  # split: lint misparses literal
 assert read_state.count('getDeclaredMethod(') == 2
 assert 'manager.getDeclaredMethod("A00")' in read_state
 assert 'connection.getDeclaredMethod("A03", connection)' in read_state
