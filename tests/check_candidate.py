@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.7.5-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.7.6-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='565' versionName='1.7.5'" in info
+assert "package: name='com.local.musespace' versionCode='566' versionName='1.7.6'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -59,7 +59,11 @@ for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycl
              b"budgeted=1", b"diagnostics truncated to fit export limit", b"skipped_entries=",
              b"guest_files_v1", b"metadata_only=1", b"rows_omitted=", b"cache_dirs_skipped=",
              b"profiles_capped=", b"names_skipped=", b"age=mtime_bucket",
-             b"checkin-trigger-v175-", b"method_dump gateway_entry_v1", b"caller_xref lifecycle_constructors_v1",
+             b"offline_db_v1", b"hatch_offline_conversation.db", b"schema_counts_age_only=1",
+             b"immutable=0", b"PRAGMA query_only=ON", b"PRAGMA table_info(",
+             b"SELECT COUNT(*) FROM", b"SELECT MAX(CASE WHEN typeof(", b"max_age=",
+             b"profile_labels=report_local", b"musespace-offline-db", b"musespace-offline-db-deadline",
+             b"checkin-trigger-v176-", b"method_dump gateway_entry_v1", b"caller_xref lifecycle_constructors_v1",
              b"caller_xref engine_a0a_v1", b"A0A()V", b"LX/6yp;", b"6yp", b"X.7Sj",
              b"caller_xref state_6yp_constructor_v1", b"<init>(ZZZZZZZZ)V", b"X.1bO",
              b"com.facebook.aura.gateway.service.HatchGatewayServiceManager",
@@ -93,7 +97,7 @@ assert b"guest_lifecycle" in dex
 print('PASS presence A/B markers in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','565'),('VERSION_NAME','"1.7.5"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','566'),('VERSION_NAME','"1.7.6"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:

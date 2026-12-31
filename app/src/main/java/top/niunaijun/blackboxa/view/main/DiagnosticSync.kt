@@ -200,6 +200,7 @@ internal object DiagnosticSync {
         // Fresh host metadata only, with a separate reservation so export fitting
         // cannot discard the probe or consume the protected presence section.
         val guestFiles = GuestFilesInventory.report()
+        val offlineDb = OfflineDatabaseProbe.report()
         val body = fitReport("$TITLE · ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
             "Android API ${android.os.Build.VERSION.SDK_INT} · UTC · $reason\n" +
             "Generated ${stamp(System.currentTimeMillis())}\n" +
@@ -211,8 +212,8 @@ internal object DiagnosticSync {
             "Notifications · newest first\nP process · N request · labels reset on service restart\nSystem $enabled · Daemon setting $daemon\n" +
             "Host at export · background restricted $restricted · device idle $idle · power save mode $power · interactive $interactive · battery $battery · battery optimization exempt $exempt · data saver $data\n$notifications" +
             (if (share.isEmpty()) "" else "\n\nShare · oldest first · P process · A attempt\n$share"),
-            utf8Size(guestFiles) + 2)
-        return body + "\n\n" + guestFiles
+            utf8Size(guestFiles) + 2 + utf8Size(offlineDb) + 2)
+        return body + "\n\n" + guestFiles + "\n\n" + offlineDb
     }
 
     // The selected URI stays in no-backup storage. Neither URI nor credentials

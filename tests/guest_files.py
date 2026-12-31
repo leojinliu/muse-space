@@ -12,7 +12,10 @@ root = Path(__file__).resolve().parents[1]
 main = root / 'app/src/main/java/top/niunaijun/blackboxa/view/main'
 source = (main / 'DiagnosticSync.kt').read_text()
 fitter = source[source.index('    private fun utf8Size('):source.index('    enum class Issue')]
-cache = Path(os.environ.get('GRADLE_USER_HOME', Path.home() / '.gradle')) / 'caches/modules-2/files-2.1'
+cache_home = Path(os.environ.get('GRADLE_USER_HOME', Path.home() / '.gradle'))
+if 'GRADLE_USER_HOME' not in os.environ and not cache_home.exists():
+    cache_home = Path.home() / 'tools/gradle-cache'
+cache = cache_home / 'caches/modules-2/files-2.1'
 version = re.search(r'kotlin = "([^"]+)"', (root / 'gradle/libs.versions.toml').read_text())[1]
 
 
@@ -134,7 +137,7 @@ object GuestFilesTests {
         check(Regex("entries=128").containsMatchIn(capped))
 
         // Export truncation reserves the complete inventory and protected presence section.
-        val presence = "Presence candidates (1.7.5 budgeted; fixture)\n" + "p".repeat(60000)
+        val presence = "Presence candidates (1.7.6 budgeted; fixture)\n" + "p".repeat(60000)
         val text = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence +
             "\nMuse source\n" + "界".repeat(40000)
         val fitted = fitReport(text, utf8Size(capped) + 2) + "\n\n" + capped
@@ -150,7 +153,7 @@ object GuestFilesTests {
         val absent = File(args[0], "absent")
         check(GuestFilesInventory.collect(absent, ::dir).contains("status=unavailable"))
         check(!absent.exists())
-        println("PASS 1.7.5 actual Kotlin guest inventory: metadata, profiles, privacy, caches, symlinks, budgets, ages, read-only and export retention")
+        println("PASS 1.7.6 actual Kotlin guest inventory: metadata, profiles, privacy, caches, symlinks, budgets, ages, read-only and export retention")
     }
 }
 '''.replace('    FITTER', fitter)
@@ -174,3 +177,5 @@ object BEnvironment {
                    check=True, timeout=60)
     subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'classes'), stdlib]),
                     'top.niunaijun.blackboxa.view.main.GuestFilesTests', str(work)], check=True, timeout=30)
+    from offline_database import run
+    run(work, main, compiler, stdlib, annotations, stub, fitter)
