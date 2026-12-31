@@ -867,7 +867,7 @@ class BlackBoxLoader {
     private val leaseContextClass = "L" + leaseContextName.replace('.', '/') + ";"
     private val leaseStringTargets = linkedSetOf("presence_surface", "host_lease", "operation_lease")
 
-    // 1.8.3: bounded static evidence only. Each lane has its own reservation;
+    // 1.8.4: bounded static evidence only. Each lane has its own reservation;
     // noise in one lane cannot evict posts, exact lease entries or release pairs.
     private class ProbeRows(private val lanes: List<String>, private val limit: Int = 24) {
         private val rows = lanes.associateWith { linkedMapOf<String, Int>() }
@@ -914,6 +914,69 @@ class BlackBoxLoader {
                 " complete=${if (complete) 1 else 0} deadline_hit=${if (deadlineHit) 1 else 0}\n" +
                 "notification_control code_methods=$codeMethods invokes=$invokes framework_calls=$frameworkCalls" +
                 " const_strings=$strings zero_hits=not_proof_of_absence\n" + rows.report(7800)
+    }
+
+    // Exact DEX owners only. These never enter reflection discovery or presence tries.
+    private val notificationDumpClasses = linkedSetOf("LX/6he;", "LX/6ke;", "LX/6kf;", "LX/1Rm;", "LX/6gR;")
+
+    private class NotificationDumpClass {
+        // Separate lanes protect signatures and extra keys from invoke-heavy methods.
+        val rows = ProbeRows(listOf("signature", "invoke", "extras"), 256)
+        val methods = linkedSetOf<String>()
+        private val invokeTargets = linkedSetOf<String>()
+        var methodsDropped = 0L
+        var invokes = 0L
+        var extras = 0L
+        fun method(signature: String, access: Int, code: Boolean) {
+            if (signature in methods) return
+            if (methods.size >= 256 || signature.length > 1024) { methodsDropped++; return }
+            methods.add(signature)
+            rows.add("signature", "notification_signature $signature access=$access code=${if (code) 1 else 0}")
+        }
+        fun call(caller: String, target: String, pc: Int, opcode: Int, key: String?) {
+            invokes++
+            // Preserve distinct full targets before repeated sites, regardless of
+            // framework/guest/java/kotlin owner; early call spam cannot hide late APIs.
+            val priority = if (target.length <= 1024 && target !in invokeTargets && invokeTargets.size < 256) {
+                invokeTargets.add(target); 2
+            } else 1
+            rows.add("invoke", "notification_invoke caller=$caller pc=$pc opcode=$opcode target=$target", priority)
+            if (key != null) {
+                extras++
+                rows.add("extras", "notification_extra_key caller=$caller pc=$pc target=$target key=$key relation=operand")
+            }
+        }
+    }
+
+    private class NotificationDumpScan {
+        val classes = linkedMapOf<String, NotificationDumpClass>()
+    }
+
+    private fun describeNotificationDump(scan: NotificationDumpScan, deadlineHit: Boolean, complete: Boolean): String {
+        val found = scan.classes.values.sumOf { it.methods.size }
+        val out = StringBuilder("method_dump notification_dump_v1 found=$found targets=5" +
+            " read_only=1 values=0 content=0 guest_invocation=0 static_evidence=1" +
+            " scan_complete=${if (complete) 1 else 0} deadline_hit=${if (deadlineHit) 1 else 0}\n")
+        // Each exact owner has its own budget. Full DEX descriptors are never abbreviated;
+        // omitted rows and unobserved classes are explicit, including partial scans.
+        for (owner in notificationDumpClasses) {
+            val entry = scan.classes[owner]
+            out.append("notification_class ").append(owner).append(" observed=").append(if (entry == null) 0 else 1)
+                .append(" methods=").append(entry?.methods?.size ?: 0)
+                .append(" methods_dropped=").append(entry?.methodsDropped ?: 0)
+                .append(" invokes=").append(entry?.invokes ?: 0).append(" extras=").append(entry?.extras ?: 0).append('\n')
+            if (entry != null) out.append(entry.rows.report(3000))
+        }
+        return out.append("notification_dump_v1 zero_hits=not_proof_of_absence\n").toString()
+    }
+
+    private fun notificationExtraKey(target: String, args: List<Int>, literals: Map<Int, String>): String? {
+        val owner = target.substringBefore(';') + ";"
+        val method = target.substringAfter(";.").substringBefore('(')
+        if (owner !in setOf("Landroid/content/Intent;", "Landroid/os/Bundle;", "Landroid/os/BaseBundle;")) return null
+        if (!target.contains("(Ljava/lang/String;")) return null
+        if (!(method.startsWith("put") || method.startsWith("get") || method in setOf("hasExtra", "containsKey", "remove", "removeExtra"))) return null
+        return args.getOrNull(1)?.let { literals[it] }?.takeIf { notificationKey(it) }
     }
 
     private fun guestProbeOwner(owner: String): Boolean =
@@ -1184,6 +1247,7 @@ class BlackBoxLoader {
     // Separate from XrefCandidate: diagnostic callers must never enter tries.
     private class CallerXrefScan(leaseTargets: Set<String>) {
         val notificationPost = NotificationPostScan()
+        val notificationDump = NotificationDumpScan()
         val presenceProbe = PresenceProbeScan()
         val sessionLink = SessionLinkScan()
         val leaseCallers = LeaseMethodRefs()
@@ -2133,6 +2197,8 @@ class BlackBoxLoader {
             callerXrefs.sessionLink.report(!methodDeadlineHit && errors == 0 && skippedEntries == 0L &&
                 sourcesOk == unique.size && dexParsed > 0) +
             describePresenceProbe(callerXrefs.presenceProbe, methodDeadlineHit) +
+                describeNotificationDump(callerXrefs.notificationDump, methodDeadlineHit,
+                    !methodDeadlineHit && errors == 0 && skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
                 describeFieldReads(callerXrefs.fieldReads, methodDeadlineHit) +
                 describeCallerXrefs(callerXrefs, methodDeadlineHit) +
                 ssb.toString() + xsb.toString() + psb.toString() +
@@ -2605,6 +2671,8 @@ class BlackBoxLoader {
                     val dataOff = u32(base + 24).toInt()
                     val classDesc = typeAt(classIdx)
                     require(classDesc.startsWith("L"))
+                    val notificationClass = if (classDesc in notificationDumpClasses)
+                        callerXrefs.notificationDump.classes.getOrPut(classDesc) { NotificationDumpClass() } else null
                     val probeClass = PresenceProbeClass()
                     val namedProbe = namedPresenceProbe(classDesc)
                     val collectProbe = namedProbe || guestProbeOwner(classDesc)
@@ -2677,6 +2745,7 @@ class BlackBoxLoader {
                             readDexEntry(metadata, invalidMethods, methodIdx.toInt()) methodEntry@{
                                 validateMethod(methodIdx)
                                 val staticCaller = classDesc + "." + methodSignature(methodIdx)
+                                notificationClass?.method(staticCaller, access.toInt(), codeOff != 0L)
                                 val staticGuest = guestProbeOwner(classDesc)
                                 val probeSignature = if (collectProbe) classDesc + "." + methodSignature(methodIdx) else null
                                 val probeInvokes = ArrayList<String>()
@@ -2829,6 +2898,8 @@ class BlackBoxLoader {
                                                     if (count <= 5) List(count) { if (it == 4) (unit ushr 8) and 15 else (packed ushr (it * 4)) and 15 } else emptyList()
                                                 } else emptyList()
                                                 notificationCall(callerXrefs.notificationPost, staticCaller, target, pc, args, literalRegisters, numberRegisters)
+                                                notificationClass?.call(staticCaller, target, pc, op,
+                                                    notificationExtraKey(target, args, literalRegisters))
                                                 leaseEntryCall(callerXrefs.presenceProbe.leaseEntry, staticCaller, target, pc)
                                                 if (rClass == "LX/6fe;" && rName in setOf("A00", "A01", "A02") && leaseTargets.size < 12)
                                                     leaseTargets.add(target)

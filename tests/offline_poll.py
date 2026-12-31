@@ -1,4 +1,4 @@
-"""Exercise the production host poller with Android doubles and replay its exact SQL."""
+"""Exercise the retired host poller utilities with Android doubles and replay its exact SQL."""
 import os
 import json
 from pathlib import Path
@@ -306,8 +306,6 @@ object OfflinePollTests {
                 "preview_source=message count=9", "preview_source=fallback count=2",
                 "user=1", "human=1", "system=1", "unknown=")) check(report.contains(part)) { report }
         check(!report.contains("PRIVATE") && !report.contains("412") && !report.contains("987"))
-        check(Poll.title("  My remark ", "Name") == "My remark")
-        check(Poll.title(" ", " Name ") == "Name" && Poll.title(null, null) == "MuseSpace")
         for (key in listOf("ok", "fail", "new", "notify", "baseline", "reset", "foreground", "foreground_unknown", "tap_session", "tap_profile",
                 "blocked", "notify_fail", "preview_ok", "preview_fallback",
                 "user", "human", "system", "assistant", "unknown")) {
@@ -315,7 +313,7 @@ object OfflinePollTests {
         }
         val poll = counts.report()
         check(poll.length <= 1024 && !poll.contains("=-"))
-        val heading = "Presence candidates (1.8.3 budgeted; fixture)\n"
+        val heading = "Presence candidates (1.8.4 budgeted; fixture)\n"
         val presence = heading + "p".repeat(61024 - heading.length)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence + "\nMuse source\n" + "界".repeat(40000)
         val inventory = "g".repeat(16000); val offline = "d".repeat(15000)
@@ -428,50 +426,20 @@ object OfflinePollTests {
         }
         android.os.Build.VERSION.SDK_INT = 35
         val host = Context()
-        Poll.start(host); check(BlackBoxCore.discovered == 0) // Guest/server process guard.
-        // Exercise the real notification adapter without starting another scheduler.
-        val method = Poll.javaClass.getDeclaredMethod("post", Context::class.java, Poll.Profile::class.java, String::class.java, String::class.java)
-        method.isAccessible = true
-        AppManager.mRemarkSharedPreferences.strings["Remark412"] = "Remark"
-        check(method.invoke(Poll, host, p1, "garbled_123", "SESSION_ONE") == true)
-        check("session_id" !in host.manager.posts.last().second.contentIntent!!.intent.extras)
-        check(host.manager.posts.last().second.text == "New message")
-        host.manager.posts.clear()
-        top.niunaijun.blackbox.core.system.notification.NotificationChecks.extra = "conversation_id"
-        check(method.invoke(Poll, host, p1, null, "SESSION_ONE") == true)
-        check(host.manager.posts.single().let { it.first == "musespace-offline:412" &&
-            it.second.title == "Remark" && it.second.text == "New message" && it.second.channel == "host" })
-        val firstTap = host.manager.posts.single().second.contentIntent!!
-        check(host.manager.posts.single().second.autoCancel)
-        check(method.invoke(Poll, host, p2, "A new reply", "SESSION_TWO") == true)
-        val second = host.manager.posts.last().second
-        check(second.text == "A new reply" && second.autoCancel)
-        val secondTap = second.contentIntent!!
-        check(firstTap !== secondTap)
-        for ((tap, profile) in listOf(firstTap to p1, secondTap to p2)) {
-            check(tap.intent.cls == ShortcutActivity::class.java && tap.intent.action == Intent.ACTION_MAIN)
-            check(tap.intent.extras == mapOf("pkg" to "com.facebook.aura", "userId" to profile.id,
-                "session_extra_key" to "conversation_id",
-                "session_id" to if (profile.id == p1.id) "SESSION_ONE" else "SESSION_TWO"))
+        // Retired on every process/API path: repeated calls must do no work.
+        val readsBefore = DB.opens
+        for (sdk in listOf(21, 26, 35)) for (mainProcess in listOf(false, true)) {
+            android.os.Build.VERSION.SDK_INT = sdk
+            BlackBoxCore.isMainProcess = mainProcess
+            repeat(3) { Poll.start(host) }
         }
-        check(method.invoke(Poll, host, p1, "Replacement", "SESSION_REPLACED") == true)
-        check(host.manager.posts.last().second.contentIntent === firstTap && secondTap.intent.extras["userId"] == p2.id)
-        check(firstTap.intent.extras["session_id"] == "SESSION_REPLACED")
-        check(secondTap.intent.extras["session_id"] == "SESSION_TWO")
-        check(method.invoke(Poll, host, p1, "No session", null) == true)
-        check("session_id" !in firstTap.intent.extras)
-        check(!Poll.report().contains("SESSION") && Poll.report().contains("tap_target=probed_extra_or_profile"))
-        host.manager.enabled = false; check(method.invoke(Poll, host, p1, null, "SESSION_ONE") == false)
-        host.manager.enabled = true; host.manager.channel.importance = 0
-        check(method.invoke(Poll, host, p1, null, "SESSION_ONE") == false)
+        check(BlackBoxCore.discovered == 0 && DB.opens == readsBefore)
+        check(host.prefs.values.isEmpty() && host.manager.posts.isEmpty())
+        check(Poll.javaClass.declaredMethods.none { it.name == "post" })
+        check(Thread.getAllStackTraces().keys.none { it.name == "musespace-offline-poll" })
+        check(Poll.report() == "offline_poll_v1 disabled=1 notifications=0 content=0\n")
         testPreviews()
-        BlackBoxCore.isMainProcess = true
-        Poll.start(host); Poll.start(host)
-        val until = System.nanoTime() + 2_000_000_000L
-        while (BlackBoxCore.discovered == 0 && System.nanoTime() < until) Thread.sleep(1)
-        check(BlackBoxCore.discovered == 1)
-        check(Thread.getAllStackTraces().keys.count { it.name == "musespace-offline-poll" } == 1)
-        println("PASS 1.8.3 production host poller: baseline/restart, roles, no debounce, exact foreground, failures, paths, previews, profile taps and export retention")
+        println("PASS 1.8.4 retired poller: inert startup, no notifications or reads; dormant reader/preview/privacy fixtures")
     }
 
     private fun testPreviews() {

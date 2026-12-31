@@ -205,7 +205,7 @@ def routing_and_presence_fixture():
     return build_dex(methods, fields, literals, bodies)
 
 
-def notification_v183_fixture():
+def notification_v184_fixture():
     post = 'Lcom/facebook/aura/notifications/MessagePoster;'
     route = 'Lcom/facebook/aura/DeepLinkActivity;'
     intent, string = 'Landroid/content/Intent;', 'Ljava/lang/String;'
@@ -262,6 +262,51 @@ def notification_v183_fixture():
             23: c('session_id', 2) + call(10, [0,1,2]),
             24: c('security_token', 1) + call(10, [0,1,2]),
             25: c('notification_id', 5) + [0x0374, 10, 4], # invoke-virtual/range {v4..v6}
+        }
+    return build_dex(methods, [], literals, bodies)
+
+
+def notification_dump_fixture():
+    owners = ['LX/6he;', 'LX/6ke;', 'LX/6kf;', 'LX/1Rm;', 'LX/6gR;']
+    string, intent, bundle = 'Ljava/lang/String;', 'Landroid/content/Intent;', 'Landroid/os/Bundle;'
+    methods = [(owner, 'A00', 'V', (intent, '[Ljava/lang/String;', 'Z')) for owner in owners]
+    methods += [
+        (owners[0], '<init>', 'V', ()),                           # 5
+        (owners[0], 'A00', string, (intent, '[Ljava/lang/String;', 'Z')), # 6 return-only overload/no code
+        (owners[0], 'wrongRegister', 'V', ()),                    # 7
+        (owners[0], 'overwritten', 'V', ()),                      # 8
+        (owners[0], 'secretKey', 'V', ()),                        # 9
+        ('LX/6heLookalike;', 'post', 'V', ()),                    # 10
+        (intent, 'putExtra', intent, (string, string)),           # 11
+        (bundle, 'getString', string, (string,)),                 # 12
+        ('Landroid/os/BaseBundle;', 'containsKey', 'Z', (string,)), # 13
+        ('Ljava/util/Objects;', 'requireNonNull', 'Ljava/lang/Object;', ('Ljava/lang/Object;',)), # 14
+        ('Lkotlin/jvm/internal/Intrinsics;', 'checkNotNull', 'V', ('Ljava/lang/Object;',)), # 15
+        (owners[0], 'afterCall', 'V', ()),                        # 16
+        (owners[0], 'afterBranch', 'V', ()),                      # 17
+    ]
+    literals = ['conversation_id', 'notification_id', 'thread_id', 'security_token',
+                'PRIVATE_MESSAGE', 'PRIVATE_VALUE', 'hatch://thread/PRIVATE_ID', 'PRIVATE_BODY']
+
+    def bodies(invoke, const, ti):
+        def c(value, reg, jumbo=False):
+            data = const(value, jumbo); data[0] |= reg << 8; return data
+        def call(index, regs, opcode=0x6e):
+            return [opcode | len(regs) << 12, index, sum(r << (i * 4) for i, r in enumerate(regs))]
+        return {
+            0: c('conversation_id', 1) + c('PRIVATE_VALUE', 2) + call(11, [0, 1, 2])
+               + c('PRIVATE_MESSAGE', 3) + invoke(14) + invoke(15),
+            1: c('notification_id', 5, True) + [0x0374, 11, 4],
+            2: c('thread_id', 1) + [0x1207] + call(12, [0, 2]),  # move-object v2,v1
+            3: c('conversation_id', 1) + call(13, [0, 1]),
+            4: invoke(14) * 300 + c('notification_id', 1) + call(11, [0, 1, 2]),
+            5: invoke(14, 0x70) + invoke(15, 0x77),
+            7: c('conversation_id', 2) + call(11, [0, 1, 2]),
+            8: c('conversation_id', 1) + [0x1112] + call(11, [0, 1, 2]),
+            9: c('security_token', 1) + c('PRIVATE_BODY', 2) + call(11, [0, 1, 2]),
+            10: c('conversation_id', 1) + call(11, [0, 1, 2]),
+            16: c('conversation_id', 1) + invoke(14) + call(11, [0, 1, 2]),
+            17: c('conversation_id', 1) + [0x0038, 2] + call(11, [0, 1, 2]),
         }
     return build_dex(methods, [], literals, bodies)
 
@@ -505,7 +550,7 @@ def prepare(source, work):
         check(fullRoutes.report(true).contains("session_link_selected=none"))
 
         val notifications = CallerXrefScan(leaseStringTargets)
-        val notificationBytes = java.io.File(java.io.File(args[0]).parentFile, "notification-v183.dex").readBytes()
+        val notificationBytes = java.io.File(java.io.File(args[0]).parentFile, "notification-v184.dex").readBytes()
         val notificationMetadata = DexSourceMetadata()
         parseDexBytes(notificationBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
             LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), notifications, notificationMetadata)
@@ -547,6 +592,41 @@ def prepare(source, work):
         val prioritized = describePresenceProbe(lateEntries, true)
         for (name in listOf("A00", "A01", "A02")) check(prioritized.contains("probe_dump 6fe.$name():V access=1 invokes_dropped=0 evidence_dropped=0\n"))
 
+        val exactNotifications = CallerXrefScan(leaseStringTargets)
+        val exactBytes = java.io.File(java.io.File(args[0]).parentFile, "notification-dump.dex").readBytes()
+        val exactMetadata = DexSourceMetadata()
+        repeat(2) { // DEX/split duplicates must not duplicate full method identities.
+            parseDexBytes(exactBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), exactNotifications, exactMetadata)
+        }
+        check(exactMetadata.skippedEntries == 0L)
+        check(exactNotifications.notificationDump.classes.keys == notificationDumpClasses)
+        val dump = describeNotificationDump(exactNotifications.notificationDump, false, true)
+        check(dump.contains("notification_dump_v1 found=12 targets=5"))
+        check(dump.contains("read_only=1 values=0 content=0 guest_invocation=0"))
+        check(dump.contains("scan_complete=1 deadline_hit=0"))
+        for (owner in notificationDumpClasses) {
+            check(dump.contains("notification_class $owner observed=1"))
+            check(dump.contains("notification_signature $owner.A00(Landroid/content/Intent;[Ljava/lang/String;Z)V access=1 code=1"))
+            check(dump.lines().any { it.startsWith("notification_extra_key caller=$owner.") })
+        }
+        check(dump.contains("notification_signature LX/6he;.A00(Landroid/content/Intent;[Ljava/lang/String;Z)Ljava/lang/String; access=1 code=0"))
+        check(dump.contains("notification_signature LX/6he;.<init>()V access=1 code=1"))
+        for (target in listOf("Ljava/util/Objects;.requireNonNull(Ljava/lang/Object;)Ljava/lang/Object;",
+                "Lkotlin/jvm/internal/Intrinsics;.checkNotNull(Ljava/lang/Object;)V")) check(dump.contains("target=$target"))
+        for (key in listOf("conversation_id", "notification_id", "thread_id")) check(dump.contains("key=$key relation=operand"))
+        check(dump.lines().any { it.startsWith("notification_invoke caller=LX/6gR;.") && it.contains("target=Landroid/content/Intent;.putExtra(") })
+        for (line in dump.lines().filter { it.startsWith("notification_extra_key ") })
+            for (bad in listOf("wrongRegister", "overwritten", "secretKey", "afterCall", "afterBranch")) check(!line.contains(bad))
+        for (secret in listOf("PRIVATE", "security_token", "Lookalike", "://")) check(!dump.contains(secret))
+        check(Regex("lines_omitted=[1-9]").containsMatchIn(dump))
+        check(dump.toByteArray().size <= 16500)
+        val missingNotifications = describeNotificationDump(NotificationDumpScan(), true, false)
+        check(missingNotifications.contains("found=0 targets=5") && missingNotifications.contains("scan_complete=0 deadline_hit=1"))
+        for (owner in notificationDumpClasses) check(missingNotifications.contains("notification_class $owner observed=0"))
+        val exported = budgetPresenceSection(post + leases + dump + "legacy detail\n".repeat(10000))
+        check(exported.startsWith(post + leases + dump) && exported.toByteArray().size <= 58000)
+
         // Loading metadata must not initialize a guest. This fixture's static
         // initializer and methods throw if any probe accidentally invokes them.
         val description = describeXrefClasses(PresenceEntryTests::class.java.classLoader, emptyList(), null, 20000)
@@ -564,7 +644,7 @@ def prepare(source, work):
         val missing = describeGatewayMethods(emptyMap(), true)
         check(missing.contains("method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1"))
         check(missing.startsWith("method_dump lease_entry_v1 targets=1 found=0 deadline_hit=1"))
-        println("PASS 1.8.3 actual Kotlin lease/entry dumps, all string refs, exact/late callers, field reads, caps, compact metadata and no initialization")
+        println("PASS 1.8.4 actual Kotlin notification/lease/entry dumps, full descriptors, operand keys, privacy, late calls, caps and no initialization")
     }
 '''
     test = work / 'PresenceEntryTests.kt'
@@ -602,5 +682,6 @@ class `5sf` {
     probe = work / 'presence-v2.dex'
     probe.write_bytes(presence_v2_fixture())
     dexes.append(probe)
-    (work / 'notification-v183.dex').write_bytes(notification_v183_fixture())
+    (work / 'notification-v184.dex').write_bytes(notification_v184_fixture())
+    (work / 'notification-dump.dex').write_bytes(notification_dump_fixture())
     return [test, guest], dexes

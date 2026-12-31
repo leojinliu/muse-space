@@ -147,6 +147,23 @@ public final class EvidenceTests {
         assertCandidateRetention(current, current.replace("notification_extras caller=LX/Poster;.post()V pc=2 key=session_id relation=operand\n", ""), current);
         // Even a notification-only retained report survives a later empty scan.
         assertCandidateRetention(posts, nextEmpty, posts);
+        String notificationDump = "method_dump notification_dump_v1 found=1 targets=5 read_only=1 values=0 content=0 guest_invocation=0\n"
+                + "notification_signature LX/6he;.A00(Landroid/content/Intent;)V access=1 code=1\n"
+                + "notification_invoke caller=LX/6he;.A00(Landroid/content/Intent;)V pc=2 opcode=110 target=Landroid/content/Intent;.getStringExtra(Ljava/lang/String;)Ljava/lang/String;\n"
+                + "notification_extra_key caller=LX/6he;.A00(Landroid/content/Intent;)V pc=2 key=conversation_id relation=operand\n";
+        String withDump = current + notificationDump;
+        assertCandidateRetention(current, withDump, withDump);
+        assertCandidateRetention(withDump, current, withDump);
+        // Notification-only evidence is retained too, independently of post/lease hits.
+        assertCandidateRetention(notificationDump, nextEmpty, notificationDump);
+        for (String prefix : new String[]{"notification_signature ", "notification_invoke ", "notification_extra_key "}) {
+            String partial = notificationDump.lines().filter(line -> !line.startsWith(prefix))
+                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
+            assertCandidateRetention(notificationDump, partial, notificationDump);
+            assertCandidateRetention(withDump, current + partial, withDump);
+        }
+        assertCandidateRetention(withDump, withDump.replace("found=1 targets=5", "found=1 targets=5 deadline_hit=1"),
+                withDump.replace("found=1 targets=5", "found=1 targets=5 deadline_hit=1"));
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);
@@ -641,7 +658,7 @@ public final class EvidenceTests {
         NotificationChecks.probeMcsConnection(new android.content.Intent("com.google.android.gcm.intent.SERVICE_STATE"));
         NotificationChecks.WRITER.submit(() -> {}).get();
         assert NotificationChecks.checkinProbeCounters(context).equals(mcs);
-        System.out.println("PASS 1.8.3 notification/lease evidence retention and passive MCS state positive controls");
+        System.out.println("PASS 1.8.4 notification/lease evidence retention and passive MCS state positive controls");
         System.out.println("PASS source hints, unknown/ambiguous, socket accounting, bounded rings, reset, registration windows");
     }
 }

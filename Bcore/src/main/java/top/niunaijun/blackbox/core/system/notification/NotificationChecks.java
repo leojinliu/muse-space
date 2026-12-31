@@ -1916,6 +1916,21 @@ public final class NotificationChecks {
         return true;
     }
 
+    private static boolean notificationDumpHasEvidence(String report) {
+        return report != null && java.util.regex.Pattern.compile(
+                "(?m)^notification_signature LX/(?:6he|6ke|6kf|1Rm|6gR);\\.").matcher(report).find();
+    }
+
+    private static boolean preservesNotificationDump(String existing, String next) {
+        if (!notificationDumpHasEvidence(existing)) return true;
+        java.util.Set<String> lines = new java.util.HashSet<>(java.util.Arrays.asList(next.split("\\r?\\n")));
+        for (String line : existing.split("\\r?\\n")) {
+            if ((line.startsWith("notification_signature ") || line.startsWith("notification_invoke ")
+                    || line.startsWith("notification_extra_key ")) && !lines.contains(line)) return false;
+        }
+        return true;
+    }
+
     private static String capPresenceReport(String text, String marker) {
         if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8)
                 .length <= PRESENCE_CANDIDATE_MAX_BYTES) return text;
@@ -1954,6 +1969,7 @@ public final class NotificationChecks {
                         String existing = readPresenceCandidates(ctx);
                         if (text.equals(existing)) return;
                         if (!preservesNotificationPost(existing, text)) return;
+                        if (!preservesNotificationDump(existing, text)) return;
                         // A budgeted (1.5.0+) report replaces
                         // an older unbudgeted one even when
                         // its scan was partial: the old
@@ -2037,6 +2053,7 @@ public final class NotificationChecks {
                                         || text.contains("method_dump presence_probe_v3") && !existing.contains("method_dump presence_probe_v3")
                                         || text.contains("method_dump presence_probe_v4") && !existing.contains("method_dump presence_probe_v4"));
                             boolean notificationPostUpgrade = notificationPostHasEvidence(text) && !notificationPostHasEvidence(existing);
+                            boolean notificationDumpUpgrade = notificationDumpHasEvidence(text) && !notificationDumpHasEvidence(existing);
                             boolean sessionLinkUpgrade = text.contains("session_link_v1") && !existing.contains("session_link_v1");
                             // 1.7.1: compact, filtered readers replace the v1 report;
                             // positive readers also replace an earlier zero-hit probe.
@@ -2072,6 +2089,7 @@ public final class NotificationChecks {
                                     || sessionLinkUpgrade
                                     || presenceProbeUpgrade
                                     || notificationPostUpgrade
+                                    || notificationDumpUpgrade
                                     || fieldReadsUpgrade;
                             // A complete string scan is not
                             // replaced by a deadline-truncated
@@ -2093,6 +2111,7 @@ public final class NotificationChecks {
                                     && !leaseEntryUpgrade
                                     && !sessionLinkUpgrade
                                     && !presenceProbeUpgrade && !notificationPostUpgrade
+                                    && !notificationDumpUpgrade
                                     && !fieldReadsUpgrade
                                     && existing.contains("xref_scan")
                                     && text.contains("string_scan")
@@ -3137,7 +3156,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.8.3 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.8.4 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);

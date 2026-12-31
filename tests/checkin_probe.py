@@ -164,7 +164,7 @@ object CheckinTests {
         val full = fitReport("Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence + "\nMuse source\n" + "z".repeat(50000),
             utf8Size(other) + CheckinProbe.MAX_REPORT_BYTES + 4) + "\n\n" + other + "\n\n" + capped
         check(utf8Size(full) <= MAX_REPORT_BYTES && full.contains(presence) && full.endsWith(capped))
-        println("PASS 1.8.3 production checkin: positive controls, categories, timestamps, MCS, empty/corrupt inputs, XML privacy, symlinks, deadlines, read-only and export budgets")
+        println("PASS 1.8.4 production checkin: positive controls, categories, timestamps, MCS, empty/corrupt inputs, XML privacy, symlinks, deadlines, read-only and export budgets")
     }
 }
 '''.replace('    FITTER', fitter),

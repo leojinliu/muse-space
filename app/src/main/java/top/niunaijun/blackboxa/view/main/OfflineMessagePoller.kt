@@ -1,116 +1,25 @@
 package top.niunaijun.blackboxa.view.main
 
-import android.app.Notification
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.SharedPreferences
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
-import android.os.Handler
-import android.os.Looper
 import android.os.Build
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
-import java.util.concurrent.Executors
-import java.util.concurrent.FutureTask
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import top.niunaijun.blackbox.BlackBoxCore
-import top.niunaijun.blackbox.core.env.BEnvironment
-import top.niunaijun.blackbox.core.system.notification.NotificationChannelManager
-import top.niunaijun.blackboxa.app.AppManager
-import top.niunaijun.blackboxa.util.AppShortcutIntent
 
-/** Passive host-process polling. No guest startup, service, wake lock or database writes. */
+/** Retired host poller. Reader/monitor utilities below are dormant and have no runtime caller. */
 internal object OfflineMessagePoller {
-    private const val PREFS = "offline_poll_v1"
     private const val DATABASE = "hatch_offline_conversation.db"
-    private val started = AtomicBoolean(false)
-    private val diagnostics = Counters()
 
-    fun start(context: Context) {
-        if (!BlackBoxCore.get().isMainProcess || !started.compareAndSet(false, true)) return
-        val host = context.applicationContext
-        val worker = Executors.newSingleThreadScheduledExecutor { task ->
-            Thread(task, "musespace-offline-poll").apply { isDaemon = true }
-        }
-        try {
-            // All preferences, discovery, SQLite and notification work stays on this worker.
-            var monitor: Monitor? = null
-            worker.scheduleWithFixedDelay({
-                try {
-                    val current = monitor ?: Monitor(host.getSharedPreferences(PREFS, Context.MODE_PRIVATE),
-                        diagnostics, { profile, baseline ->
-                            read(databaseFile(BEnvironment.getVirtualRoot(),
-                                BEnvironment.getDataDir("com.facebook.aura", profile.id)), baseline)
-                        }, ::foreground, { profile, sample -> post(host, profile, sample.preview, sample.sessionId) }).also { monitor = it }
-                    for (user in BlackBoxCore.get().users.distinctBy { it.id }) {
-                        if (user.id >= 0) current.poll(Profile(user.id, user.name))
-                    }
-                } catch (_: Exception) { diagnostics.add("fail") }
-                  catch (_: LinkageError) { diagnostics.add("fail") }
-            }, 0L, 10L, TimeUnit.SECONDS)
-        } catch (_: Exception) {
-            worker.shutdownNow()
-            started.set(false)
-            diagnostics.add("fail")
-        }
-    }
-
-    // SpaceSessions belongs to the main looper. Read only its existing live tracking;
-    // no tracker, timeout or dead root is evidence of foreground visibility.
-    private fun foreground(profile: Profile): Boolean? {
-        if (Build.VERSION.SDK_INT < 29) return null
-        val task = FutureTask { SpaceSessions.isProfileForeground(profile.id) }
-        val main = Handler(Looper.getMainLooper())
-        return try {
-            if (!main.post(task)) null else task.get(250L, TimeUnit.MILLISECONDS)
-        } catch (_: Exception) { null }
-        finally { task.cancel(false); main.removeCallbacks(task) }
-    }
-
-    internal fun title(remark: String?, name: String?): String =
-        remark?.trim()?.takeIf { it.isNotEmpty() }
-            ?: name?.trim()?.takeIf { it.isNotEmpty() } ?: "MuseSpace"
-
-    private fun post(host: Context, profile: Profile, preview: String?, sessionId: String?): Boolean {
-        val manager = host.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
-        if (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled()) return false
-        val builder = if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannelManager.get() // Registers the existing high-importance host channel.
-            val channel = NotificationChannelManager.APP_CHANNEL ?: return false
-            if (manager.getNotificationChannel(channel.id)?.importance == NotificationManager.IMPORTANCE_NONE)
-                return false
-            Notification.Builder(host, channel.id)
-        } else Notification.Builder(host).setPriority(Notification.PRIORITY_HIGH)
-        val label = title(AppManager.mRemarkSharedPreferences.getString("Remark${profile.id}", null), profile.name)
-        val open = PendingIntent.getActivity(host, profile.id,
-            AppShortcutIntent.create(host, "com.facebook.aura", profile.id).apply {
-                val extra = top.niunaijun.blackbox.core.system.notification.NotificationChecks.sessionLinkExtra(host)
-                if (sessionId != null && extra != null) {
-                    putExtra("session_id", sessionId)
-                    putExtra("session_extra_key", extra)
-                    diagnostics.add("tap_session")
-                } else diagnostics.add("tap_profile")
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val notification = builder
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(label)
-            .setContentText(preview?.let(MessagePreview::clean) ?: "New message")
-            .setCategory(Notification.CATEGORY_MESSAGE)
-            .setAutoCancel(true)
-            .setContentIntent(open)
-            .build()
-        // Disjoint from guest routing, one replaceable notification per host profile.
-        manager.notify("musespace-offline:${profile.id}", 1, notification)
-        return true
-    }
+    // 1.8.4: retired. Keep this entry inert for any stale caller; no discovery,
+    // database reads, baseline writes, scheduler, guest startup or notification.
+    @Suppress("UNUSED_PARAMETER")
+    fun start(context: Context) = Unit
 
     internal data class Profile(val id: Int, val name: String? = null)
     internal data class Baseline(val rowid: Long, val timestamp: Long)
@@ -144,7 +53,7 @@ internal object OfflineMessagePoller {
                 sources.entries.joinToString("") { "preview_source=${it.key} count=${it.value}\n" }
     }
 
-    fun report(): String = diagnostics.report()
+    fun report(): String = "offline_poll_v1 disabled=1 notifications=0 content=0\n"
 
     internal class Monitor(private val prefs: SharedPreferences, private val counters: Counters,
             private val read: (Profile, Baseline?) -> Sample,
@@ -191,7 +100,7 @@ internal object OfflineMessagePoller {
             counters.preview(if (sample.preview == null) PreviewSource.fallback else sample.previewSource)
             try {
                 if (!post(profile, sample)) { counters.add("blocked"); return }
-                counters.add("notify") // Accepted by NotificationManager; not proof of delivery.
+                counters.add("notify") // Dormant callback accounting; no production posting adapter.
             } catch (_: Exception) { counters.add("notify_fail") }
               catch (_: LinkageError) { counters.add("notify_fail") }
         }
