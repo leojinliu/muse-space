@@ -3055,7 +3055,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.8.0 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.8.1 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);

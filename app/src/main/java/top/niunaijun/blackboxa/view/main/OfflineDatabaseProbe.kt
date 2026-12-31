@@ -18,7 +18,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import top.niunaijun.blackbox.core.env.BEnvironment
 
-/** Host-only, on-demand schema/aggregate/JSON-shape diagnostics; no message values. */
+/** Host-only schema/structure diagnostics plus bounded raw magic; no decoded message values. */
 internal object OfflineDatabaseProbe {
     private const val SCHEMA_REPORT_BYTES = 3000
     const val MAX_REPORT_BYTES = SCHEMA_REPORT_BYTES + JsonShapeProbe.MAX_REPORT_BYTES
@@ -78,6 +78,8 @@ internal object OfflineDatabaseProbe {
             " profile_labels=report_local counts=per_query age=epoch_s_ms_us_ns_bucket\n")
         val shapes = StringBuilder("json_shape_v1 structure_only=1 values=0 text=0 latest=3 order=rowid_desc" +
             " max_depth=4 max_blob_bytes=65536 profile_labels=report_local keys=identifier_only\n")
+        val heads = StringBuilder("head_bytes_v1 magic_only=1 text=0 latest=1 order=rowid_desc max_bytes=16" +
+            " metrics=head16 entropy=shannon_bits_low_lt2_medium_lt3.5_high printable=ascii_20_7e profile_labels=report_local\n")
         val profiles = sortedMapOf<Int, Path>()
         var entries = 0
         var skipped = 0
@@ -129,6 +131,7 @@ internal object OfflineDatabaseProbe {
             var omitted = false
             var shapeStatus = "unavailable"
             var shape = ""
+            val headers = linkedMapOf<String, String>()
             val signal = CancellationSignal()
             val alarm = timer.schedule({ signal.cancel() }, PROFILE_MS, TimeUnit.MILLISECONDS)
             fun guard() {
@@ -174,8 +177,15 @@ internal object OfflineDatabaseProbe {
                     query("PRAGMA busy_timeout=0") { it.moveToFirst() }
                     query("PRAGMA query_only=ON") { it.moveToFirst() }
                     query("PRAGMA query_only") { if (!it.moveToFirst() || it.getLong(0) != 1L) throw UnsafePath() }
+                    // Each column is independent: missing snippet/title never hides json magic.
+                    for ((column, sql) in HeadBytesProbe.queries) {
+                        headers[column] = try { query(sql, HeadBytesProbe::collect) }
+                            catch (e: Exception) { "status=${category(e)}" }
+                    }
                     try {
-                        shape = query(JsonShapeProbe.SQL) { JsonShapeProbe.collect(it, shapeShare - 96, ::guard) }
+                        shape = query(JsonShapeProbe.SQL) {
+                            JsonShapeProbe.collect(it, shapeShare - HeadBytesProbe.PROFILE_REPORT_BYTES - 96, ::guard)
+                        }
                         shapeStatus = "ok"
                     } catch (e: Exception) { shapeStatus = category(e) }
                     val tables = query("SELECT name FROM sqlite_master WHERE type='table' LIMIT 9") { cursor ->
@@ -228,11 +238,14 @@ internal object OfflineDatabaseProbe {
             out.append(section)
             shapes.append("json_shape_v1 profile=p").append(index + 1).append(" status=")
                 .append(shapeStatus).append('\n').append(shape)
+            for ((column, _) in HeadBytesProbe.queries) heads.append("head_bytes_v1 profile=p")
+                .append(index + 1).append(" blob=").append(column).append(' ')
+                .append(headers[column] ?: "status=$status").append('\n')
         }
         out.append("offline_db_v1 profiles=").append(profiles.size).append(" discovery=").append(discovery)
             .append(" skipped=").append(skipped).append(" profiles_capped=").append(if (capped) 1 else 0)
             .append(" deadline_hit=").append(if (expired()) 1 else 0).append('\n')
-        return out.append(shapes).toString()
+        return out.append(shapes).append(heads).toString()
     }
 
     private class Budget : Exception()

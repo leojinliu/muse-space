@@ -113,12 +113,15 @@ internal object OfflineMessagePoller {
 
     internal data class Profile(val id: Int, val name: String? = null)
     internal data class Baseline(val rowid: Long, val timestamp: Long)
+    internal enum class PreviewSource { snippet, title, message, fallback }
     internal data class Sample(val baseline: Baseline, val roles: LongArray, val preview: String? = null,
-        val sessionId: String? = null) {
+        val sessionId: String? = null,
+        val previewSource: PreviewSource = if (preview == null) PreviewSource.fallback else PreviewSource.message) {
         val candidates: Long get() = roles[3] + roles[4]
     }
 
     internal class Counters {
+        private val sources = PreviewSource.values().associateWith { 0L }.toMutableMap()
         private val counts = linkedMapOf("ok" to 0L, "fail" to 0L, "new" to 0L, "notify" to 0L,
             "baseline" to 0L, "reset" to 0L, "foreground" to 0L, "debounce" to 0L,
             "blocked" to 0L, "notify_fail" to 0L,
@@ -128,10 +131,14 @@ internal object OfflineMessagePoller {
             val old = counts.getValue(key)
             counts[key] = old + minOf(maxOf(0L, amount), Long.MAX_VALUE - old)
         }
+        @Synchronized fun preview(source: PreviewSource) {
+            sources[source] = minOf(sources.getValue(source), Long.MAX_VALUE - 1) + 1
+        }
         @Synchronized fun report(): String =
             "offline_poll_v1 process_lifetime=1 interval_s=15 debounce_s=60 read_only=1 tap_target=profile_only\n" +
                 "poll " + counts.entries.take(12).joinToString(" ") { "${it.key}=${it.value}" } +
-                "\nroles_new " + counts.entries.drop(12).joinToString(" ") { "${it.key}=${it.value}" } + "\n"
+                "\nroles_new " + counts.entries.drop(12).joinToString(" ") { "${it.key}=${it.value}" } + "\n" +
+                sources.entries.joinToString("") { "preview_source=${it.key} count=${it.value}\n" }
     }
 
     fun report(): String = diagnostics.report()
@@ -186,6 +193,7 @@ internal object OfflineMessagePoller {
                     now - prefs.getLong(key + "notify_ms", 0L) in 0L until DEBOUNCE_MS
             if (cooling) { counters.add("debounce"); return }
             counters.add(if (sample.preview != null) "preview_ok" else "preview_fallback")
+            counters.preview(if (sample.preview == null) PreviewSource.fallback else sample.previewSource)
             try {
                 if (!post(profile, sample)) { counters.add("blocked"); return }
                 lastElapsed[profile.id] = tick
@@ -293,6 +301,27 @@ internal object OfflineMessagePoller {
         FROM offline_messages WHERE rowid = CAST(? AS INTEGER) LIMIT 1
     """.trimIndent()
 
+    // Separate optional lookups allow either column to be absent on older schemas.
+    // Bind the selected message's session, never the newest unrelated thread.
+    internal fun threadSql(source: PreviewSource): String {
+        require(source == PreviewSource.snippet || source == PreviewSource.title)
+        val column = source.name
+        return """
+            SELECT CASE WHEN typeof($column) IN ('blob','text')
+                AND length(CAST($column AS BLOB)) BETWEEN 1 AND ${MessagePreview.MAX_BYTES}
+                THEN CAST($column AS BLOB) END
+            FROM offline_threads WHERE typeof(session_id) IN ('text','integer')
+                AND CAST(session_id AS TEXT) = ? ORDER BY rowid DESC LIMIT 1
+        """.trimIndent()
+    }
+
+    private fun readThreadPreview(db: SQLiteDatabase, sessionId: String, source: PreviewSource): String? = try {
+        db.rawQuery(threadSql(source), arrayOf(sessionId)).use { cursor ->
+            if (!cursor.moveToFirst() || cursor.isNull(0)) null else MessagePreview.extractThread(cursor.getBlob(0))
+        }
+    } catch (_: Exception) { null }
+      catch (_: LinkageError) { null }
+
     private fun readSession(db: SQLiteDatabase, rowid: Long): String? = try {
         db.rawQuery(SESSION_SQL, arrayOf(rowid.toString())).use { cursor ->
             if (!cursor.moveToFirst() || cursor.isNull(0)) null else {
@@ -332,8 +361,16 @@ internal object OfflineMessagePoller {
                     LongArray(5) { if (cursor.isNull(it + 2)) 0L else cursor.getLong(it + 2) })
             }
             // Seeding/resetting a baseline stays silent and never reads historical content.
-            if (previous != null && sample.baseline.rowid >= previous.rowid && sample.candidates > 0L)
-                sample.copy(preview = newest?.let { readPreview(db, it) },
-                    sessionId = newest?.let { readSession(db, it) }) else sample
+            if (previous != null && sample.baseline.rowid >= previous.rowid && sample.candidates > 0L && newest != null) {
+                val rowid = newest!!
+                val sessionId = readSession(db, rowid)
+                if (sessionId != null) for (source in listOf(PreviewSource.snippet, PreviewSource.title)) {
+                    val preview = readThreadPreview(db, sessionId, source) ?: continue
+                    return@use sample.copy(preview = preview, sessionId = sessionId, previewSource = source)
+                }
+                val preview = readPreview(db, rowid)
+                sample.copy(preview = preview, sessionId = sessionId,
+                    previewSource = if (preview == null) PreviewSource.fallback else PreviewSource.message)
+            } else sample
         }
 }

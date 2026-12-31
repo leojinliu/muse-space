@@ -55,6 +55,8 @@ class SQLiteDatabase : java.io.Closeable {
         var tables = listOf<Table>()
         var shapeRows = listOf<List<Any?>>()
         var shapeFailure = false
+        val headers = mutableMapOf<String, ByteArray?>()
+        val headerMissing = mutableSetOf<String>()
         val queries = ArrayList<String>()
         val paths = ArrayList<String>()
         var opens = 0
@@ -93,6 +95,11 @@ class SQLiteDatabase : java.io.Closeable {
         check(queryOnly)
         if (sql == "SELECT name FROM sqlite_master WHERE type='table' LIMIT 9")
             return Cursor(tables.take(9).map { listOf(it.name) })
+        if (sql.contains("ORDER BY rowid DESC LIMIT 1")) {
+            val column = listOf("json", "snippet", "title").single { sql.contains("typeof($it)") }
+            if (column in headerMissing) throw SQLiteException()
+            return scalar(headers[column])
+        }
         if (sql.contains("FROM offline_messages ORDER BY rowid DESC LIMIT 3")) {
             if (shapeFailure) throw SQLiteException()
             return Cursor(shapeRows.take(3))
@@ -171,6 +178,27 @@ object OfflineDatabaseTests {
         File(args[0], "offline-queries.txt").writeText(DB.queries.joinToString("\n-- query --\n"))
         check(DB.opens == DB.closes && android.database.SQLiteCounters.closed == DB.queries.size)
         check(file.readText() == "PRIVATE_ROW_CONTENT")
+
+        // Header diagnostics inspect only 16 raw bytes and never decode payload text.
+        val magic = ByteArray(16) { it.toByte() }
+        DB.headers["json"] = magic + "PRIVATE_MESSAGE_TAIL".toByteArray()
+        DB.headers["snippet"] = "AAAAAAAAAAAAAAAA_PRIVATE_SNIPPET".toByteArray()
+        DB.headers["title"] = "0123456789ABCDEF_PRIVATE_TITLE".toByteArray()
+        val headerReport = collect(); bounded(headerReport)
+        check(headerReport.contains("head_bytes_v1 magic_only=1 text=0"))
+        check(headerReport.contains("blob=json head=000102030405060708090a0b0c0d0e0f entropy=high printable_ratio=0%"))
+        check(headerReport.contains("blob=snippet head=41414141414141414141414141414141 entropy=low printable_ratio=100%"))
+        check(headerReport.contains("blob=title head=30313233343536373839414243444546 entropy=high printable_ratio=100%"))
+        check(HeadBytesProbe.describe(byteArrayOf(65, 0, 66, -1)) == "head=410042ff entropy=medium printable_ratio=50%")
+        check(HeadBytesProbe.describe(ByteArray(0)) == "status=empty")
+        check(HeadBytesProbe.describe(magic) == HeadBytesProbe.describe(magic + "Different private tail".toByteArray()))
+        val headerLines = headerReport.lines().filter { it.startsWith("head_bytes_v1 profile=") }
+        check(headerLines.size == 3 && headerLines.sumOf { it.length + 1 } <= HeadBytesProbe.PROFILE_REPORT_BYTES)
+        DB.headerMissing.add("snippet")
+        val partialHeaders = collect(); bounded(partialHeaders)
+        check(partialHeaders.contains("blob=snippet status=sqlite"))
+        check(partialHeaders.contains("blob=json head=") && partialHeaders.contains("blob=title head="))
+        DB.headerMissing.clear()
 
         // Three newest rows, report-local profile label, fixed role categories;
         // every value type and malformed/oversized payload remains content-free.
@@ -285,9 +313,10 @@ object OfflineDatabaseTests {
         check(capped.lines().count { it.startsWith("profile=p") } == 16)
         check(capped.lines().count { it.startsWith("json_shape_v1 profile=p") } == 16)
         check(capped.lines().count { it.contains("samples=3") } == 16)
+        check(capped.lines().count { it.startsWith("head_bytes_v1 profile=") } == 48)
 
         // Preserve presence, inventory, DB probe and identity even at all byte caps.
-        val presence = "Presence candidates (1.8.0 budgeted; fixture)\n" + "p".repeat(60000)
+        val presence = "Presence candidates (1.8.1 budgeted; fixture)\n" + "p".repeat(60000)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence +
             "\nMuse source\n" + "界".repeat(40000)
         val inventory = "guest_files_v1\n" + "g".repeat(15985)
@@ -307,7 +336,7 @@ object OfflineDatabaseTests {
         check(OfflineDatabaseProbe.report().contains("status=busy"))
         DB.slowOpen = false
         Thread.sleep(650)
-        println("PASS 1.8.0 production Kotlin offline DB: privacy, buckets, caps, cancellation, errors, paths and export retention")
+        println("PASS 1.8.1 production Kotlin offline DB: privacy, buckets, caps, cancellation, errors, paths and export retention")
     }
 }
 '''.replace('    FITTER', fitter),
@@ -320,7 +349,7 @@ object OfflineDatabaseTests {
     subprocess.run(['java', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                     '-no-stdlib', '-no-reflect', '-classpath', os.pathsep.join([stdlib, annotations, gson]),
                     '-d', str(work / 'offline-classes'), str(main / 'OfflineDatabaseProbe.kt'),
-                    str(main / 'JsonShapeProbe.kt'), str(main / 'MessagePayload.kt'), str(main / 'ProtobufPayload.kt'),
+                    str(main / 'JsonShapeProbe.kt'), str(main / 'HeadBytesProbe.kt'), str(main / 'MessagePayload.kt'), str(main / 'ProtobufPayload.kt'),
                     str(environment), *files], check=True, timeout=60)
     subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'offline-classes'), stdlib, gson]),
                     'top.niunaijun.blackboxa.view.main.OfflineDatabaseTests', str(work)],
@@ -341,6 +370,7 @@ def replay_sql(work):
         read_real INTEGER, read_blob INTEGER, created_id INTEGER, updated_string TEXT)''')
     writer.execute('CREATE TABLE empty(no_content TEXT)')
     writer.execute('CREATE TABLE offline_messages(role, json)')
+    writer.execute('CREATE TABLE offline_threads(snippet, title)')
     values = (999999999999, 'PRIVATE_BODY', now - 59999, (now - 60000) // 1000,
               (now - 3600000) * 1000, (now - 86400000) * 1000000, now - 604800000,
               now + 1, 1, 'PRIVATE_TEXT_MAX', None, 1.5, b'PRIVATE_BLOB', now, 'PRIVATE_TIMESTAMP')
@@ -384,6 +414,18 @@ def replay_sql(work):
                                         (b'a' * 65536, 65536, 2, b'a' * 65536)]:
             writer.execute('INSERT INTO offline_messages(role,json) VALUES (?,?)', (role, value))
             assert writer.execute(shape_sql).fetchone() == (category, size, first, blob)
+    # Replay the exact three header queries: newest row, no tail, no expansion.
+    head_queries = [q for q in queries if 'ORDER BY rowid DESC LIMIT 1' in q]
+    assert len(head_queries) == 3
+    writer.execute('INSERT INTO offline_threads VALUES (?,?)', (b'Old snippet', b'Old title'))
+    for value, expected in [(None, None), (123, None), (b'', None),
+                            (b'0123456789abcdefPRIVATE_TAIL', b'0123456789abcdef'),
+                            ('你好世界额外文字', '你好世界额外文字'.encode()[:16]),
+                            (b'z' * 1000000, b'z' * 16)]:
+        writer.execute('INSERT INTO offline_messages(json) VALUES (?)', (value,))
+        writer.execute('INSERT INTO offline_threads VALUES (?,?)', (value, value))
+        for sql in head_queries:
+            assert writer.execute(sql).fetchall() == [(expected,)], (sql, type(value).__name__)
     writer.close()
     locked = work / 'locked.db'
     writer = sqlite3.connect(locked)

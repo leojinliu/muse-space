@@ -16,6 +16,56 @@ internal object MessagePreview {
     private val marks = Regex("[*_`~]")
     private val whitespace = Regex("[\\p{Cc}\\p{Cf}\\s]+")
 
+    // Only snippet/title columns are allowed plain text and printable recovery.
+    // Message JSON keeps its stricter metadata/wire-boundary rules below.
+    fun extractThread(blob: ByteArray?): String? {
+        if (blob == null || blob.isEmpty() || blob.size > MAX_BYTES) return null
+        return try {
+            val variants = MessagePayload.variants(blob).filterNot { it.compressed }
+            for (variant in variants) {
+                val wire = ProtobufPayload.parse(variant.bytes)
+                val text = try { Charsets.UTF_8.newDecoder()
+                    .decode(java.nio.ByteBuffer.wrap(variant.bytes)).toString().removePrefix("\uFEFF")
+                } catch (_: Exception) { null }
+                if (text != null) {
+                    val root = MessagePayload.parse(text)
+                    if (root != null) {
+                        (if (root.value is String) clean(root.value)
+                            else findText(root.value, fields + listOf("snippet", "title")))?.let { return it }
+                        continue // Valid JSON metadata must not become a printable preview.
+                    }
+                    if (text.trimStart().firstOrNull() in listOf('{', '[', '"')) continue
+                }
+                ProtobufPayload.longestText(variant.bytes, wire)?.let { clean(it)?.let { result -> return result } }
+                // Thread columns explicitly hold display text. Prefer that text over
+                // accidental base64 interpretations of ordinary words or titles.
+                if (text != null && text.none { it.isISOControl() && it !in "\t\n\r" } && '\uFFFD' !in text)
+                    clean(text)?.let { return it }
+                // Valid wire metadata is not a reason to scan through field boundaries.
+                if (wire.fields == null) printableScan(variant.bytes)?.let { return it }
+            }
+            null
+        } catch (_: Exception) { null }
+          catch (_: LinkageError) { null }
+    }
+
+    private fun printableScan(bytes: ByteArray): String? {
+        // Invalid UTF-8 and controls delimit runs; never silently join their neighbours.
+        val text = String(bytes, Charsets.UTF_8)
+        var start = 0
+        var longest: String? = null
+        fun consider(end: Int) {
+            val run = text.substring(start, end)
+            if (ProtobufPayload.humanText(run) && run.length > (longest?.length ?: 0)) longest = run
+        }
+        for (index in text.indices) if (text[index] == '\uFFFD' || text[index].isISOControl()) {
+            consider(index)
+            start = index + 1
+        }
+        consider(text.length)
+        return longest?.let(::clean)
+    }
+
     fun extract(blob: ByteArray?): String? {
         if (blob == null || blob.isEmpty() || blob.size > MAX_BYTES) return null
         return try {
@@ -41,7 +91,7 @@ internal object MessagePreview {
           catch (_: LinkageError) { null }
     }
 
-    private fun findText(root: Any?): String? {
+    private fun findText(root: Any?, fieldNames: List<String> = fields): String? {
         var remaining = MAX_NODES
         fun find(value: Any?, depth: Int, textAllowed: Boolean = false): String? {
             if (depth > MAX_DEPTH || --remaining < 0) return null
@@ -50,11 +100,11 @@ internal object MessagePreview {
                 is JSONObject -> {
                     // Prefer explicit text fields over unrelated metadata, regardless of key order.
                     val keys = value.keys().asSequence().take(MAX_NODES).toList()
-                    for (field in fields) for (key in keys) if (key.equals(field, ignoreCase = true))
+                    for (field in fieldNames) for (key in keys) if (key.equals(field, ignoreCase = true))
                         find(value.opt(key), depth + 1, true)?.let { return it }
                     for (key in keys) {
                         if (remaining <= 0) break
-                        if (fields.none { key.equals(it, ignoreCase = true) })
+                        if (fieldNames.none { key.equals(it, ignoreCase = true) })
                             find(value.opt(key), depth + 1)?.let { return it }
                     }
                 }

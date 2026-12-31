@@ -125,6 +125,10 @@ class SQLiteDatabase : java.io.Closeable {
         var snapshot: List<Long?> = listOf(10L, 100L, 0L, 0L, 0L, 0L, 0L, null)
         var session: Any? = null; var sessionError = false; var sessionSql = ""; var sessionBound = listOf<String>()
         var payload: Any? = null; var present = true; var previewError = false
+        var snippet: ByteArray? = null; var title: ByteArray? = null
+        var threadMissing = false; var snippetMissing = false; var titleMissing = false
+        var threadReads = 0; var threadBound = listOf<String>()
+        var snippetSql = ""; var titleSql = ""
         var previewReads = 0; var previewBound = listOf<String>(); var previewSql = ""
         var error: Exception? = null
         var readonly = true
@@ -145,6 +149,15 @@ class SQLiteDatabase : java.io.Closeable {
     val isReadOnly get() = readonly
     var queryOnly = false
     fun rawQuery(query: String, args: Array<String>?): Cursor {
+        if (query.contains("FROM offline_threads")) {
+            check(queryOnly && args != null && args.size == 1)
+            threadReads++; threadBound = args.toList()
+            val isSnippet = query.contains("typeof(snippet)")
+            if (isSnippet) snippetSql = query else titleSql = query
+            if (threadMissing || (if (isSnippet) snippetMissing else titleMissing)) error("PRIVATE_THREAD_ERROR")
+            queries++
+            return Cursor(listOf(if (isSnippet) snippet else title), present)
+        }
         if (query.contains("SELECT CASE WHEN typeof(session_id)")) {
             check(queryOnly && args != null && args.size == 1)
             sessionSql = query; sessionBound = args.toList()
@@ -285,6 +298,8 @@ object OfflinePollTests {
         for (part in listOf("offline_poll_v1", "ok=", "fail=2", "notify=6", "reset=2",
                 "baseline=2", "foreground=1", "debounce=3", "blocked=1", "notify_fail=1",
                 "preview_ok=6", "preview_fallback=2", "tap_target=profile_only",
+                "preview_source=snippet count=0", "preview_source=title count=0",
+                "preview_source=message count=6", "preview_source=fallback count=2",
                 "user=1", "human=1", "system=1", "unknown=")) check(report.contains(part)) { report }
         check(!report.contains("PRIVATE") && !report.contains("412") && !report.contains("987"))
         check(Poll.title("  My remark ", "Name") == "My remark")
@@ -295,8 +310,8 @@ object OfflinePollTests {
             counts.add(key, Long.MAX_VALUE); counts.add(key)
         }
         val poll = counts.report()
-        check(poll.length <= 768 && !poll.contains("=-"))
-        val heading = "Presence candidates (1.8.0 budgeted; fixture)\n"
+        check(poll.length <= 1024 && !poll.contains("=-"))
+        val heading = "Presence candidates (1.8.1 budgeted; fixture)\n"
         val presence = heading + "p".repeat(61024 - heading.length)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence + "\nMuse source\n" + "界".repeat(40000)
         val inventory = "g".repeat(16000); val offline = "d".repeat(15000)
@@ -324,9 +339,46 @@ object OfflinePollTests {
         check(fresh.sessionId == "PRIVATE_SESSION" && DB.sessionBound == listOf("11"))
         File(args[0], "preview-sql.txt").writeText(DB.previewSql)
         File(args[0], "session-sql.txt").writeText(DB.sessionSql)
+        File(args[0], "snippet-sql.txt").writeText(DB.snippetSql)
+        File(args[0], "title-sql.txt").writeText(DB.titleSql)
+        check(fresh.previewSource == Poll.PreviewSource.message)
+        val sourceCounts = Poll.Counters()
+        val sourcePrefs = SharedPreferences()
+        var selected = fresh
+        val sourceMonitor = Poll.Monitor(sourcePrefs, sourceCounts, { _, _ -> selected }, { false }, { _, _ -> true },
+            { wall }, { tick })
+        sourceMonitor.poll(p1)
+        fun source(expected: Poll.PreviewSource, expectedText: String?) {
+            selected = Poll.read(db, Poll.Baseline(10, 100))
+            check(selected.preview == expectedText && selected.previewSource == expected) { selected.previewSource }
+            check(selected.sessionId == "PRIVATE_SESSION" && DB.threadBound == listOf("PRIVATE_SESSION"))
+            tick += 60000; wall += 60000
+            sourceMonitor.poll(p1)
+        }
+        DB.snippet = "Thread snippet reply".toByteArray(); DB.title = "Thread title".toByteArray()
+        val messageReads = DB.previewReads
+        source(Poll.PreviewSource.snippet, "Thread snippet reply")
+        check(DB.previewReads == messageReads)
+        DB.snippet = byteArrayOf(0, 1, 2)
+        source(Poll.PreviewSource.title, "Thread title")
+        DB.snippetMissing = true
+        source(Poll.PreviewSource.title, "Thread title")
+        DB.snippetMissing = false; DB.titleMissing = true
+        source(Poll.PreviewSource.message, "PRIVATEPREVIEW")
+        DB.titleMissing = false; DB.threadMissing = true
+        source(Poll.PreviewSource.message, "PRIVATEPREVIEW")
+        DB.threadMissing = false; DB.snippet = null; DB.title = null; DB.payload = null
+        source(Poll.PreviewSource.fallback, null)
+        val sourcesReport = sourceCounts.report()
+        for (part in listOf("preview_source=snippet count=1", "preview_source=title count=2",
+                "preview_source=message count=2", "preview_source=fallback count=1")) check(sourcesReport.contains(part))
+        check(!sourcesReport.contains("Thread") && !sourcesReport.contains("PRIVATE"))
+        DB.payload = """{"body":"**PRIVATE_PREVIEW**"}""".toByteArray()
         for (invalid in listOf(null, byteArrayOf(0xff.toByte()), "bad\nvalue".toByteArray(), ByteArray(513))) {
             DB.session = invalid
+            val beforeThread = DB.threadReads
             check(Poll.read(db, Poll.Baseline(10, 100)).let { it.sessionId == null && it.preview == fresh.preview })
+            check(DB.threadReads == beforeThread)
         }
         DB.sessionError = true
         check(Poll.read(db, Poll.Baseline(10, 100)).preview == fresh.preview)
@@ -343,8 +395,9 @@ object OfflinePollTests {
         check(Poll.read(db, Poll.Baseline(10, 100)).preview == null)
         DB.present = true
         val previewReads = DB.previewReads
+        val threadReads = DB.threadReads
         Poll.read(db, null); Poll.read(db, Poll.Baseline(20, 100))
-        check(DB.previewReads == previewReads) // Baseline/reset never reads history.
+        check(DB.previewReads == previewReads && DB.threadReads == threadReads) // Baseline/reset never reads history.
         DB.snapshot = List(8) { null }
         val empty = Poll.read(db, null)
         check(empty.baseline == Poll.Baseline(Long.MIN_VALUE, Long.MIN_VALUE) && empty.roles.all { it == 0L })
@@ -409,7 +462,7 @@ object OfflinePollTests {
         while (BlackBoxCore.discovered == 0 && System.nanoTime() < until) Thread.sleep(1)
         check(BlackBoxCore.discovered == 1)
         check(Thread.getAllStackTraces().keys.count { it.name == "musespace-offline-poll" } == 1)
-        println("PASS 1.8.0 production host poller: baseline/restart, roles, debounce, foreground, failures, paths, previews, profile taps and export retention")
+        println("PASS 1.8.1 production host poller: baseline/restart, roles, debounce, foreground, failures, paths, previews, profile taps and export retention")
     }
 
     private fun testPreviews() {
@@ -450,6 +503,32 @@ object OfflinePollTests {
             text(6, "short text") + byteArrayOf(8, 127, 17) + ByteArray(8) + byteArrayOf(29) + ByteArray(4)
         for (bytes in listOf(wire, gzip(wire), zlib(wire), base64(wire)))
             check(MessagePreview.extract(bytes) == longer)
+        // Thread fields recover plain UTF-8, JSON strings/objects, wire fields and printable runs.
+        fun thread(value: String) = MessagePreview.extractThread(value.toByteArray())
+        check(thread("Hello") == "Hello" && thread("Planning") == "Planning")
+        check(thread("Raw Unicode 你好 reply") == "Raw Unicode 你好 reply")
+        check(thread("test-title") == "test-title")
+        check(thread("a".repeat(200)) == "a".repeat(120))
+        check(thread("""{"message":{"text":"**Thread** reply"}}""") == "Thread reply")
+        check(thread("\"Thread title\"") == "Thread title")
+        check(thread("""{"id":"PRIVATE_METADATA"}""") == null)
+        check(thread("{broken human text") == null)
+        check(thread("""{"title":"Conversation title"}""") == "Conversation title")
+        check(thread("""{"snippet":"Thread snippet"}""") == "Thread snippet")
+        check(thread("42") == null && thread("null") == null)
+        check(MessagePreview.extractThread(wire) == longer)
+        val exactly32 = "A human preview with 32 letters!"
+        check(exactly32.length == 32)
+        check(MessagePreview.extractThread(text(1, exactly32)) == exactly32)
+        check(MessagePreview.extractThread(byteArrayOf(0xff.toByte(), 0) + "A printable thread reply".toByteArray() +
+            byteArrayOf(0, 0xff.toByte())) == "A printable thread reply")
+        check(MessagePreview.extractThread(byteArrayOf(0, 1) + "只有中文".toByteArray()) == "只有中文")
+        check(MessagePreview.extractThread(byteArrayOf(0, 1) + "token-123_456".toByteArray()) == null)
+        check(thread("界".repeat(119) + "😀more") == "界".repeat(119))
+        check(thread("界".repeat(200)) == "界".repeat(120))
+        check(MessagePreview.extractThread(ByteArray(MessagePreview.MAX_BYTES + 1) { 65 }) == null)
+        check(MessagePreview.extractThread(byteArrayOf(0x1f, 0x8b.toByte(), 0)) == null)
+        check(MessagePreview.extractThread(gzip("Thread compressed reply".toByteArray())) == "Thread compressed reply")
         check(MessagePreview.extract(text(1, "只有中文")) == "只有中文")
         check(MessagePreview.extract(text(1, "好的")) == "好的")
         check(MessagePreview.extract(text(1, "word ".repeat(100)))?.length == 120)
@@ -534,6 +613,17 @@ def replay_sql(work):
     query = (work / 'sql.txt').read_text()
     preview_query = (work / 'preview-sql.txt').read_text()
     session_query = (work / 'session-sql.txt').read_text()
+    thread_queries = {field: (work / f'{field}-sql.txt').read_text() for field in ('snippet', 'title')}
+    writer.execute('CREATE TABLE offline_threads(session_id, snippet, title)')
+    writer.executemany('INSERT INTO offline_threads VALUES (?, ?, ?)', [
+        ('PRIVATE_SESSION', b'Older matching snippet', b'Older matching title'),
+        ('PRIVATE_SESSION', b'Matching snippet', b'Matching title'),
+        ('UNRELATED', b'Wrong snippet', b'Wrong title'),
+        ("quote' OR 1=1 --", b'Bound safely', b'Bound title'),
+        (123, b'Integer session', b'Integer title'),
+        ('00123', b'Leading zeros', b'Leading title'),
+        (b'PRIVATE_SESSION', b'Wrong blob session', b'Wrong blob title')])
+    writer.commit()
     reader = sqlite3.connect(path.as_uri() + '?mode=ro&immutable=0', uri=True, timeout=0)
     reader.execute('PRAGMA query_only=ON')
     reads = set()
@@ -541,6 +631,8 @@ def replay_sql(work):
         if action == sqlite3.SQLITE_READ and table == 'offline_messages':
             assert column in ('ROWID', 'timestamp', 'role', 'json', 'session_id'), column
             reads.add(column)
+        if action == sqlite3.SQLITE_READ and table == 'offline_threads':
+            assert column in ('ROWID', 'session_id', 'snippet', 'title'), column
         return sqlite3.SQLITE_OK
     reader.set_authorizer(authorizer)
     def poll(row, stamp):
@@ -611,6 +703,23 @@ def replay_sql(work):
     writer.execute('DELETE FROM offline_messages')
     writer.commit()
     assert poll(12, 101) == (None, None, None, None, None, None, None, None)
+    for field, sql in thread_queries.items():
+        assert reader.execute(sql, ('PRIVATE_SESSION',)).fetchone() == (f'Matching {field}'.encode(),)
+        assert reader.execute(sql, ('MISSING',)).fetchone() is None
+        assert reader.execute(sql, ('123',)).fetchone() == (b'Integer session' if field == 'snippet' else b'Integer title',)
+        assert reader.execute(sql, ('00123',)).fetchone() == (b'Leading zeros' if field == 'snippet' else b'Leading title',)
+        assert reader.execute(sql, ("quote' OR 1=1 --",)).fetchone() == (b'Bound safely' if field == 'snippet' else b'Bound title',)
+        for value in [None, 42, b'', b'x' * 65537, b'x' * 65536, '你好']:
+            writer.execute(f'UPDATE offline_threads SET {field}=? WHERE rowid=2', (value,))
+            writer.commit()
+            expected = value.encode() if isinstance(value, str) else value
+            if not isinstance(expected, bytes) or not 1 <= len(expected) <= 65536:
+                expected = None
+            assert reader.execute(sql, ('PRIVATE_SESSION',)).fetchone() == (expected,)
+    snapshots = {p: p.read_bytes() for p in (path, Path(str(path) + '-wal'))}
+    for sql in thread_queries.values():
+        reader.execute(sql, ('PRIVATE_SESSION',)).fetchall()
+    assert all(p.read_bytes() == data for p, data in snapshots.items())
     reader.close(); writer.close()
     print('PASS exact poll/preview SQL: bounded BLOB, newest candidate, live WAL, mixed/unknown roles, both watermarks and unchanged DB/WAL bytes')
 
