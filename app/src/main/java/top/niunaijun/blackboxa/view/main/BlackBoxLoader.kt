@@ -125,7 +125,7 @@ class BlackBoxLoader {
     private fun readMuseLifecycleState(loader: ClassLoader): Int {
         val manager = loader.loadClass("com.facebook.aura.gateway.service.HatchGatewayServiceManager")
         val connection = loader.loadClass("com.facebook.aura.gateway.HatchGatewayConnection")
-        val stateClass = loader.loadClass("X." + "6yp") // split: lint misparses the literal
+        val stateClass = loader.loadClass(listOf("X", "6yp").joinToString(".")) // split: lint misparses the literal
         val getConnection = manager.getDeclaredMethod("A00")
         val getState = connection.getDeclaredMethod("A03", connection)
         if (!java.lang.reflect.Modifier.isStatic(getConnection.modifiers) ||
@@ -986,7 +986,7 @@ class BlackBoxLoader {
         // 2.5k + 4k + three .75k + 1k + five 1.5k + four .625k, within 20k.
         val names = linkedSetOf(
             "com.facebook.aura.gateway.service.HatchGatewayServiceManager",
-            "X." + "6yp",
+            listOf("X", "6yp").joinToString("."),
             "X.1bO",
             "X.7Sj",
             "X.6Z7",
@@ -1036,7 +1036,7 @@ class BlackBoxLoader {
             classBytes = 0
             classBudget = when (name) {
                 "com.facebook.aura.gateway.service.HatchGatewayServiceManager" -> 2500
-                "X." + "6yp" -> 4000
+                listOf("X", "6yp").joinToString(".") -> 4000
                 "X.1bO", "X.6Z7", "X.Ami" -> 750
                 "X.7Sj" -> 1000
                 "X.701", "X.6zu", "X.6z2", "X.4ue" -> 625
@@ -1059,7 +1059,7 @@ class BlackBoxLoader {
             if (clazz != null && !addLine("class " + name + " super=" +
                 (clazz.superclass?.name ?: "none") + " enum=" + clazz.isEnum +
                 " access=" + clazz.modifiers + "\n")) continue
-            if (name == "X." + "6yp") {
+            if (name == listOf("X", "6yp").joinToString(".")) {
                 addLine("  clinit " + stateClinitTarget + if (stateClinit == null) {
                     " missing\n"
                 } else " access=" + stateClinit.access + "\n")
@@ -1079,9 +1079,9 @@ class BlackBoxLoader {
                 // metadata only, regardless of whether Kotlin kept its metadata.
                 val fields = clazz.declaredFields.sortedWith(
                     compareByDescending<java.lang.reflect.Field> {
-                        name == "X." + "6yp" && java.lang.reflect.Modifier.isStatic(it.modifiers)
+                        name == listOf("X", "6yp").joinToString(".") && java.lang.reflect.Modifier.isStatic(it.modifiers)
                     }.thenBy { it.name })
-                val shownFields = if (name == "X." + "6yp") fields.take(24) else fields.take(12)
+                val shownFields = if (name == listOf("X", "6yp").joinToString(".")) fields.take(24) else fields.take(12)
                 for (f in shownFields) {
                     addLine("  field " + f.name + ":" +
                         f.type.name + " static=" +

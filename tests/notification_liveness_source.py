@@ -1069,10 +1069,10 @@ print('1.5.9 constructor callers, engine dumps, describe priorities + retention 
 
 # 1.6.0: lifecycle state metadata and DEX <clinit> literals are diagnostic only.
 # New clues lead the list, with static fields ahead of instance-field noise.
-assert describe.index('"X." + "6yp"') < describe.index('"X.7Sj"') < positions[0]
-for fragment in ('"X." + "6yp" -> 4000', '"X.7Sj" -> 1000', 'else -> 1500',
+assert describe.index('listOf("X", "6yp")') < describe.index('"X.7Sj"') < positions[0]
+for fragment in ('listOf("X", "6yp").joinToString(".") -> 4000', '"X.7Sj" -> 1000', 'else -> 1500',
                  'clazz.isEnum', 'clazz.modifiers', 'compareByDescending<java.lang.reflect.Field>',
-                 'name == "X." + "6yp" && java.lang.reflect.Modifier.isStatic(it.modifiers)',
+                 'name == listOf("X", "6yp").joinToString(".") && java.lang.reflect.Modifier.isStatic(it.modifiers)',
                  'fields.take(24)', 'fields.size - shownFields.size',
                  'stateClinitTarget', 'stateClinit.strings', 'clinit const-string ',
                  'literalBytes + lb > 1500', 'classOmitted++'):
@@ -1419,7 +1419,7 @@ assert '9000 - 128' in caller_output and 'for (row in 0 until 20)' in caller_out
 # Manager metadata leads, with a small helper share. Every field/method still
 # reports staticness; loadClass/metadata inspection cannot initialize guests.
 manager = 'com.facebook.aura.gateway.service.HatchGatewayServiceManager'
-assert describe.index('"' + manager + '"') < describe.index('"X." + "6yp"') < describe.index('"X.1bO"') < describe.index('"X.7Sj"')
+assert describe.index('"' + manager + '"') < describe.index('listOf("X", "6yp")') < describe.index('"X.1bO"') < describe.index('"X.7Sj"')
 for fragment in ('"' + manager + '" -> 2500', '"X.1bO", "X.6Z7", "X.Ami" -> 750',
                  '"X.701", "X.6zu", "X.6z2", "X.4ue" -> 625',
                  '.isStatic(f.modifiers)', '.isStatic(m.modifiers)',
@@ -1568,7 +1568,7 @@ for fragment in ('readMuseLifecycleState(loader)', 'catch (t: Throwable)',
 for name in ('com.facebook.aura.gateway.service.HatchGatewayServiceManager',
              'com.facebook.aura.gateway.HatchGatewayConnection'):
     assert f'loader.loadClass("{name}")' in read_state
-assert 'loader.loadClass("X." + "6yp")' in read_state  # split: lint misparses literal
+assert 'loader.loadClass(listOf("X", "6yp").joinToString("."))' in read_state  # split: lint misparses literal
 assert read_state.count('getDeclaredMethod(') == 2
 assert 'manager.getDeclaredMethod("A00")' in read_state
 assert 'connection.getDeclaredMethod("A03", connection)' in read_state

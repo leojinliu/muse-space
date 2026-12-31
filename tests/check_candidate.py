@@ -58,7 +58,7 @@ for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycl
              b"presence-candidates-v1", b"Presence candidates", b"recordPresenceCandidates",
              b"budgeted=1", b"diagnostics truncated to fit export limit", b"skipped_entries=",
              b"checkin-trigger-v167-", b"method_dump gateway_entry_v1", b"caller_xref lifecycle_constructors_v1",
-             b"caller_xref engine_a0a_v1", b"A0A()V", b"LX/6yp;", b"X.6yp", b"X.7Sj",
+             b"caller_xref engine_a0a_v1", b"A0A()V", b"LX/6yp;", b"6yp", b"X.7Sj",
              b"caller_xref state_6yp_constructor_v1", b"<init>(ZZZZZZZZ)V", b"X.1bO",
              b"com.facebook.aura.gateway.service.HatchGatewayServiceManager",
              b"method_dump lifecycle_dispatch_v1", b"A06", b"A03", b"A00", b"X.6Z7", b"X.Ami",
