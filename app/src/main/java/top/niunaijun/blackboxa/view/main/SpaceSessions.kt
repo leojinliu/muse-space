@@ -53,6 +53,11 @@ internal object SpaceSessions {
     private var pending: Session? = null
     fun idle() = pending == null
 
+    // Main looper only; unknown/untracked or dead guests do not suppress host alerts.
+    fun isProfileForeground(user: Int): Boolean = sessions.values.any {
+        it.user == user && it.state.phase == Phase.VISIBLE && it.live()
+    }
+
     // Main looper only. A fixed vocabulary, with no titles, URIs, IDs,
     // account details or wall-clock timestamps. Help has a separate bounded history.
     private val events = java.util.ArrayDeque<String>()

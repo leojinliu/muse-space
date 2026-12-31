@@ -215,7 +215,7 @@ object OfflineDatabaseTests {
         check(capped.lines().count { it.startsWith("profile=p") } == 16)
 
         // Preserve presence, inventory, DB probe and identity even at all byte caps.
-        val presence = "Presence candidates (1.7.6 budgeted; fixture)\n" + "p".repeat(60000)
+        val presence = "Presence candidates (1.7.7 budgeted; fixture)\n" + "p".repeat(60000)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence +
             "\nMuse source\n" + "界".repeat(40000)
         val inventory = "guest_files_v1\n" + "g".repeat(15985)
@@ -235,7 +235,7 @@ object OfflineDatabaseTests {
         check(OfflineDatabaseProbe.report().contains("status=busy"))
         DB.slowOpen = false
         Thread.sleep(650)
-        println("PASS 1.7.6 production Kotlin offline DB: privacy, buckets, caps, cancellation, errors, paths and export retention")
+        println("PASS 1.7.7 production Kotlin offline DB: privacy, buckets, caps, cancellation, errors, paths and export retention")
     }
 }
 '''.replace('    FITTER', fitter),
@@ -316,3 +316,7 @@ def replay_sql(work):
     reader.close()
     assert corrupt.read_bytes() == b'NOT_A_DATABASE_PRIVATE_CONTENT'
     print('PASS production SQL on real SQLite: live WAL, integer-only MAX, query_only, locked/corrupt and unchanged DB/WAL bytes')
+
+
+if __name__ == '__main__':
+    import guest_files  # Run the shared JVM harness when invoked directly as well.

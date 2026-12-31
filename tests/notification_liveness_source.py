@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 566' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.7.6"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 567' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.7.7"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.7.6'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.7.7'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -598,7 +598,7 @@ assert 'CC_TRIGGER_SENT=30' in checks
 assert 'cum checkin trigger sent/fail/skip' in checks
 trigger = (base / 'core/system/notification/GmsCheckinTrigger.java').read_text()
 assert 'android.server.checkin.CHECKIN' in trigger
-assert 'checkin-trigger-v176-' in trigger
+assert 'checkin-trigger-v177-' in trigger
 assert 'probeCheckinTriggerResult(0)' in trigger
 loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
 assert 'GmsCheckinTrigger.runOnceAsync()' in loader
@@ -667,7 +667,7 @@ assert 'getComponentInventory(pkg, userId)' in inventory
 assert 'parcel_too_large binder_alive' in inventory
 assert 'probeInventoryParcelTooLarge' in checks
 assert 'CC_COUNT=102' in checks
-assert 'checkin-trigger-v176-' in trigger
+assert 'checkin-trigger-v177-' in trigger
 assert 'COOLDOWN_MS = 30L' in trigger and 'ACTIVITY_MS = 6L' in trigger
 assert 'svcCheckinActivityCount' in trigger and 'svcCheckinActivityCount' in checks
 assert 'probeTriggerSkipReason(true)' in trigger
@@ -713,7 +713,7 @@ print('1.4.4 shadow explicit proxy component check passed')
 assert '".stub_receiver"' in trigger
 assert 'catch (SecurityException e)' in trigger
 assert 'probeSecretCodeFailReason(failReason)' in trigger
-assert 'checkin-trigger-v176-' in trigger
+assert 'checkin-trigger-v177-' in trigger
 assert 'CC_SECRET_FAIL_SECURITY=76' in checks
 assert 'cum secret_code fail reason' in checks
 print('1.4.6 secret carrier + fail reason source checks passed')
@@ -724,7 +724,7 @@ assert 'probeCheckinDelivery' in checks
 assert 'CC_SECRET_CARRIER=78' in checks
 assert 'CC_IMPLICIT_DAEMON_QUEUED=88' in checks
 assert 'cum secret delivery carrier' in checks
-assert 'checkin-trigger-v176-' in trigger
+assert 'checkin-trigger-v177-' in trigger
 proxy_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/proxy/ProxyBroadcastReceiver.java').read_text()
 assert 'probeCheckinDelivery(a, c, 0)' in proxy_src
 ams_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/am/BActivityManagerService.java').read_text()
@@ -750,7 +750,7 @@ assert 'CC_PRESENCE_FAIL_CNF=95' in checks
 assert 'cum presence fail reason' in checks
 assert 'scanPresenceCandidates' in loader_src
 assert 'tryPresenceOn' in loader_src
-assert 'checkin-trigger-v176-' in trigger
+assert 'checkin-trigger-v177-' in trigger
 print('1.4.8 presence flexible reflection source checks passed')
 
 # 1.4.9: presence candidate names recorded to diagnostics
@@ -1062,8 +1062,8 @@ assert f'!existing.contains("{caller_marker}")' in caller_upgrade
 assert '|| callerXrefUpgrade' in method_upgrade
 assert '&& !callerXrefUpgrade' in string_guard
 assert 'checkin-trigger-v158-' not in trigger
-assert 'checkin-trigger-v176-' in trigger
-assert 'Presence candidates (1.7.6 budgeted;' in checks
+assert 'checkin-trigger-v177-' in trigger
+assert 'Presence candidates (1.7.7 budgeted;' in checks
 print('1.5.9 constructor callers, engine dumps, describe priorities + retention source checks passed')
 
 
@@ -1151,8 +1151,8 @@ assert f'!existing.contains("{engine_marker}")' in engine_upgrade
 assert '|| engineCallerUpgrade' in method_upgrade
 assert '&& !engineCallerUpgrade' in string_guard
 assert 'checkin-trigger-v159-' not in trigger
-assert 'checkin-trigger-v176-' in trigger
-assert 'Presence candidates (1.7.6 budgeted;' in checks
+assert 'checkin-trigger-v177-' in trigger
+assert 'Presence candidates (1.7.7 budgeted;' in checks
 print('1.6.0 state metadata/clinit, exact A0A dump/callers, bounded priorities + retention source checks passed')
 
 # 1.6.1: DEX evidence takes precedence over every marker/count upgrade. Empty
@@ -1212,7 +1212,7 @@ assert 3200 + 2 * 80 + 512 + 64 < 4000  # paired rows + omission tails + header 
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
 assert 'checkin-trigger-v160-' not in trigger
-assert 'checkin-trigger-v176-' in trigger
+assert 'checkin-trigger-v177-' in trigger
 print('1.6.1 evidence-first retention, capped category-only source failures + export budgets passed')
 
 # 1.6.2: metadata-only diagnostics localize the first failure for every attempted
@@ -1285,8 +1285,8 @@ assert re.search(r'atDexStage\(metadata, DexFailureStage.method_table\) \{\s+gat
 for operation in ('.invoke(', '.get(null)', '.newInstance(', 'Class.forName(', '.isAccessible ='):
     assert operation not in scan + metadata + probes + stage_scope + parser, operation
 assert 'checkin-trigger-v161-' not in trigger
-assert 'checkin-trigger-v176-' in trigger
-assert 'Presence candidates (1.7.6 budgeted;' in checks
+assert 'checkin-trigger-v177-' in trigger
+assert 'Presence candidates (1.7.7 budgeted;' in checks
 print('1.6.2 category-only source metadata, ZIP inventory, nested failure stages + shared byte cap passed')
 
 
@@ -1351,9 +1351,9 @@ assert 'break' not in zip_loop.split('catch (t: Exception)', 1)[1]
 # Guard the candidate validator itself: release filename, badging, actual
 # BuildConfig and marker must all move together on the next release as well.
 candidate = (root / 'tests/check_candidate.py').read_text()
-for fragment in ('MuseSpace-1.7.6-UNSIGNED.apk', "versionCode='566' versionName='1.7.6'",
-                 "('VERSION_CODE','566')", "('VERSION_NAME','\"1.7.6\"')",
-                 'checkin-trigger-v176-', 'skipped_entries='):
+for fragment in ('MuseSpace-1.7.7-UNSIGNED.apk', "versionCode='567' versionName='1.7.7'",
+                 "('VERSION_CODE','567')", "('VERSION_NAME','\"1.7.7\"')",
+                 'checkin-trigger-v177-', 'skipped_entries='):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v162-' not in trigger + candidate
 # No new report section/budget: the extra count stays inside the method header.
@@ -1440,8 +1440,8 @@ assert retention.index('if (!presenceScanHasEvidence(text)) return;') < retentio
 for fragment in (state_marker, '<init>(ZZZZZZZZ)V', manager, 'X.1bO'):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v163-' not in trigger + candidate
-assert 'checkin-trigger-v176-' in trigger
-assert 'Presence candidates (1.7.6 budgeted;' in checks
+assert 'checkin-trigger-v177-' in trigger
+assert 'Presence candidates (1.7.7 budgeted;' in checks
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
 print('1.6.4 state constructor callers, manager/helper metadata, retention upgrade + bounded export passed')
@@ -1530,15 +1530,15 @@ for fragment in (lifecycle_dump_marker, 'b"A06"', 'b"A03"', 'b"A00"', 'X.6Z7', '
                  'Lcom/facebook/aura/gateway/service/HatchGatewayServiceManager;'):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v164-' not in trigger + candidate
-assert 'checkin-trigger-v176-' in trigger
-assert 'Presence candidates (1.7.6 budgeted;' in checks
+assert 'checkin-trigger-v177-' in trigger
+assert 'Presence candidates (1.7.7 budgeted;' in checks
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 80 * 1024' in sync_src
 assert 4000 + 4000 + 6000 + 4000 + 9000 + 8000 == 35000 < 60000
 assert 60000 + 1024 + 2 * 128 < 80 * 1024
 print('1.6.5 full lifecycle dispatch/entry dumps, brief helpers, retention upgrade + bounded export passed')
 
-# 1.7.6: exact lifecycle access/dispatch every 5s on the bounded guest-main worker.
+# 1.7.7: exact lifecycle access/dispatch every 5s on the bounded guest-main worker.
 probe = loader_src.split('private fun startMuseLifecycleProbe(', 1)[1].split(
     '// 1.4.7: restore the pre-1.3.28 presence mark', 1)[0]
 start_probe, sample_probe = probe.split('private fun sampleMuseLifecycleState(', 1)
@@ -1674,10 +1674,10 @@ for fragment in ('musespace-lifecycle-probe', 'muse-lifecycle-state-v1',
                  'lifecycle_dispatch_v1 global ok/skipped_off=',
                  'cnf/no_method/null_engine/access/invoke/other=', 'b"0ve"', 'b"A02"'):
     assert fragment in candidate, fragment
-assert 'checkin-trigger-v176-' in trigger + candidate
+assert 'checkin-trigger-v177-' in trigger + candidate
 assert all(old not in trigger + candidate for old in ('checkin-trigger-v165-', 'checkin-trigger-v166-', 'checkin-trigger-v167-', 'checkin-trigger-v168-', 'checkin-trigger-v169-', 'checkin-trigger-v170-', 'checkin-trigger-v171-'))
 assert 'private var mPresenceEnable by AppSharedPreferenceDelegate(App.getContext(), true)' in loader_src
-print('1.7.6 lifecycle dispatch every 5s, toggle/process guards, cumulative diagnostics and export source checks passed')
+print('1.7.7 lifecycle dispatch every 5s, toggle/process guards, cumulative diagnostics and export source checks passed')
 
 # 1.7.1: field-reader probe uses the same DEX walk/deadline and never adds
 # reflection/dispatch candidates. Match field owner, boolean type and A00..A07
@@ -1776,7 +1776,7 @@ for reader_bytes in (512, 4000, 12000, 20000):
     assert 35000 + reader_bytes + describe_bytes <= 59000 < 60000
 print('1.7.1 filtered compact readers, complete grouped output and adaptive describe budget source checks passed')
 
-# 1.7.6: diagnostic-only entry bodies, callers and metadata. Exact owners,
+# 1.7.7: diagnostic-only entry bodies, callers and metadata. Exact owners,
 # all overloads, no dependence on string discovery, and no new guest calls.
 entry_marker = 'method_dump presence_entry_v1'
 for fragment in ('private val presenceDumpClass = "LX/7Ub;"',
@@ -1824,12 +1824,12 @@ assert '|| presenceEntryUpgrade' in method_upgrade and '&& !presenceEntryUpgrade
 assert retention.index('fieldReadsHaveEvidence(existing) && !fieldReadsHaveEvidence(text)') < retention.index(
     'boolean presenceEntryUpgrade =')
 for fragment in (entry_marker, 'caller_xref presence_entry_v1', 'LX/7Ub;', 'X.7Ub',
-                 'GatewayConnectionEngineHost;', 'checkin-trigger-v176-'):
+                 'GatewayConnectionEngineHost;', 'checkin-trigger-v177-'):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v172-' not in trigger + candidate
-print('1.7.6 presence entry dumps, compact callers/metadata, bounded retention and unchanged 5s dispatch checks passed')
+print('1.7.7 presence entry dumps, compact callers/metadata, bounded retention and unchanged 5s dispatch checks passed')
 
-# 1.7.6: lease metadata/body/callers/string references are diagnostic only.
+# 1.7.7: lease metadata/body/callers/string references are diagnostic only.
 lease_marker = 'method_dump lease_entry_v1'
 for fragment in ('listOf("X", "5sf").joinToString(".")',
                  'listOf("X", "1D4").joinToString(".")',
@@ -1885,9 +1885,9 @@ for fragment in (lease_marker, 'lease_entry_v1 target=', 'string_xref', 'refs_om
                  'host_lease', 'operation_lease', '5sf', '1D4', '/HatchScreen;', 'Ljava/util/Map;'):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v173-' not in trigger + candidate
-print('1.7.6 lease entry probe, independent all-method string xrefs, retention and short-signature budgets passed')
+print('1.7.7 lease entry probe, independent all-method string xrefs, retention and short-signature budgets passed')
 
-# 1.7.6: host-only file metadata, independent of the unchanged guest worker.
+# 1.7.7: host-only file metadata, independent of the unchanged guest worker.
 inventory = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/GuestFilesInventory.kt').read_text()
 for fragment in ('guest_files_v1', 'BEnvironment.getVirtualRoot()',
                  'BEnvironment.getDataDir("com.facebook.aura", it)',
@@ -1918,9 +1918,9 @@ for fragment in ('guest_files_v1', 'metadata_only=1', 'rows_omitted=', 'cache_di
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v174-' not in trigger + candidate
 assert 60000 + 1024 + 16000 + 1024 < 80 * 1024
-print('1.7.6 host guest-files metadata probe, bounded export reservation, privacy and release guards passed')
+print('1.7.7 host guest-files metadata probe, bounded export reservation, privacy and release guards passed')
 
-# 1.7.6: host SQLite diagnostics, no guest-side scheduling, writes or raw values.
+# 1.7.7: host SQLite diagnostics, no guest-side scheduling, writes or raw values.
 offline = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/OfflineDatabaseProbe.kt').read_text()
 for fragment in ('offline_db_v1', 'hatch_offline_conversation.db', 'SQLiteDatabase.OPEN_READONLY',
                  'SQLiteDatabase.NO_LOCALIZED_COLLATORS', 'if (!db.isReadOnly)',
@@ -1958,4 +1958,53 @@ for fragment in ('offline_db_v1', 'hatch_offline_conversation.db', 'immutable=0'
                  'SELECT MAX(CASE WHEN typeof(', 'max_age=', 'profile_labels=report_local'):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v175-' not in trigger + candidate
-print('1.7.6 read-only offline DB probe, cancellation, privacy, export and release guards passed')
+print('1.7.7 read-only offline DB probe, cancellation, privacy, export and release guards passed')
+
+# 1.7.7: passive host polling, isolated from checkin/attachments and the 5s guest worker.
+poll = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/OfflineMessagePoller.kt').read_text()
+app = (root / 'app/src/main/java/top/niunaijun/blackboxa/app/App.kt').read_text()
+sessions = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/SpaceSessions.kt').read_text()
+for fragment in ('offline_poll_v1', 'BlackBoxCore.get().isMainProcess',
+                 'started.compareAndSet(false, true)', 'newSingleThreadScheduledExecutor',
+                 'musespace-offline-poll', '0L, 15L, TimeUnit.SECONDS', 'DEBOUNCE_MS = 60_000L',
+                 'getSharedPreferences(PREFS, Context.MODE_PRIVATE)', 'BlackBoxCore.get().users',
+                 'BEnvironment.getDataDir("com.facebook.aura", profile.id)',
+                 'hatch_offline_conversation.db', 'SQLiteDatabase.OPEN_READONLY',
+                 'SQLiteDatabase.NO_LOCALIZED_COLLATORS', 'check(db.isReadOnly)',
+                 'DatabaseErrorHandler { throw SQLiteDatabaseCorruptException() }',
+                 'PRAGMA busy_timeout=0', 'PRAGMA query_only=ON', 'PRAGMA query_only',
+                 'FROM offline_messages AS m', 'MAX(rid), MAX(stamp)',
+                 "typeof(m.timestamp)='integer'", "typeof(m.role)!='text'", 'CASE lower(m.role)',
+                 "WHEN 'user' THEN 0", "WHEN 'human' THEN 1", "WHEN 'system' THEN 2",
+                 "WHEN 'assistant' THEN 3 ELSE 4", 'roles[3] + roles[4]',
+                 'rid > CAST(? AS INTEGER) OR stamp > CAST(? AS INTEGER)',
+                 'putLong(key + "rowid", next.rowid)', 'putLong(key + "timestamp", next.timestamp).commit()',
+                 'putLong(key + "notify_ms", now).commit()', 'SystemClock::elapsedRealtime',
+                 'if (previous == null || reset)', 'counters.add("new", sample.candidates)',
+                 'counters.add("ok")', 'counters.add("fail")', 'counters.add("notify")',
+                 'roles_new ', '"unknown" to 0L', 'NotificationChannelManager.APP_CHANNEL',
+                 'mRemarkSharedPreferences.getString("Remark${profile.id}"', '?: "MuseSpace"',
+                 '.setContentText("New message")', 'manager.notify("musespace-offline:${profile.id}"',
+                 'SpaceSessions.isProfileForeground(profile.id)', 'task.get(250L, TimeUnit.MILLISECONDS)',
+                 'main.removeCallbacks(task)', 'attrs.isSymbolicLink', 'NOFOLLOW_LINKS',
+                 'listOf("-wal", "-shm", "-journal")'):
+    assert fragment in poll, fragment
+for forbidden in ('execSQL(', 'OPEN_READWRITE', 'CREATE_IF_NECESSARY', 'immutable=1',
+                  'wal_checkpoint', 'journal_mode', 'SQLiteOpenHelper', 'DefaultDatabaseErrorHandler',
+                  'getBlob(', 'getDouble(', 'cursor.getString(', 'SELECT *', 'm.content', 'm.json',
+                  'm.title', 'm.snippet', 'Log.', '.message', 'printStackTrace',
+                  'startForeground', 'startService(', 'WorkManager', 'AlarmManager', 'WakeLock',
+                  'launchApk', '.mkdir', '.delete(', 'readText(', 'readBytes('):
+    assert forbidden not in poll, forbidden
+assert poll.count('newSingleThreadScheduledExecutor') == 1
+assert 'OfflineMessagePoller.start(this)' in app
+assert 'it.user == user && it.state.phase == Phase.VISIBLE && it.live()' in sessions
+assert 'OfflineMessagePoller' not in loader_src + keeper + checks + trigger
+assert poll.index('putLong(key + "timestamp", next.timestamp).commit()') < poll.index('if (sample.candidates == 0L)')
+assert 'val offlinePoll = OfflineMessagePoller.report()' in sync_src
+assert 'utf8Size(offlinePoll) + 2' in sync_src and 'offlineDb + "\\n\\n" + offlinePoll' in sync_src
+for fragment in ('offline_poll_v1', 'musespace-offline-poll', 'offline_messages', 'roles_new ',
+                 'musespace-offline:', 'New message', 'notify_ms', 'checkin-trigger-v177-'):
+    assert fragment in candidate, fragment
+assert 'checkin-trigger-v176-' not in trigger + candidate
+print('1.7.7 host-only 15s read-only poll, durable baselines, role privacy, 60s debounce, foreground suppression and release guards passed')
