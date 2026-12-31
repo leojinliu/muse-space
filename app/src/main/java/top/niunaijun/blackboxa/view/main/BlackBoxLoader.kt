@@ -76,7 +76,7 @@ class BlackBoxLoader {
         }
     }
 
-    // 1.6.7: read-only lifecycle state, independent of the presence A/B.
+    // 1.6.8: sample regardless of the presence A/B; only dispatch when enabled.
     // This base's presence scan runs once, so sample every 60s after startup.
     // One daemon worker per guest process; fixed delay prevents catch-up bursts.
     private fun startMuseLifecycleProbe(
@@ -102,11 +102,14 @@ class BlackBoxLoader {
     private fun sampleMuseLifecycleState(loader: ClassLoader) {
         var pattern = -1
         var reason = -1
+        var dispatchReason = -3 // no sample, so no dispatch attempted
         try {
-            val result = readMuseLifecycleState(loader)
-            if (result >= 0) pattern = result else reason = -result - 1
+            val sample = readMuseLifecycleState(loader)
+            pattern = sample.pattern // Keep the observed state even if dispatch fails.
+            dispatchReason = dispatchMuseLifecycleState(loader, sample)
         } catch (t: Throwable) {
             reason = when (t) {
+                is MuseLifecycleReadFailure -> t.reason
                 is ClassNotFoundException, is NoClassDefFoundError -> 0 // cnf
                 is NoSuchMethodException -> 1 // no_method (including signature drift)
                 is IllegalAccessException, is SecurityException -> 4 // access
@@ -115,14 +118,18 @@ class BlackBoxLoader {
             }
         }
         try {
-            NotificationChecks.recordMuseLifecycleState(pattern, reason)
+            NotificationChecks.recordMuseLifecycleState(pattern, reason, dispatchReason)
         } catch (ignored: Throwable) { }
     }
 
-    // Only these two exact static accessors may be invoked. No dispatch,
-    // constructors, instance search, guest field writes or guest toString().
-    // Negative results encode -(reason + 1); bits run left to right A00..A07.
-    private fun readMuseLifecycleState(loader: ClassLoader): Int {
+    private data class MuseLifecycleSample(
+        val connection: Class<*>, val stateClass: Class<*>, val conn: Any, val pattern: Int
+    )
+    private class MuseLifecycleReadFailure(val reason: Int) : Exception()
+
+    // Only exact static accessors; bits run left to right A00..A07.
+    // No instance search, guest field writes or guest toString().
+    private fun readMuseLifecycleState(loader: ClassLoader): MuseLifecycleSample {
         val manager = loader.loadClass("com.facebook.aura.gateway.service.HatchGatewayServiceManager")
         val connection = loader.loadClass("com.facebook.aura.gateway.HatchGatewayConnection")
         val stateClass = loader.loadClass(listOf("X", "6yp").joinToString(".")) // split: lint misparses the literal
@@ -134,8 +141,8 @@ class BlackBoxLoader {
             getState.returnType != stateClass) throw NoSuchMethodException()
         getConnection.isAccessible = true
         getState.isAccessible = true
-        val conn = getConnection.invoke(null) ?: return -3 // null_conn
-        val state = getState.invoke(null, conn) ?: return -4 // null_state
+        val conn = getConnection.invoke(null) ?: throw MuseLifecycleReadFailure(2) // null_conn
+        val state = getState.invoke(null, conn) ?: throw MuseLifecycleReadFailure(3) // null_state
         var pattern = 0
         for (name in arrayOf("A00", "A01", "A02", "A03", "A04", "A05", "A06", "A07")) {
             val field = stateClass.getDeclaredField(name)
@@ -144,7 +151,50 @@ class BlackBoxLoader {
             field.isAccessible = true
             pattern = (pattern shl 1) or (if (field.getBoolean(state)) 1 else 0)
         }
-        return pattern
+        return MuseLifecycleSample(connection, stateClass, conn, pattern)
+    }
+
+    // -2 toggle off, -1 dispatched; failures: 0 cnf, 1 no_method/signature,
+    // 2 null_engine, 3 access, 4 invoke (including constructors), 5 other.
+    private fun dispatchMuseLifecycleState(loader: ClassLoader, sample: MuseLifecycleSample): Int {
+        try {
+            if (!mPresenceEnable) return -2
+            val engineClass = loader.loadClass("com.facebook.aura.gateway.connection.ConnectionEngine")
+            val eventBase = loader.loadClass(listOf("X", "0ve").joinToString("."))
+            val eventClass = loader.loadClass(
+                "com.facebook.aura.gateway.connection.ConnectionEvent\$LifecycleChanged")
+            val getEngine = sample.connection.getDeclaredMethod("A02", sample.connection)
+            val dispatch = engineClass.getDeclaredMethod("A06", engineClass, eventBase)
+            val stateConstructor = sample.stateClass.getDeclaredConstructor(
+                *Array(8) { Boolean::class.javaPrimitiveType!! })
+            val eventConstructor = eventClass.getDeclaredConstructor(sample.stateClass)
+            // Exact lookups above check parameter types, including both constructors.
+            // Validate the remaining signature and event compatibility before invoking.
+            if (!java.lang.reflect.Modifier.isStatic(getEngine.modifiers) ||
+                getEngine.returnType != engineClass ||
+                !java.lang.reflect.Modifier.isStatic(dispatch.modifiers) ||
+                dispatch.returnType != Void.TYPE ||
+                !eventBase.isAssignableFrom(eventClass)) throw NoSuchMethodException()
+            getEngine.isAccessible = true
+            dispatch.isAccessible = true
+            stateConstructor.isAccessible = true
+            eventConstructor.isAccessible = true
+            val engine = getEngine.invoke(null, sample.conn) ?: return 2 // null_engine
+            val flags = Array<Any>(8) { index -> (sample.pattern and (1 shl (7 - index))) != 0 }
+            flags[1] = false // Only A01 changes; never mutate the guest's sampled object.
+            val state = stateConstructor.newInstance(*flags)
+            val event = eventConstructor.newInstance(state)
+            dispatch.invoke(null, engine, event)
+            return -1
+        } catch (t: Throwable) {
+            return when (t) {
+                is ClassNotFoundException, is NoClassDefFoundError -> 0
+                is NoSuchMethodException -> 1
+                is IllegalAccessException, is SecurityException -> 3
+                is java.lang.reflect.InvocationTargetException -> 4
+                else -> 5
+            }
+        }
     }
 
     // 1.4.7: restore the pre-1.3.28 presence mark as an

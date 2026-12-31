@@ -71,7 +71,8 @@ internal object DiagnosticSync {
         }
         val section = takeBytes(
             text.substring(sectionStart, sectionEnd),
-            NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES + 512)
+            // Includes cumulative lifecycle sample/dispatch counts at saturation.
+            NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES + 1024)
         val prefix = text.substring(0, start)
         val suffix = text.substring(sectionEnd)
         val budget = MAX_REPORT_BYTES - utf8Size(section) -

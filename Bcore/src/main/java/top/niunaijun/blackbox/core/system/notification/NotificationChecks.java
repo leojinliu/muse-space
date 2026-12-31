@@ -1701,12 +1701,15 @@ public final class NotificationChecks {
         int pattern = -1, profile = -1;
         long sampledAt, samples;
         final long[] failures = new long[7];
+        long dispatchOk, dispatchSkippedOff;
+        final long[] dispatchFailures = new long[6];
     }
     // Caller holds the journal lock: AtomicFile.openRead may recover a backup.
     private static MuseLifecycleSnapshot readMuseLifecycle(Context ctx) {
         try (DataInputStream in = new DataInputStream(
                 new AtomicFile(museLifecycleFile(ctx)).openRead())) {
-            if (in.readInt() != 1) return new MuseLifecycleSnapshot();
+            int version = in.readInt();
+            if (version != 1 && version != 2) return new MuseLifecycleSnapshot();
             MuseLifecycleSnapshot state = new MuseLifecycleSnapshot();
             state.pattern = in.readInt();
             state.profile = in.readInt();
@@ -1718,6 +1721,13 @@ public final class NotificationChecks {
                 return new MuseLifecycleSnapshot();
             for (int i = 0; i < state.failures.length; i++)
                 state.failures[i] = Math.max(0, in.readLong());
+            // 1.6.8: retain 1.6.7 samples on upgrade; dispatch counts start at zero.
+            if (version == 2) {
+                state.dispatchOk = Math.max(0, in.readLong());
+                state.dispatchSkippedOff = Math.max(0, in.readLong());
+                for (int i = 0; i < state.dispatchFailures.length; i++)
+                    state.dispatchFailures[i] = Math.max(0, in.readLong());
+            }
             return state;
         } catch (Throwable ignored) { return new MuseLifecycleSnapshot(); }
     }
@@ -1726,10 +1736,14 @@ public final class NotificationChecks {
     }
     // pattern: 0..255 success (A00 is bit 7), -1 failure. reason: -1 success,
     // 0 cnf, 1 no_method, 2 null_conn, 3 null_state, 4 access, 5 invoke, 6 other.
-    public static void recordMuseLifecycleState(int pattern, int reason) {
+    // dispatchReason: -3 no sample, -2 toggle off, -1 ok; failures:
+    // 0 cnf, 1 no_method/signature, 2 null_engine, 3 access, 4 invoke, 5 other.
+    public static void recordMuseLifecycleState(int pattern, int reason, int dispatchReason) {
         try {
-            if (!((pattern >= 0 && pattern <= 255 && reason == -1)
-                    || (pattern == -1 && reason >= 0 && reason < 7))) return;
+            if (!((pattern >= 0 && pattern <= 255 && reason == -1
+                        && dispatchReason >= -2 && dispatchReason < 6)
+                    || (pattern == -1 && reason >= 0 && reason < 7
+                        && dispatchReason == -3))) return;
             final int profile = traceLabel;
             final long sampledAt = System.currentTimeMillis();
             WRITER.execute(() -> {
@@ -1748,16 +1762,26 @@ public final class NotificationChecks {
                                 state.sampledAt = sampledAt;
                             }
                         } else state.failures[reason] = incrementMuseLifecycle(state.failures[reason]);
+                        if (dispatchReason == -1)
+                            state.dispatchOk = incrementMuseLifecycle(state.dispatchOk);
+                        else if (dispatchReason == -2)
+                            state.dispatchSkippedOff = incrementMuseLifecycle(state.dispatchSkippedOff);
+                        else if (dispatchReason >= 0)
+                            state.dispatchFailures[dispatchReason] = incrementMuseLifecycle(
+                                    state.dispatchFailures[dispatchReason]);
                         AtomicFile store = new AtomicFile(museLifecycleFile(ctx));
                         FileOutputStream stream = store.startWrite();
                         try {
                             DataOutputStream out = new DataOutputStream(stream);
-                            out.writeInt(1);
+                            out.writeInt(2);
                             out.writeInt(state.pattern);
                             out.writeInt(state.profile);
                             out.writeLong(state.sampledAt);
                             out.writeLong(state.samples);
                             for (long count : state.failures) out.writeLong(count);
+                            out.writeLong(state.dispatchOk);
+                            out.writeLong(state.dispatchSkippedOff);
+                            for (long count : state.dispatchFailures) out.writeLong(count);
                             out.flush();
                             store.finishWrite(stream);
                         } catch (Throwable failure) { store.failWrite(stream); }
@@ -1786,6 +1810,13 @@ public final class NotificationChecks {
         for (int i = 0; i < state.failures.length; i++) {
             if (i > 0) text.append('/');
             text.append(state.failures[i]);
+        }
+        text.append("\nlifecycle_dispatch_v1 global ok/skipped_off=")
+                .append(state.dispatchOk).append('/').append(state.dispatchSkippedOff)
+                .append("\nlifecycle_dispatch_fail cnf/no_method/null_engine/access/invoke/other=");
+        for (int i = 0; i < state.dispatchFailures.length; i++) {
+            if (i > 0) text.append('/');
+            text.append(state.dispatchFailures[i]);
         }
         return text.append('\n').toString();
     }
