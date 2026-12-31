@@ -77,7 +77,7 @@ class BlackBoxLoader {
     }
 
     // 1.6.8: sample regardless of the presence A/B; only dispatch when enabled.
-    // This base's presence scan runs once, so sample every 60s after startup.
+    // 1.7.2: sample every 5s after startup; dispatch follows the presence toggle.
     // One daemon worker per guest process; fixed delay prevents catch-up bursts.
     private fun startMuseLifecycleProbe(
         packageName: String?, processName: String?,
@@ -92,7 +92,7 @@ class BlackBoxLoader {
                 Thread(task, "musespace-lifecycle-probe").apply { isDaemon = true }
             }
             worker.scheduleWithFixedDelay({ sampleMuseLifecycleState(loader) },
-                0L, 60L, java.util.concurrent.TimeUnit.SECONDS)
+                0L, 5L, java.util.concurrent.TimeUnit.SECONDS)
         } catch (t: Throwable) {
             try { worker?.shutdownNow() } catch (ignored: Throwable) { }
             lifecycleProbeStarted.set(false)

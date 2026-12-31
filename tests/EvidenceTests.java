@@ -403,7 +403,7 @@ public final class EvidenceTests {
         assert largest.endsWith(dispatchFailures + String.join("/", java.util.Collections.nCopies(6,
                 Long.toString(Long.MAX_VALUE))) + "\n");
         assert java.util.Arrays.equals(stored, java.nio.file.Files.readAllBytes(file));
-        String heading = "Presence candidates (1.7.1 budgeted; metadata/filtered string constants, one deduped copy):\n";
+        String heading = "Presence candidates (1.7.2 budgeted; metadata/filtered string constants, one deduped copy):\n";
         assert (heading + largest).getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 1024;
         // A partial file is unknown, never a fabricated all-false state; next write recovers.
         java.nio.file.Files.write(file, java.util.Arrays.copyOf(stored, 84));
