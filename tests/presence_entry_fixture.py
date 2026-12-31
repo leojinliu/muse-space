@@ -15,17 +15,35 @@ def dex_fixture(with_strings=True):
                ('LX/Caller;', 'create', 'V'), ('LX/Caller;', 'call', 'V'),
                ('LX/Caller;', 'late', 'V'), ('LX/Caller;', 'typeOnly', 'V'),
                ('Ltop/niunaijun/Host;', 'call', 'V')]
-    types = sorted({owner for owner, _, _ in methods} | {'V', 'Z', obj, 'LX/6yp;'})
+    fields = [('LX/6yp;', name, 'Z') for name in ('A00', 'A02', 'A03', 'A04', 'A07')] if with_strings else []
     literals = ['presence_surface', 'entry_ready', 'token=fixture', 'a@b.example'] if with_strings else []
-    strings = sorted(set(types + [name for _, name, _ in methods] + literals +
-                         ['L', 'A00', 'A02', 'A03', 'A04', 'A07']))
+
+    def bodies(invoke, constant, ti):
+        constants = sum((constant(value, i % 2 != 0) for i, value in enumerate(literals)), [])
+        entry_code = sum(([0x55, i] for i in range(len(fields))), []) + constants + invoke(6) + invoke(7)
+        return {1: entry_code, 2: invoke(7), 3: invoke(6) + invoke(7),
+                4: invoke(6), 5: invoke(7), 8: invoke(0, 0x70),
+                9: invoke(1, 0x6e) + invoke(2, 0x74),
+                10: invoke(6) * 65 + invoke(0, 0x76) + invoke(1, 0x74),
+                11: [0x22, ti[entry]], 12: invoke(0, 0x70)}
+
+    return build_dex([(owner, name, result, ()) for owner, name, result in methods],
+                     fields, literals, bodies)
+
+
+def build_dex(methods, fields, literals, make_bodies):
+    obj = 'Ljava/lang/Object;'
+    types = sorted({owner for owner, _, _, _ in methods} | {obj} |
+                   {result for _, _, result, _ in methods} |
+                   {param for _, _, _, params in methods for param in params} |
+                   {value for owner, _, result in fields for value in (owner, result)})
+    protos = list(dict.fromkeys((result, params) for _, _, result, params in methods))
+    shorty = lambda result, params: ''.join('L' if t.startswith('[') else t[0] for t in (result, *params))
+    strings = sorted(set(types + [name for _, name, _, _ in methods] + literals +
+                         [name for _, name, _ in fields] + [shorty(*p) for p in protos]))
     si = {s: i for i, s in enumerate(strings)}
     ti = {t: i for i, t in enumerate(types)}
-    returns = ['V', obj]
-    classes = list(dict.fromkeys(owner for owner, _, _ in methods))
-    # The plain fixture has no field/string/event/engine scan triggers: entry
-    # method references alone must keep unrelated caller bodies in the walk.
-    fields = ['A00', 'A02', 'A03', 'A04', 'A07'] if with_strings else []
+    classes = list(dict.fromkeys(owner for owner, _, _, _ in methods))
     data = bytearray(112)
     data[:8] = b'dex\n035\0'
 
@@ -54,7 +72,7 @@ def dex_fixture(with_strings=True):
 
     string_table = table(56, len(strings), 4)
     type_table = table(64, len(types), 4)
-    proto_table = table(72, len(returns), 12)
+    proto_table = table(72, len(protos), 12)
     field_table = table(80, len(fields), 8)
     method_table = table(88, len(methods), 8)
     class_table = table(96, len(classes), 32)
@@ -63,25 +81,26 @@ def dex_fixture(with_strings=True):
         data.extend(uleb(len(string)) + string.encode() + b'\0')
     for i, name in enumerate(types):
         u32(type_table + i * 4, si[name])
-    for i, name in enumerate(returns):
-        struct.pack_into('<III', data, proto_table + i * 12, si[name[0]], ti[name], 0)
-    for i, name in enumerate(fields):
-        struct.pack_into('<HHI', data, field_table + i * 8, ti['LX/6yp;'], ti['Z'], si[name])
-    for i, (owner, name, result) in enumerate(methods):
-        struct.pack_into('<HHI', data, method_table + i * 8, ti[owner], returns.index(result), si[name])
+    for i, (result, params) in enumerate(protos):
+        params_offset = 0
+        if params:
+            align()
+            params_offset = len(data)
+            data.extend(struct.pack('<I', len(params)))
+            data.extend(struct.pack('<' + 'H' * len(params), *(ti[p] for p in params)))
+        struct.pack_into('<III', data, proto_table + i * 12, si[shorty(result, params)], ti[result], params_offset)
+    for i, (owner, name, result) in enumerate(fields):
+        struct.pack_into('<HHI', data, field_table + i * 8, ti[owner], ti[result], si[name])
+    for i, (owner, name, result, params) in enumerate(methods):
+        struct.pack_into('<HHI', data, method_table + i * 8, ti[owner], protos.index((result, params)), si[name])
 
     def invoke(index, opcode=0x71):
         return [opcode, index, 0]
 
-    constants = []
-    for i, value in enumerate(literals):
-        constants += [0x1a, si[value]] if i % 2 == 0 else [0x1b, si[value], 0]
-    entry_code = sum(([0x55, i] for i in range(len(fields))), []) + constants + invoke(6) + invoke(7)
-    bodies = {1: entry_code, 2: invoke(7), 3: invoke(6) + invoke(7),
-              4: invoke(6), 5: invoke(7), 8: invoke(0, 0x70),
-              9: invoke(1, 0x6e) + invoke(2, 0x74),
-              10: invoke(6) * 65 + invoke(0, 0x76) + invoke(1, 0x74),
-              11: [0x22, ti[entry]], 12: invoke(0, 0x70)}
+    def constant(value, jumbo=False):
+        return [0x1b, si[value], 0] if jumbo else [0x1a, si[value]]
+
+    bodies = make_bodies(invoke, constant, ti)
     code_offsets = {}
     for index, units in bodies.items():
         align()
@@ -105,6 +124,41 @@ def dex_fixture(with_strings=True):
     return data
 
 
+def lease_dex_fixture(with_strings=True, strings_only=False):
+    lease, ctx, screen, map_type = 'LX/5sf;', 'LX/1D4;', 'Lcom/facebook/aura/HatchScreen;', 'Ljava/util/Map;'
+    params = (ctx, screen, map_type)
+    literals = ['presence_surface', 'host_lease', 'operation_lease', 'lease_ready',
+                'token=fixture', 'a@b.example'] if with_strings else []
+    if strings_only:
+        # No entry/field/keepalive/presence trigger: lease strings alone must
+        # walk every method, including arbitrary signatures and jumbo opcodes.
+        literals = ['host_lease', 'operation_lease', 'prefix_host_lease', 'HOST_LEASE']
+        methods = [('LX/StringOnly;', 'read', 'V', ())]
+        return build_dex(methods, [], literals, lambda invoke, const, ti: {
+            0: const('host_lease') + const('operation_lease', True) + const('prefix_host_lease') + const('HOST_LEASE')})
+    methods = [(lease, 'A00', 'V', params), (lease, 'A00', ctx, params),
+               (lease, 'A00', 'V', (ctx, screen, 'Ljava/util/HashMap;')),
+               (lease, 'A01', 'V', params), ('LX/Other;', 'A00', 'V', params),
+               ('Ljava/lang/String;', 'valueOf', 'Ljava/lang/Object;', ()),
+               ('Lkotlin/Helper;', 'call', 'V', ()),
+               ('LX/LeaseCaller;', 'early', 'V', ()), ('LX/LeaseCaller;', 'late', 'V', ()),
+               ('LX/LeaseCaller;', 'typeOnly', 'V', ()), ('LX/LeaseCaller;', 'wrongOwner', 'V', ()),
+               ('Ltop/niunaijun/Host;', 'call', 'V', ()),
+               ('LX/LeaseCaller;', 'otherOverload', 'V', ()),
+               ('LX/LeaseCaller;', 'wrongName', 'V', ()),
+               ('LX/Strings;', 'arbitrary', 'V', (map_type,)),
+               ('LX/Strings;', 'arbitrary', ctx, (map_type,))]
+
+    def bodies(invoke, const, ti):
+        constants = sum((const(value, i % 2 != 0) for i, value in enumerate(literals)), [])
+        return {0: invoke(5) + invoke(6) + constants, 1: invoke(6), 2: invoke(5),
+                3: invoke(5), 4: invoke(5), 7: invoke(0) + invoke(1, 0x77) + invoke(0),
+                8: invoke(5) * 65 + invoke(0, 0x77) + constants,
+                9: [0x22, ti[lease]], 10: invoke(4), 11: invoke(0) + constants,
+                12: invoke(2), 13: invoke(3), 14: constants + constants, 15: constants}
+    return build_dex(methods, [], literals, bodies)
+
+
 def prepare(source, work):
     def section(start, end):
         return start + source.split(start, 1)[1].split(end, 1)[0]
@@ -114,10 +168,11 @@ def prepare(source, work):
     helpers = section('    private data class XrefCandidate(', '    private fun sourceSizeBucket(')
     helpers += section('    private fun isDiagnosticString(', '    private fun describePresenceCandidate(')
     fixture = r'''
-    @JvmStatic fun main(args: Array<String>) {
-        for (path in args) {
+    companion object { @JvmStatic fun main(args: Array<String>) { PresenceEntryTests().run(args) } }
+    fun run(args: Array<String>) {
+        for (path in args.take(2)) {
             val dumps = LinkedHashMap<String, GatewayMethodDump>()
-            val callers = CallerXrefScan()
+            val callers = CallerXrefScan(leaseStringTargets)
             val xrefs = ArrayList<XrefCandidate>()
             val bytes = java.io.File(path).readBytes()
             repeat(2) { // split/raw duplicates keep full canonical identities
@@ -148,7 +203,7 @@ def prepare(source, work):
             for (field in 0..7) check((invoke in callers.fieldReads.readers[field]) ==
                 (path.endsWith("strings.dex") && field in setOf(0, 2, 3, 4, 7)))
             val report = describeGatewayMethods(dumps, false)
-            check(report.startsWith("method_dump presence_entry_v1 targets=2 found=3 deadline_hit=0\n"))
+            check(report.contains("method_dump presence_entry_v1 targets=2 found=3 deadline_hit=0\n"))
             check(report.contains("dump 7Ub.invoke():Object"))
             check(report.contains("dump 7Ub.invoke():V"))
             check(report.contains("dump HatchGatewayConnection\$GatewayConnectionEngineHost.A05():V"))
@@ -189,12 +244,84 @@ def prepare(source, work):
             check(!fullCallers.contains("presence_entry callers_omitted=0 "))
             check(fullCallers.contains("target_lines_omitted="))
             // Even saturated caller storage cannot stop the DEX walk.
-            val capped = CallerXrefScan()
+            val capped = CallerXrefScan(leaseStringTargets)
             repeat(60) { capped.presenceCallers["LX/Reader$it;.call()V"] = PresenceEntryCaller(1, emptyList(), 0) }
             val metadata = DexSourceMetadata()
             parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
                 LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), capped, metadata)
             check(capped.presenceCallers.size == 60 && capped.presenceDropped == 3L)
+        }
+        for (path in args.drop(2)) {
+            val dumps = LinkedHashMap<String, GatewayMethodDump>()
+            val scan = CallerXrefScan(leaseStringTargets)
+            val candidates = ArrayList<XrefCandidate>()
+            val bytes = java.io.File(path).readBytes()
+            repeat(2) {
+                val metadata = DexSourceMetadata()
+                val result = parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                    LinkedHashSet(), LongArray(3), candidates, dumps, scan, metadata)
+                check(!result.second && metadata.skippedEntries == 0L)
+            }
+            val stringsOnly = path.endsWith("only.dex")
+            if (stringsOnly) {
+                check(dumps.isEmpty() && scan.leaseCallers.methods.isEmpty() && candidates.isEmpty())
+                for ((target, refs) in scan.leaseStrings) check(refs.methods.size ==
+                    (if (target == "presence_surface") 0 else 1))
+                check(scan.leaseStrings.getValue("host_lease").methods.keys == setOf("LX/StringOnly;.read()V"))
+                continue
+            }
+            val sig = leaseDumpClass + ".A00(" + leaseContextClass +
+                "Lcom/facebook/aura/HatchScreen;Ljava/util/Map;)"
+            check(dumps.keys == setOf(sig + "V", sig + leaseContextClass))
+            check(dumps.getValue(sig + "V").invokes == listOf(
+                "Ljava/lang/String;.valueOf()Ljava/lang/Object;", "Lkotlin/Helper;.call()V"))
+            check(scan.leaseCallers.methods.keys == setOf("LX/LeaseCaller;.early()V",
+                "LX/LeaseCaller;.late()V", "LX/LeaseCaller;.otherOverload()V"))
+            check(scan.leaseCallers.dropped == 0L && scan.presenceCallers.isEmpty())
+            val withStrings = path.endsWith("strings.dex")
+            for (refs in scan.leaseStrings.values) {
+                check(refs.methods.keys == if (withStrings) setOf(sig + "V", "LX/LeaseCaller;.late()V",
+                    "LX/Strings;.arbitrary(Ljava/util/Map;)V", "LX/Strings;.arbitrary(Ljava/util/Map;)LX/1D4;")
+                    else emptySet<String>())
+                check(refs.dropped == 0L)
+            }
+            check(candidates.all { it.target == "presence_surface" })
+            check(dumps.getValue(sig + "V").strings == if (withStrings)
+                listOf("presence_surface", "host_lease", "operation_lease", "lease_ready") else emptyList<String>())
+            val report = describeGatewayMethods(dumps, false)
+            check(report.startsWith("method_dump lease_entry_v1 targets=1 found=2 deadline_hit=0\n"))
+            check(report.contains("dump 5sf.A00(1D4,HatchScreen,Map):V"))
+            check(report.contains("dump 5sf.A00(1D4,HatchScreen,Map):1D4"))
+            check(report.contains("  invoke String.valueOf():Object\n"))
+            if (withStrings) for (value in leaseStringTargets) check(report.contains("  const-string " + value + "\n"))
+            check(!report.contains("token=fixture") && !report.contains("a@b.example"))
+            val refs = describeLeaseXrefs(scan, false)
+            check(refs.contains("caller_xref lease_entry_v1 target=5sf.A00 hits=3 dropped=0 deadline_hit=0"))
+            check(refs.contains("LeaseCaller.late():V"))
+            check(!refs.contains("typeOnly") && !refs.contains("wrongOwner") && !refs.contains("Host.call"))
+            // Independent collection/output caps; late hits remain visible as
+            // omissions even with a saturated legacy xref list and long UTF-8 names.
+            val capped = CallerXrefScan(leaseStringTargets)
+            for (refs in listOf(capped.leaseCallers) + capped.leaseStrings.values) repeat(101) {
+                refs.record("LX/" + "界".repeat(80) + it + ";.call()V", 1)
+            }
+            val metadata = DexSourceMetadata()
+            parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                LinkedHashSet(), LongArray(3), MutableList(100) {
+                    XrefCandidate("X.Noise$it", "read", emptyList(), "V", 1, "keepalive")
+                }, LinkedHashMap(), capped, metadata)
+            check(capped.leaseCallers.methods.size == 100 && capped.leaseCallers.dropped == 4L)
+            for (refs in capped.leaseStrings.values) check(refs.methods.size == 100 &&
+                refs.dropped == (if (withStrings) 5L else 1L))
+            val full = describeLeaseXrefs(capped, true)
+            check(full.toByteArray(Charsets.UTF_8).size <= 4000)
+            check(full.lines().count { it.contains("deadline_hit=1") } == 4)
+            check(full.lines().count { it.contains("refs_omitted=") } == 4)
+            check(!full.contains("refs_omitted=0"))
+            val noisy = GatewayMethodDump(1, List(60) { "LX/" + "界".repeat(80) + ";.call()V" },
+                List(60) { "界".repeat(26) }, 1)
+            for (key in dumps.keys.toList()) dumps[key] = noisy
+            check(describeGatewayMethods(dumps, true).toByteArray(Charsets.UTF_8).size <= 9000)
         }
         // Loading metadata must not initialize a guest. This fixture's static
         // initializer and methods throw if any probe accidentally invokes them.
@@ -202,15 +329,22 @@ def prepare(source, work):
         check(description.contains("class X.7Ub super=Object"))
         check(description.contains("field A00:String static=false"))
         check(description.contains("method invoke(String[])String static=false"))
+        check(description.contains("class " + leaseClassName + " super=Object"))
+        check(description.contains("class " + leaseContextName + " super=Object"))
+        check(description.contains("field A01:1D4 static=false"))
+        check(description.contains("method A00(1D4,HatchScreen,Map)void static=false"))
+        check(description.contains("method A01(String[])String static=false"))
+        check(description.indexOf(leaseClassName) < description.indexOf("X.7Ub"))
         check(description.contains("ctor () access="))
         check(description.toByteArray(Charsets.UTF_8).size <= 20000)
         val missing = describeGatewayMethods(emptyMap(), true)
-        check(missing.startsWith("method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1"))
-        println("PASS 1.7.3 actual Kotlin DEX entry/host dumps, filtered consts, exact/late callers, field reads, caps, compact metadata and no initialization")
+        check(missing.contains("method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1"))
+        check(missing.startsWith("method_dump lease_entry_v1 targets=1 found=0 deadline_hit=1"))
+        println("PASS 1.7.4 actual Kotlin lease/entry dumps, all string refs, exact/late callers, field reads, caps, compact metadata and no initialization")
     }
 '''
     test = work / 'PresenceEntryTests.kt'
-    test.write_text('object PresenceEntryTests {\n' + helpers + fixture + '\n}')
+    test.write_text('class PresenceEntryTests {\n' + helpers + fixture + '\n}')
     guest = work / 'GuestMetadata.kt'
     guest.write_text('''package X
 class `7Ub` {
@@ -218,8 +352,24 @@ class `7Ub` {
     fun invoke(input: Array<String>): String = error("guest invocation")
     companion object { init { error("guest initialization") } }
 }
+class HatchScreen
+class `1D4` {
+    @JvmField var A00: String? = null
+    fun A01(input: Array<String>): String = error("guest invocation")
+    companion object { init { error("guest initialization") } }
+}
+class `5sf` {
+    @JvmField var A01: `1D4`? = null
+    fun A00(context: `1D4`, screen: HatchScreen, map: Map<Any, Any>): Unit = error("guest invocation")
+    companion object { init { error("guest initialization") } }
+}
 ''')
     dexes = [work / 'strings.dex', work / 'plain.dex']
     for path, with_strings in zip(dexes, [True, False]):
         path.write_bytes(dex_fixture(with_strings))
+    for name, with_strings, strings_only in [('lease-strings.dex', True, False),
+                                            ('lease-plain.dex', False, False), ('lease-only.dex', True, True)]:
+        path = work / name
+        path.write_bytes(lease_dex_fixture(with_strings, strings_only))
+        dexes.append(path)
     return [test, guest], dexes

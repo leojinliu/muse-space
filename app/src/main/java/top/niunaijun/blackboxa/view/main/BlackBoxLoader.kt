@@ -844,6 +844,17 @@ class BlackBoxLoader {
     private val presenceDumpClass = "LX/7Ub;"
     private val hostDumpClass =
         "Lcom/facebook/aura/gateway/HatchGatewayConnection\$GatewayConnectionEngineHost;"
+    // 1.7.4: runtime names and metadata only; these never enter presence tries.
+    private val leaseClassName = listOf("X", "5sf").joinToString(".")
+    private val leaseContextName = listOf("X", "1D4").joinToString(".")
+    private val leaseDumpClass = "L" + leaseClassName.replace('.', '/') + ";"
+    private val leaseContextClass = "L" + leaseContextName.replace('.', '/') + ";"
+    private val leaseStringTargets = linkedSetOf("presence_surface", "host_lease", "operation_lease")
+
+    private fun isLeaseDumpMethod(name: String, params: List<String>): Boolean =
+        name == "A00" && params.size == 3 && params[0] == leaseContextClass &&
+            params[1].startsWith("L") && params[1].endsWith("/HatchScreen;") &&
+            params[2] == "Ljava/util/Map;"
     private val gatewayEngineTarget = gatewayDumpClass + "." +
         gatewayDumpSignatures.keys.single { it.startsWith("A02(") }
     // 1.6.0: established by the LifecycleChanged constructor callers in 1.5.9.
@@ -871,8 +882,18 @@ class BlackBoxLoader {
     private data class PresenceEntryCaller(
         val access: Int, val targets: List<String>, val targetsDropped: Int
     )
+    private class LeaseMethodRefs {
+        val methods = LinkedHashMap<String, Int>()
+        var dropped = 0L
+        fun record(signature: String, access: Int) {
+            if (methods.containsKey(signature)) return
+            if (methods.size < 100) methods[signature] = access else dropped++
+        }
+    }
     // Separate from XrefCandidate: diagnostic callers must never enter tries.
-    private class CallerXrefScan {
+    private class CallerXrefScan(leaseTargets: Set<String>) {
+        val leaseCallers = LeaseMethodRefs()
+        val leaseStrings = leaseTargets.associateWith { LeaseMethodRefs() }
         val fieldReads = FieldReadScan()
         val presenceCallers = LinkedHashMap<String, PresenceEntryCaller>()
         var presenceDropped = 0L
@@ -1034,6 +1055,30 @@ class BlackBoxLoader {
         return sb.toString()
     }
 
+    // Reserve 4k of the existing 6k string-xref section. Each target gets its
+    // own share, so a noisy string cannot hide the other strings or A00 callers.
+    private fun describeLeaseXrefs(scan: CallerXrefScan, deadlineHit: Boolean): String {
+        val sb = StringBuilder()
+        fun section(marker: String, target: String, refs: LeaseMethodRefs) {
+            val part = StringBuilder(marker + " lease_entry_v1 target=" + target +
+                " hits=" + refs.methods.size + " dropped=" + refs.dropped +
+                " deadline_hit=" + (if (deadlineHit) 1 else 0) + "\n")
+            var bytes = part.toString().toByteArray(Charsets.UTF_8).size
+            var omitted = 0
+            for ((signature, access) in refs.methods) {
+                val line = "  ref " + shortFieldReader(signature) + " access=" + access + "\n"
+                val size = line.toByteArray(Charsets.UTF_8).size
+                if (bytes + size > 1000 - 96) omitted++
+                else { part.append(line); bytes += size }
+            }
+            part.append("  lease_entry refs_omitted=").append(omitted).append("\n")
+            sb.append(part)
+        }
+        section("caller_xref", shortFieldType(leaseDumpClass) + ".A00", scan.leaseCallers)
+        for ((target, refs) in scan.leaseStrings) section("string_xref", target, refs)
+        return sb.toString()
+    }
+
     private data class GatewayMethodDump(
         val access: Int,
         val invokes: List<String>,
@@ -1056,23 +1101,29 @@ class BlackBoxLoader {
             val matches = namedSignatures(clazz, name)
             for (signature in matches) priorityBudgets[signature] = budget / matches.size
         }
-        prioritize(presenceDumpClass, "invoke", 2200)
-        prioritize(hostDumpClass, "A05", 1400)
-        val presenceTargets = priorityBudgets.keys.toSet()
-        prioritize(engineDumpClass, "A05", 1000)
-        prioritize(engineDumpClass, "A06", 1000)
-        prioritize(gatewayDumpClass, "A03", 700)
+        prioritize(leaseDumpClass, "A00", 2200)
+        val leaseTargets = priorityBudgets.keys.toSet()
+        prioritize(presenceDumpClass, "invoke", 1200)
+        prioritize(hostDumpClass, "A05", 900)
+        val presenceTargets = priorityBudgets.keys.filter { it !in leaseTargets }.toSet()
+        val compactTargets = presenceTargets + leaseTargets
+        prioritize(engineDumpClass, "A05", 700)
+        prioritize(engineDumpClass, "A06", 700)
+        prioritize(gatewayDumpClass, "A03", 600)
         priorityBudgets[gatewayEngineTarget] = 400
-        prioritize(managerDumpClass, "A00", 600)
-        val sb = StringBuilder("method_dump presence_entry_v1 targets=2 found=")
+        prioritize(managerDumpClass, "A00", 500)
+        val sb = StringBuilder("method_dump lease_entry_v1 targets=1 found=")
+            .append(leaseTargets.count { dumps.containsKey(it) })
+            .append(" deadline_hit=").append(if (deadlineHit) 1 else 0).append("\n")
+            .append("method_dump presence_entry_v1 targets=2 found=")
             .append(presenceTargets.count { dumps.containsKey(it) })
             .append(" deadline_hit=").append(if (deadlineHit) 1 else 0).append("\n")
             .append("method_dump lifecycle_dispatch_v1 targets=5 found=")
-            .append(priorityBudgets.keys.count { it !in presenceTargets && dumps.containsKey(it) })
+            .append(priorityBudgets.keys.count { it !in compactTargets && dumps.containsKey(it) })
             .append(" deadline_hit=").append(if (deadlineHit) 1 else 0).append("\n")
             .append("method_dump gateway_entry_v1 class=").append(gatewayDumpClass)
             .append(" targets=").append(3 + gatewayDumpSignatures.size + engineDumpNames.size)
-            .append(" found=").append(dumps.keys.count { it != stateClinitTarget && it !in presenceTargets })
+            .append(" found=").append(dumps.keys.count { it != stateClinitTarget && it !in compactTargets })
             .append(" deadline_hit=").append(if (deadlineHit) 1 else 0)
             .append("\n")
         var bytes = sb.toString().toByteArray(Charsets.UTF_8).size
@@ -1093,7 +1144,7 @@ class BlackBoxLoader {
         var omitted = 0
         for (signature in signatures) {
             val dump = dumps[signature]
-            val display = if (signature in presenceTargets && dump != null)
+            val display = if (signature in compactTargets && dump != null)
                 shortFieldReader(signature) else signature
             val header = "dump " + display + if (dump == null) {
                 " missing\n"
@@ -1116,7 +1167,7 @@ class BlackBoxLoader {
                 methodBytes += lb
                 bytes += lb
             }
-            if (signature in presenceTargets) {
+            if (signature in compactTargets) {
                 // Interleave so presence_surface survives a long invoke list.
                 for (index in 0 until maxOf(dump.strings.size, dump.invokes.size)) {
                     if (index < dump.strings.size)
@@ -1159,9 +1210,11 @@ class BlackBoxLoader {
         stateClinit: GatewayMethodDump?,
         byteBudget: Int
     ): String {
-        // Entry metadata gets the first 2k. Rebalance manager/state shares
-        // so explicit classes still total 19.75k within the adaptive 20k cap.
+        // Lease metadata first; explicit shares total 19.55k within the
+        // unchanged adaptive 20k cap. No initialization or field values.
         val names = linkedSetOf(
+            leaseClassName,
+            leaseContextName,
             "X.7Ub",
             "com.facebook.aura.gateway.service.HatchGatewayServiceManager",
             listOf("X", "6yp").joinToString("."),
@@ -1213,17 +1266,20 @@ class BlackBoxLoader {
         for (name in names) {
             classBytes = 0
             classBudget = when (name) {
-                "X.7Ub" -> 2000
+                leaseClassName -> 2000
+                leaseContextName -> 1200
+                "X.7Ub" -> 1000
                 "com.facebook.aura.gateway.service.HatchGatewayServiceManager" -> 1500
                 listOf("X", "6yp").joinToString(".") -> 3000
-                "X.1bO", "X.6Z7", "X.Ami" -> 750
-                "X.7Sj" -> 1000
-                "X.701", "X.6zu", "X.6z2", "X.4ue" -> 625
-                else -> 1500
+                "X.1bO", "X.6Z7", "X.Ami" -> 600
+                "X.7Sj" -> 750
+                "X.701", "X.6zu", "X.6z2", "X.4ue" -> 575
+                else -> 1200
             }
             classOmitted = 0
             fun displayType(type: Class<*>): String =
-                if (name == "X.7Ub") type.simpleName else type.name
+                if (name == "X.7Ub" || name == leaseClassName || name == leaseContextName)
+                    type.simpleName else type.name
             val clazz = try {
                 loader.loadClass(name)
             } catch (t: Throwable) {
@@ -1438,7 +1494,7 @@ class BlackBoxLoader {
         packageClasses.clear()
         val hits = LinkedHashMap<String, DexMethodHit>()
         val stringHits = LinkedHashSet<String>()
-        val callerXrefs = CallerXrefScan()
+        val callerXrefs = CallerXrefScan(leaseStringTargets)
         val stringCounters = LongArray(3) // total, matches, dropped
         var sourcesOk = 0
         var dexParsed = 0
@@ -1721,7 +1777,7 @@ class BlackBoxLoader {
             ssb.append("string lines omitted=")
                 .append(sOmitted).append("\n")
         }
-        val xsb = StringBuilder()
+        val xsb = StringBuilder(describeLeaseXrefs(callerXrefs, methodDeadlineHit))
         xsb.append("xref_scan targets=keepalive+presence_surface hits=")
             .append(xrefCandidates.size)
             .append(" dropped=").append(xrefDropped[0])
@@ -2026,6 +2082,7 @@ class BlackBoxLoader {
         val engineA0ARefs = HashSet<Long>()
         val stateConstructorRefs = HashSet<Long>()
         val presenceMethodRefs = HashSet<Long>()
+        val leaseMethodRefs = HashSet<Long>()
         var i = 0L
         var truncated = false
         while (i < methodIdsSize) {
@@ -2043,6 +2100,7 @@ class BlackBoxLoader {
                 val nameIdx = u32(off + 4)
                 val name = stringAt(nameIdx)
                 if (typeAt(classIdx) == presenceDumpClass) presenceMethodRefs.add(i)
+                if (typeAt(classIdx) == leaseDumpClass && name == "A00") leaseMethodRefs.add(i)
                 if (name == "<init>" && typeAt(classIdx) in lifecycleEventClasses) {
                     lifecycleConstructors.add(i)
                 }
@@ -2093,6 +2151,7 @@ class BlackBoxLoader {
             return false
         }
         val targetIdx = HashMap<Long, String>()
+        val leaseTargetIdx = HashMap<Long, String>()
         metadata.stage = DexFailureStage.string_table
         var si = 0L
         while (si < stringIdsSize) {
@@ -2104,6 +2163,10 @@ class BlackBoxLoader {
             stringCounters[0]++
             readDexEntry(metadata, invalidStrings, si.toInt()) {
                 val (off, end) = stringBounds(si)
+                if (end - off in 10..16) {
+                    val raw = String(b, off, end - off, Charsets.UTF_8)
+                    if (raw in leaseStringTargets) leaseTargetIdx[si] = raw
+                }
                 if (end - off in 3..80 &&
                     containsAscii(off, end, "keepalive")) {
                     val raw = String(b, off, end - off,
@@ -2177,6 +2240,14 @@ class BlackBoxLoader {
                 require(methodIdx in 0 until methodIdsSize)
                 val base = (methodIdsOff + methodIdx * 8).toInt()
                 val clazz = typeAt(u16(base).toLong())
+                if (clazz == leaseDumpClass) {
+                    // HatchScreen's package and the return type are discovered
+                    // from DEX; keep their full descriptors as the identity.
+                    val (params, _) = protoAt(u16(base + 2).toLong())
+                    return (clazz + "." + methodSignature(methodIdx)).takeIf {
+                        isLeaseDumpMethod(stringAt(u32(base + 4)), params)
+                    }
+                }
                 if (clazz == presenceDumpClass || clazz == hostDumpClass) {
                     val name = stringAt(u32(base + 4))
                     return (clazz + "." + methodSignature(methodIdx)).takeIf {
@@ -2245,6 +2316,7 @@ class BlackBoxLoader {
                         }
                     }
                     val dumpClass = typeAt(classIdx) == gatewayDumpClass ||
+                        typeAt(classIdx) == leaseDumpClass ||
                         typeAt(classIdx) == presenceDumpClass ||
                         typeAt(classIdx) == hostDumpClass ||
                         typeAt(classIdx) == engineDumpClass ||
@@ -2252,10 +2324,10 @@ class BlackBoxLoader {
                         typeAt(classIdx) == lifecycleStateClass
                     // Invoke callers must be found even without xref strings
                     // and outside the targeted dump classes.
-                    if (dataOff == 0 || (targetIdx.isEmpty() && !dumpClass &&
+                    if (dataOff == 0 || (targetIdx.isEmpty() && leaseTargetIdx.isEmpty() && !dumpClass &&
                             lifecycleConstructors.isEmpty() && engineA0ARefs.isEmpty() &&
                             stateConstructorRefs.isEmpty() && stateFieldRefs.isEmpty() &&
-                            presenceMethodRefs.isEmpty())) return@classEntry
+                            presenceMethodRefs.isEmpty() && leaseMethodRefs.isEmpty())) return@classEntry
                     require(dataOff >= 112 && dataOff < b.size)
                     var off = dataOff
                     val (staticFields, o1) = uleb(off); off = o1
@@ -2305,6 +2377,7 @@ class BlackBoxLoader {
                                 // Entry and A05/A06 dumps need every owner, including java/kotlin.
                                 val allDumpInvokes = dumpSignature != null &&
                                     (dumpSignature.startsWith(presenceDumpClass + ".") ||
+                                        dumpSignature.startsWith(leaseDumpClass + ".A00(") ||
                                         dumpSignature.startsWith(hostDumpClass + ".A05(") ||
                                         dumpSignature.startsWith(engineDumpClass + ".A05(") ||
                                         dumpSignature.startsWith(engineDumpClass + ".A06("))
@@ -2325,6 +2398,8 @@ class BlackBoxLoader {
                                 var stateInvokesDropped = 0
                                 val presenceCalls = LinkedHashSet<String>()
                                 var presenceCallsDropped = 0
+                                var callsLeaseA00 = false
+                                val leaseStrings = LinkedHashSet<String>()
                                 while (p + 2 <= end) {
                                     if ((p - code - 16) % 4096 == 0 &&
                                         System.currentTimeMillis() >= deadline) return i to true
@@ -2376,6 +2451,7 @@ class BlackBoxLoader {
                                             val rName = stringAt(
                                                 u32(rBase + 4))
                                             // Detect the target even after the invoke-detail caps.
+                                            if (refIdx in leaseMethodRefs) callsLeaseA00 = true
                                             if (refIdx in presenceMethodRefs) {
                                                 val target = rClass + "." + methodSignature(refIdx)
                                                 if (target !in presenceCalls) {
@@ -2451,6 +2527,7 @@ class BlackBoxLoader {
                                         }
                                     }
                                     val target = targetIdx[sIdx]
+                                    leaseTargetIdx[sIdx]?.let { leaseStrings.add(it) }
                                     if (target != null &&
                                         !pendingTargets.contains(target)) {
                                         pendingTargets.add(target)
@@ -2461,6 +2538,13 @@ class BlackBoxLoader {
                                     methodDumps[dumpSignature] = GatewayMethodDump(
                                         access.toInt(), methodInvokes.toList(), methodStrings.toList(),
                                         methodInvokesDropped)
+                                }
+                                if ((callsLeaseA00 || leaseStrings.isNotEmpty()) &&
+                                    !classDesc.startsWith("Ltop/niunaijun/")) {
+                                    val key = classDesc + "." + methodSignature(methodIdx)
+                                    if (callsLeaseA00) callerXrefs.leaseCallers.record(key, access.toInt())
+                                    for (target in leaseStrings)
+                                        callerXrefs.leaseStrings.getValue(target).record(key, access.toInt())
                                 }
                                 if (presenceCalls.isNotEmpty() && !classDesc.startsWith("Ltop/niunaijun/")) {
                                     val key = classDesc + "." + methodSignature(methodIdx)

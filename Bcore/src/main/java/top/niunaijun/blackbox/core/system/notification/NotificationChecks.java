@@ -1844,6 +1844,7 @@ public final class NotificationChecks {
             java.util.regex.Pattern.compile(
                     "(?m)^(?:method_scan(?: [^\\r\\n]*)? (?:sources=0*[1-9][0-9]*/[0-9]+|dex_parsed=0*[1-9][0-9]*)"
                     + "|caller_xref(?: [^\\r\\n]*)? hits=0*[1-9][0-9]*"
+                    + "|string_xref lease_entry_v1(?: [^\\r\\n]*)? hits=0*[1-9][0-9]*"
                     + "|field_reads_6yp_v[12] hits=0*[1-9][0-9]*"
                     + "|method_dump(?: [^\\r\\n]*)? found=0*[1-9][0-9]*)(?=[ \\t\\r\\n]|$)");
 
@@ -1968,6 +1969,11 @@ public final class NotificationChecks {
                             boolean presenceEntryUpgrade =
                                     text.contains("method_dump presence_entry_v1")
                                     && !existing.contains("method_dump presence_entry_v1");
+                            // 1.7.4: lease entry metadata/dumps/xrefs upgrade only
+                            // after the same positive-evidence and reader guards.
+                            boolean leaseEntryUpgrade =
+                                    text.contains("method_dump lease_entry_v1")
+                                    && !existing.contains("method_dump lease_entry_v1");
                             // 1.7.1: compact, filtered readers replace the v1 report;
                             // positive readers also replace an earlier zero-hit probe.
                             boolean fieldReadsUpgrade =
@@ -1998,6 +2004,7 @@ public final class NotificationChecks {
                                     || stateCallerUpgrade
                                     || lifecycleDumpUpgrade
                                     || presenceEntryUpgrade
+                                    || leaseEntryUpgrade
                                     || fieldReadsUpgrade;
                             // A complete string scan is not
                             // replaced by a deadline-truncated
@@ -2016,6 +2023,7 @@ public final class NotificationChecks {
                                     && !stateCallerUpgrade
                                     && !lifecycleDumpUpgrade
                                     && !presenceEntryUpgrade
+                                    && !leaseEntryUpgrade
                                     && !fieldReadsUpgrade
                                     && existing.contains("xref_scan")
                                     && text.contains("string_scan")
@@ -3023,7 +3031,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.7.3 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.7.4 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);

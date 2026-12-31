@@ -74,7 +74,7 @@ public final class EvidenceTests {
         assertCandidateRetention(old169, nextEmpty + fieldEmpty, old169);
         assertCandidateRetention(old169, nextEmpty + fieldEvidence, nextEmpty + fieldEvidence);
         String storedFields = old169 + fieldEvidence;
-        // 1.7.3: marker-only/empty scans cannot displace DEX or reader evidence.
+        // 1.7.4: marker-only/empty scans cannot displace DEX or reader evidence.
         String entryEmpty = "method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1\n"
                 + "caller_xref presence_entry_v1 hits=0 dropped=0 deadline_hit=1\n";
         assertCandidateRetention(old169, nextEmpty + entryEmpty, old169);
@@ -84,6 +84,19 @@ public final class EvidenceTests {
                 nextEmpty + entryEmpty.replace("found=0", "found=1"));
         assertCandidateRetention(old169, nextEmpty + entryEmpty.replace("hits=0", "hits=1"),
                 nextEmpty + entryEmpty.replace("hits=0", "hits=1"));
+        String leaseEmpty = "method_dump lease_entry_v1 targets=1 found=0 deadline_hit=1\n"
+                + "caller_xref lease_entry_v1 target=5sf.A00 hits=0 dropped=0 deadline_hit=1\n"
+                + "string_xref lease_entry_v1 target=host_lease hits=0 dropped=0 deadline_hit=1\n";
+        String old173 = old169 + entryEmpty.replace("found=0", "found=2");
+        assertCandidateRetention(old173, nextEmpty + leaseEmpty, old173);
+        assertCandidateRetention(storedFields, nextEmpty + leaseEmpty, storedFields);
+        assertCandidateRetention(storedFields, old173 + leaseEmpty, storedFields);
+        for (String signal : new String[]{"found=0", "target=5sf.A00 hits=0", "target=host_lease hits=0"}) {
+            String positive = nextEmpty + leaseEmpty.replace(signal, signal.substring(0, signal.length() - 1) + "1");
+            assertCandidateRetention(old173, positive, positive);
+            assertCandidateRetention(storedFields, positive, storedFields);
+            assertCandidateRetention(storedFields, positive + fieldEvidence, positive + fieldEvidence);
+        }
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);
@@ -115,6 +128,11 @@ public final class EvidenceTests {
                 "method_dump lifecycle_dispatch_v1 targets=4 found=1 deadline_hit=1\n",
                 "method_dump presence_entry_v1 targets=2 found=1 deadline_hit=1\n",
                 "caller_xref presence_entry_v1 hits=1 dropped=0 deadline_hit=1\n",
+                "method_dump lease_entry_v1 targets=1 found=1 deadline_hit=1\n",
+                "caller_xref lease_entry_v1 target=5sf.A00 hits=1 dropped=0 deadline_hit=1\n",
+                "string_xref lease_entry_v1 target=presence_surface hits=1 dropped=0 deadline_hit=1\n",
+                "string_xref lease_entry_v1 target=host_lease hits=1 dropped=0 deadline_hit=1\n",
+                "string_xref lease_entry_v1 target=operation_lease hits=1 dropped=0 deadline_hit=1\n",
                 "field_reads_6yp_v2 hits=0001 dropped=0 deadline_hit=1\n",
                 "field_reads_6yp_v1 hits=0001 dropped=0 deadline_hit=1\n",
                 "method_scan sources=0001/2\r\n",
@@ -300,6 +318,23 @@ public final class EvidenceTests {
                     + engineMarker + "0\n" + stateMarker + "0\n" + lifecycleDump + "1\n"
                     + fieldMarker + "1\n" + entryMarker + "1\n", complete);
         }
+        // Lease marker upgrades 1.7.3 despite fewer candidates/deadline,
+        // without bypassing the evidence/reader guards tested above.
+        String leaseMarker = "method_dump lease_entry_v1 targets=1 found=1 deadline_hit=";
+        for (boolean deadline : new boolean[]{false, true}) {
+            String next = candidateReport(6, false, deadline, true)
+                    + callerMarker + "0\n" + engineMarker + "0\n" + stateMarker + "0\n"
+                    + lifecycleDump + "0\n" + fieldMarker + "0\n" + entryMarker + "0\n"
+                    + leaseMarker + (deadline ? 1 : 0) + "\n";
+            assertCandidateRetention(complete, next, next);
+        }
+        complete += leaseMarker + "0\n";
+        for (String partial : new String[]{candidateReport(6, false, true, true),
+                candidateReport(6, true, false, true), candidateReport(24, false, false, true)}) {
+            assertCandidateRetention(complete, partial + callerMarker + "0\n"
+                    + engineMarker + "0\n" + stateMarker + "0\n" + lifecycleDump + "1\n"
+                    + fieldMarker + "1\n" + entryMarker + "1\n" + leaseMarker + "1\n", complete);
+        }
         var utf8 = java.nio.charset.StandardCharsets.UTF_8;
         String tail = "class X.4ue final_candidate_tail\n";
         int room = NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES
@@ -432,7 +467,7 @@ public final class EvidenceTests {
         assert largest.endsWith(dispatchFailures + String.join("/", java.util.Collections.nCopies(6,
                 Long.toString(Long.MAX_VALUE))) + "\n");
         assert java.util.Arrays.equals(stored, java.nio.file.Files.readAllBytes(file));
-        String heading = "Presence candidates (1.7.3 budgeted; metadata/filtered string constants, one deduped copy):\n";
+        String heading = "Presence candidates (1.7.4 budgeted; metadata/filtered string constants, one deduped copy):\n";
         assert (heading + largest).getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 1024;
         // A partial file is unknown, never a fabricated all-false state; next write recovers.
         java.nio.file.Files.write(file, java.util.Arrays.copyOf(stored, 84));
