@@ -1,5 +1,6 @@
 """Exercise the production host poller with Android doubles and replay its exact SQL."""
 import os
+import json
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -8,6 +9,10 @@ import subprocess
 def run(work, main, compiler, stdlib, annotations, environment, fitter):
     work = work / 'poll'
     work.mkdir()
+    # Android provides org.json in production. Exercise parsing with a real JSON
+    # implementation through the small platform API double below, using the cache.
+    from guest_files import jar
+    gson = jar('com.google.code.gson', 'gson', '2.8.1')
     sources = {
         'Context.kt': r'''
 package android.content
@@ -21,7 +26,13 @@ open class Context {
     fun getSystemService(name: String): Any? { check(name == NOTIFICATION_SERVICE); return manager }
     companion object { const val MODE_PRIVATE = 0; const val NOTIFICATION_SERVICE = "notification" }
 }
-class Intent(context: Context, cls: Class<*>)
+class Intent(context: Context, val cls: Class<*>) {
+    var action: String? = null
+    val extras = mutableMapOf<String, Any>()
+    fun setAction(value: String): Intent { action = value; return this }
+    fun putExtra(key: String, value: Any): Intent { extras[key] = value; return this }
+    companion object { const val ACTION_MAIN = "android.intent.action.MAIN" }
+}
 class SharedPreferences {
     val values = mutableMapOf<String, Long>()
     val strings = mutableMapOf<String, String>()
@@ -51,17 +62,19 @@ class Handler(looper: Looper) {
         'Notifications.kt': r'''
 package android.app
 import android.content.*
-class Notification(val title: String?, val text: String?, val channel: String?) {
+class Notification(val title: String?, val text: String?, val channel: String?,
+        val autoCancel: Boolean, val contentIntent: PendingIntent?) {
     class Builder(val context: Context, val channel: String? = null) {
         var title: String? = null; var text: String? = null
+        var autoCancel = false; var contentIntent: PendingIntent? = null
         fun setSmallIcon(id: Int) = this
         fun setContentTitle(value: String): Builder { title = value; return this }
         fun setContentText(value: String): Builder { text = value; return this }
         fun setCategory(value: String) = this
         fun setPriority(value: Int) = this
-        fun setAutoCancel(value: Boolean) = this
-        fun setContentIntent(value: PendingIntent) = this
-        fun build() = Notification(title, text, channel)
+        fun setAutoCancel(value: Boolean): Builder { autoCancel = value; return this }
+        fun setContentIntent(value: PendingIntent): Builder { contentIntent = value; return this }
+        fun build() = Notification(title, text, channel, autoCancel, contentIntent)
     }
     companion object { const val CATEGORY_MESSAGE = "msg"; const val PRIORITY_HIGH = 1 }
 }
@@ -75,11 +88,15 @@ class NotificationManager {
     fun notify(tag: String, id: Int, notification: Notification) { check(id == 1); posts.add(tag to notification) }
     companion object { const val IMPORTANCE_NONE = 0 }
 }
-class PendingIntent {
+class PendingIntent(var intent: Intent) {
     companion object {
+        val tokens = mutableMapOf<Triple<Int, Class<*>, String?>, PendingIntent>()
         const val FLAG_UPDATE_CURRENT = 1; const val FLAG_IMMUTABLE = 2
         fun getActivity(host: Context, code: Int, intent: Intent, flags: Int): PendingIntent {
-            check(flags == 3); return PendingIntent()
+            check(flags == 3)
+            // Android ignores extras when matching PendingIntents.
+            return tokens.getOrPut(Triple(code, intent.cls, intent.action)) { PendingIntent(intent) }
+                .also { it.intent = intent }
         }
     }
 }
@@ -87,12 +104,13 @@ class PendingIntent {
         'R.kt': 'package android\nobject R { object drawable { const val ic_dialog_info = 1 } }',
         'Cursor.kt': r'''
 package android.database
-class Cursor(val row: List<Long?>) : java.io.Closeable {
-    fun moveToFirst() = true
-    fun getLong(i: Int): Long = row[i]!!
+class Cursor(val row: List<Any?>, val present: Boolean = true) : java.io.Closeable {
+    fun moveToFirst() = present
+    fun getLong(i: Int): Long = row[i] as Long
+    fun getBlob(i: Int): ByteArray { blobReads++; return row[i] as ByteArray }
     fun isNull(i: Int) = row[i] == null
     override fun close() { closed++ }
-    companion object { var closed = 0 }
+    companion object { var closed = 0; var blobReads = 0 }
 }
 fun interface DatabaseErrorHandler { fun onCorruption(db: android.database.sqlite.SQLiteDatabase) }
 ''',
@@ -103,7 +121,9 @@ class SQLiteDatabaseCorruptException : RuntimeException()
 class SQLiteDatabase : java.io.Closeable {
     companion object {
         const val OPEN_READONLY = 1; const val NO_LOCALIZED_COLLATORS = 16
-        var snapshot: List<Long?> = listOf(10L, 100L, 0L, 0L, 0L, 0L, 0L)
+        var snapshot: List<Long?> = listOf(10L, 100L, 0L, 0L, 0L, 0L, 0L, null)
+        var payload: Any? = null; var present = true; var previewError = false
+        var previewReads = 0; var previewBound = listOf<String>(); var previewSql = ""
         var error: Exception? = null
         var readonly = true
         var opens = 0; var closes = 0; var queries = 0
@@ -123,6 +143,13 @@ class SQLiteDatabase : java.io.Closeable {
     val isReadOnly get() = readonly
     var queryOnly = false
     fun rawQuery(query: String, args: Array<String>?): Cursor {
+        if (query.contains("SELECT CASE WHEN typeof(json)")) {
+            check(queryOnly && args != null && args.size == 1)
+            previewReads++; previewBound = args.toList(); previewSql = query
+            if (previewError) error("PRIVATE_PREVIEW_ERROR")
+            queries++
+            return Cursor(listOf(payload), present)
+        }
         queries++
         return when (query) {
             "PRAGMA busy_timeout=0" -> Cursor(listOf(0L))
@@ -163,7 +190,35 @@ object AppManager { val mRemarkSharedPreferences = android.content.SharedPrefere
         'Views.kt': r'''
 package top.niunaijun.blackboxa.view.main
 object SpaceSessions { var visible = -1; fun isProfileForeground(user: Int) = visible == user }
-class MainActivity
+class ShortcutActivity
+''',
+        'Json.kt': r'''
+package org.json
+import com.google.gson.*
+import com.google.gson.internal.Streams
+import com.google.gson.stream.*
+import java.io.StringReader
+private fun wrap(value: JsonElement?): Any? = when {
+    value == null || value.isJsonNull -> null
+    value.isJsonObject -> JSONObject(value.asJsonObject)
+    value.isJsonArray -> JSONArray(value.asJsonArray)
+    value.asJsonPrimitive.isString -> value.asString
+    value.asJsonPrimitive.isBoolean -> value.asBoolean
+    else -> value.asNumber
+}
+class JSONObject(private val value: JsonObject) {
+    fun keys(): Iterator<String> = value.entrySet().map { it.key }.iterator()
+    fun opt(key: String): Any? = wrap(value.get(key))
+}
+class JSONArray(private val value: JsonArray) {
+    fun length() = value.size()
+    fun opt(index: Int): Any? = wrap(value.get(index))
+}
+class JSONTokener(text: String) {
+    private val reader = JsonReader(StringReader(text)).apply { isLenient = false }
+    fun nextValue(): Any? = wrap(Streams.parse(reader))
+    fun nextClean(): Char = if (reader.peek() == JsonToken.END_DOCUMENT) '\u0000' else 'x'
+}
 ''',
         'Tests.kt': r'''
 package top.niunaijun.blackboxa.view.main
@@ -187,17 +242,19 @@ object OfflinePollTests {
         var tick = 1000L; var wall = 1_800_000_000_000L
         var row = 10L; var timestamp = 100L
         var roles = longArrayOf(0, 0, 0, 1, 0)
+        var preview: String? = "PRIVATE_PREVIEW"
         var foreground = false; var foregroundThrows = false
         var blocked = false; var postThrows = false; var readThrows = false
         val posts = mutableListOf<Int>()
         fun monitor() = Poll.Monitor(prefs, counts, { p, baseline ->
             if (readThrows) error("PRIVATE_DB_ERROR")
             if (baseline != null) check(prefs.getLong("profile.${p.id}.rowid", -1) == baseline.rowid)
-            Poll.Sample(Poll.Baseline(row, timestamp), roles)
+            Poll.Sample(Poll.Baseline(row, timestamp), roles, preview)
         }, {
             if (foregroundThrows) error("PRIVATE_TRACKER")
             foreground
-        }, { p ->
+        }, { p, text ->
+            check(text == preview)
             // Baseline is durable before any outward action.
             check(prefs.getLong("profile.${p.id}.rowid", -1) == row)
             if (postThrows) error("PRIVATE_NOTIFICATION")
@@ -236,7 +293,7 @@ object OfflinePollTests {
         check(posts.size == 4 && prefs.values["profile.412.rowid"] == row)
         postThrows = false; prefs.succeeds = false; advance(); monitor.poll(p1)
         check(posts.size == 4)
-        prefs.succeeds = true; advance(); monitor.poll(p2); check(posts.size == 5)
+        prefs.succeeds = true; preview = null; advance(); monitor.poll(p2); check(posts.size == 5)
         row = 1; timestamp = 1; monitor.poll(p1)
         check(posts.size == 5 && prefs.values["profile.412.rowid"] == 1L) // DB reset is baseline-only.
         row = Long.MIN_VALUE; timestamp = Long.MIN_VALUE; monitor.poll(p1) // Empty DB baseline.
@@ -244,17 +301,19 @@ object OfflinePollTests {
         val report = counts.report()
         for (part in listOf("offline_poll_v1", "ok=", "fail=2", "notify=6", "reset=2",
                 "baseline=2", "foreground=1", "debounce=3", "blocked=1", "notify_fail=1",
+                "preview_ok=6", "preview_fallback=2",
                 "user=1", "human=1", "system=1", "unknown=")) check(report.contains(part)) { report }
         check(!report.contains("PRIVATE") && !report.contains("412") && !report.contains("987"))
         check(Poll.title("  My remark ", "Name") == "My remark")
         check(Poll.title(" ", " Name ") == "Name" && Poll.title(null, null) == "MuseSpace")
         for (key in listOf("ok", "fail", "new", "notify", "baseline", "reset", "foreground", "debounce",
-                "blocked", "notify_fail", "user", "human", "system", "assistant", "unknown")) {
+                "blocked", "notify_fail", "preview_ok", "preview_fallback",
+                "user", "human", "system", "assistant", "unknown")) {
             counts.add(key, Long.MAX_VALUE); counts.add(key)
         }
         val poll = counts.report()
-        check(poll.length <= 640 && !poll.contains("=-"))
-        val heading = "Presence candidates (1.7.7 budgeted; fixture)\n"
+        check(poll.length <= 768 && !poll.contains("=-"))
+        val heading = "Presence candidates (1.7.8 budgeted; fixture)\n"
         val presence = heading + "p".repeat(61024 - heading.length)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence + "\nMuse source\n" + "界".repeat(40000)
         val inventory = "g".repeat(16000); val offline = "d".repeat(3000)
@@ -273,7 +332,27 @@ object OfflinePollTests {
         Poll.read(db, Poll.Baseline(10, 100))
         check(DB.bound == listOf("10", "100") && DB.opens == DB.closes && DB.queries == android.database.Cursor.closed)
         File(args[0], "sql.txt").writeText(DB.sql)
-        DB.snapshot = List(7) { null }
+        check(DB.previewReads == 0)
+        DB.snapshot = listOf(11L, 101L, 0L, 0L, 0L, 1L, 0L, 11L)
+        DB.payload = """{"body":"**PRIVATE_PREVIEW**"}""".toByteArray()
+        val fresh = Poll.read(db, Poll.Baseline(10, 100))
+        check(fresh.preview == "PRIVATEPREVIEW" && DB.previewBound == listOf("11"))
+        File(args[0], "preview-sql.txt").writeText(DB.previewSql)
+        for (bad in listOf(null, byteArrayOf(0xc3.toByte(), 0x28), "{broken".toByteArray(),
+                ByteArray(MessagePreview.MAX_BYTES + 1))) {
+            DB.payload = bad
+            check(Poll.read(db, Poll.Baseline(10, 100)).let {
+                it.preview == null && it.candidates == 1L && it.baseline.rowid == 11L })
+        }
+        DB.previewError = true
+        check(Poll.read(db, Poll.Baseline(10, 100)).candidates == 1L)
+        DB.previewError = false; DB.present = false
+        check(Poll.read(db, Poll.Baseline(10, 100)).preview == null)
+        DB.present = true
+        val previewReads = DB.previewReads
+        Poll.read(db, null); Poll.read(db, Poll.Baseline(20, 100))
+        check(DB.previewReads == previewReads) // Baseline/reset never reads history.
+        DB.snapshot = List(8) { null }
         val empty = Poll.read(db, null)
         check(empty.baseline == Poll.Baseline(Long.MIN_VALUE, Long.MIN_VALUE) && empty.roles.all { it == 0L })
         DB.readonly = false
@@ -302,22 +381,61 @@ object OfflinePollTests {
         val host = Context()
         Poll.start(host); check(BlackBoxCore.discovered == 0) // Guest/server process guard.
         // Exercise the real notification adapter without starting another scheduler.
-        val method = Poll.javaClass.getDeclaredMethod("post", Context::class.java, Poll.Profile::class.java)
+        val method = Poll.javaClass.getDeclaredMethod("post", Context::class.java, Poll.Profile::class.java, String::class.java)
         method.isAccessible = true
         AppManager.mRemarkSharedPreferences.strings["Remark412"] = "Remark"
-        check(method.invoke(Poll, host, p1) == true)
+        check(method.invoke(Poll, host, p1, null) == true)
         check(host.manager.posts.single().let { it.first == "musespace-offline:412" &&
             it.second.title == "Remark" && it.second.text == "New message" && it.second.channel == "host" })
-        host.manager.enabled = false; check(method.invoke(Poll, host, p1) == false)
+        val firstTap = host.manager.posts.single().second.contentIntent!!
+        check(host.manager.posts.single().second.autoCancel)
+        check(method.invoke(Poll, host, p2, "A new reply") == true)
+        val second = host.manager.posts.last().second
+        check(second.text == "A new reply" && second.autoCancel)
+        val secondTap = second.contentIntent!!
+        check(firstTap !== secondTap)
+        for ((tap, profile) in listOf(firstTap to p1, secondTap to p2)) {
+            check(tap.intent.cls == ShortcutActivity::class.java && tap.intent.action == Intent.ACTION_MAIN)
+            check(tap.intent.extras == mapOf("pkg" to "com.facebook.aura", "userId" to profile.id))
+        }
+        check(method.invoke(Poll, host, p1, "Replacement") == true)
+        check(host.manager.posts.last().second.contentIntent === firstTap && secondTap.intent.extras["userId"] == p2.id)
+        host.manager.enabled = false; check(method.invoke(Poll, host, p1, null) == false)
         host.manager.enabled = true; host.manager.channel.importance = 0
-        check(method.invoke(Poll, host, p1) == false)
+        check(method.invoke(Poll, host, p1, null) == false)
+        testPreviews()
         BlackBoxCore.isMainProcess = true
         Poll.start(host); Poll.start(host)
         val until = System.nanoTime() + 2_000_000_000L
         while (BlackBoxCore.discovered == 0 && System.nanoTime() < until) Thread.sleep(1)
         check(BlackBoxCore.discovered == 1)
         check(Thread.getAllStackTraces().keys.count { it.name == "musespace-offline-poll" } == 1)
-        println("PASS 1.7.7 production host poller: baseline/restart, roles, debounce, foreground, failures, paths, notifications and export retention")
+        println("PASS 1.7.8 production host poller: baseline/restart, roles, debounce, foreground, failures, paths, previews, profile taps and export retention")
+    }
+
+    private fun testPreviews() {
+        fun preview(json: String) = MessagePreview.extract(json.toByteArray())
+        check(preview("""{"text":"**Hello** _world_ [link](https://example.test)"}""") == "Hello world link")
+        check(preview("""{"envelope":[{"message":{"content":[{"text":"# Heading\n> Reply\n- item"}]}}]}""") == "Heading Reply item")
+        check(preview("""{"id":"PRIVATE_ID","data":{"BODY":"nested"}}""") == "nested")
+        check(preview("""{"text":" ","content":["First", "Second"]}""") == "First")
+        check(preview("""{"id":"PRIVATE_ID","other":"PRIVATE_METADATA","text":42,"body":true}""") == null)
+        check(preview("""{"content":{"id":"PRIVATE_ID"},"message":"Usable"}""") == "Usable")
+        check(preview("""{"text":"```kotlin\nval answer = 42\n```"}""") == "val answer = 42")
+        check(preview("""{"text":"line\n\t\u0000next"}""") == "line next")
+        check(preview("""[{"wrapper":{"text":"你好，世界 👋"}}]""") == "你好，世界 👋")
+        check(preview("""{"text":"escaped \"quote\" \\ path { literal }"}""") == "escaped \"quote\" \\ path { literal }")
+        for (bad in listOf("", "not json", "{broken", "{} trailing", "[]", "null", "42", "\"raw string\"",
+                "{'text':'single quotes'}", "/*comment*/{}",
+                """{"text":"***   ```"}""", "[".repeat(33) + "]".repeat(33))) check(preview(bad) == null)
+        check(MessagePreview.extract(null) == null)
+        val long = """{"text":"${"a".repeat(119)}😀more"}"""
+        check(preview(long) == "a".repeat(119))
+        check(preview("""{"text":"${"界".repeat(200)}"}""") == "界".repeat(120))
+        val exact = """{"text":"${"x".repeat(MessagePreview.MAX_BYTES - 11)}"}"""
+        check(exact.toByteArray().size == MessagePreview.MAX_BYTES && preview(exact) == "x".repeat(120))
+        check(preview(exact + " ") == null)
+        check(preview("[" + "{},".repeat(2100) + """{"text":"too late"}]""") == null)
     }
 }
 '''.replace('    FITTER', fitter),
@@ -328,10 +446,11 @@ object OfflinePollTests {
         path.write_text(source)
         files.append(str(path))
     subprocess.run(['java', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
-                    '-no-stdlib', '-no-reflect', '-classpath', os.pathsep.join([stdlib, annotations]),
+                    '-no-stdlib', '-no-reflect', '-classpath', os.pathsep.join([stdlib, annotations, gson]),
                     '-d', str(work / 'classes'), str(main / 'OfflineMessagePoller.kt'),
+                    str(main / 'MessagePreview.kt'), str(main.parent.parent / 'util/AppShortcutIntent.kt'),
                     str(environment), *files], check=True, timeout=60)
-    subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'classes'), stdlib]),
+    subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'classes'), stdlib, gson]),
                     'top.niunaijun.blackboxa.view.main.OfflinePollTests', str(work)], check=True, timeout=15)
     replay_sql(work)
 
@@ -345,39 +464,73 @@ def replay_sql(work):
     writer.execute("INSERT INTO offline_messages VALUES (100, 'assistant', 'PRIVATE', 'PRIVATE', 'PRIVATE', 'PRIVATE')")
     writer.commit()
     query = (work / 'sql.txt').read_text()
+    preview_query = (work / 'preview-sql.txt').read_text()
     reader = sqlite3.connect(path.as_uri() + '?mode=ro&immutable=0', uri=True, timeout=0)
     reader.execute('PRAGMA query_only=ON')
     reads = set()
     def authorizer(action, table, column, *rest):
         if action == sqlite3.SQLITE_READ and table == 'offline_messages':
-            assert column in ('ROWID', 'timestamp', 'role'), column
+            assert column in ('ROWID', 'timestamp', 'role', 'json'), column
             reads.add(column)
         return sqlite3.SQLITE_OK
     reader.set_authorizer(authorizer)
     def poll(row, stamp):
         return reader.execute(query, (str(row), str(stamp))).fetchone()
-    assert poll(2**63 - 1, 2**63 - 1) == (1, 100, 0, 0, 0, 0, 0)
+    assert poll(2**63 - 1, 2**63 - 1) == (1, 100, 0, 0, 0, 0, 0, None)
     roles = ['USER', 'Human', 'sYsTeM', 'assistant', 'ASSISTANT', 'tool', '', None, 123, b'user']
     for role in roles:
         writer.execute('INSERT INTO offline_messages VALUES (?, ?, ?, ?, ?, ?)',
                        (90, role, 'PRIVATE', 'PRIVATE', 'PRIVATE', 'PRIVATE'))
     writer.commit()
     snapshots = {p: p.read_bytes() for p in (path, Path(str(path) + '-wal'))}
-    assert poll(1, 100) == (11, 100, 1, 1, 1, 2, 5) # New rowids with backdated times, unknown roles.
-    assert poll(11, 100) == (11, 100, 0, 0, 0, 0, 0)
+    assert poll(1, 100) == (11, 100, 1, 1, 1, 2, 5, 11) # New rowids with backdated times, unknown roles.
+    assert poll(11, 100) == (11, 100, 0, 0, 0, 0, 0, None)
     assert reads == {'ROWID', 'timestamp', 'role'}
     assert all(p.read_bytes() == data for p, data in snapshots.items())
     writer.execute("INSERT INTO offline_messages(rowid, timestamp, role) VALUES (0, 101, 'tool')")
     writer.commit()
-    assert poll(11, 100) == (11, 101, 0, 0, 0, 0, 1) # Timestamp catches a reused/lower rowid.
+    assert poll(11, 100) == (11, 101, 0, 0, 0, 0, 1, 0) # Timestamp catches a reused/lower rowid.
     writer.execute("INSERT INTO offline_messages(timestamp, role) VALUES ('PRIVATE_TIMESTAMP', 'user')")
     writer.commit()
-    assert poll(11, 101) == (12, 101, 1, 0, 0, 0, 0) # No raw malformed timestamp is returned.
+    assert poll(11, 101) == (12, 101, 1, 0, 0, 0, 0, None) # No raw malformed timestamp is returned.
+    # Fetch only the newest eligible row, not a subsequent user row or older usable text.
+    payload = json.dumps({'message': {'text': 'PRIVATE_NEWEST'}}).encode()
+    writer.execute("UPDATE offline_messages SET json=? WHERE rowid=11", (payload,))
+    writer.commit()
+    sample = poll(1, 100)
+    assert sample[7] == 11
+    assert reader.execute(preview_query, (str(sample[7]),)).fetchone() == (payload,)
+    assert reads == {'ROWID', 'timestamp', 'role', 'json'}
+    for value, expected in [(b'x' * 65536, b'x' * 65536), (b'x' * 65537, None),
+                            ('界' * 21846, None), (b'', None), (None, None),
+                            (42, None), ('{"text":"plain text JSON"}', b'{"text":"plain text JSON"}')]:
+        writer.execute('UPDATE offline_messages SET json=? WHERE rowid=11', (value,))
+        writer.commit()
+        snapshots = {p: p.read_bytes() for p in (path, Path(str(path) + '-wal'))}
+        assert reader.execute(preview_query, ('11',)).fetchone() == (expected,)
+        assert all(p.read_bytes() == data for p, data in snapshots.items())
+    # New arrivals cannot replace the exact row selected by the metadata snapshot.
+    writer.execute("INSERT INTO offline_messages(timestamp, role, json) VALUES (102, 'assistant', ?)",
+                   (b'{"text":"LATER_ARRIVAL"}',))
+    writer.commit()
+    assert reader.execute(preview_query, (str(sample[7]),)).fetchone() == (b'{"text":"plain text JSON"}',)
+    assert poll(12, 101)[7] == 13
+    # Missing JSON columns fail only the optional lookup; numeric polling still works.
+    missing = sqlite3.connect(':memory:')
+    missing.execute('CREATE TABLE offline_messages(timestamp INTEGER, role)')
+    missing.execute("INSERT INTO offline_messages VALUES (1, 'assistant')")
+    assert missing.execute(query, ('0', '0')).fetchone() == (1, 1, 0, 0, 0, 1, 0, 1)
+    try:
+        missing.execute(preview_query, ('1',))
+        raise AssertionError('missing json should fail the optional lookup')
+    except sqlite3.OperationalError:
+        pass
+    missing.close()
     writer.execute('DELETE FROM offline_messages')
     writer.commit()
-    assert poll(12, 101) == (None, None, None, None, None, None, None)
+    assert poll(12, 101) == (None, None, None, None, None, None, None, None)
     reader.close(); writer.close()
-    print('PASS exact poll SQL: metadata-only authorizer, live WAL, mixed/unknown roles, both watermarks and unchanged DB/WAL bytes')
+    print('PASS exact poll/preview SQL: bounded BLOB, newest candidate, live WAL, mixed/unknown roles, both watermarks and unchanged DB/WAL bytes')
 
 
 if __name__ == '__main__':

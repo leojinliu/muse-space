@@ -4,7 +4,6 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.SharedPreferences
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
@@ -26,6 +25,7 @@ import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.core.env.BEnvironment
 import top.niunaijun.blackbox.core.system.notification.NotificationChannelManager
 import top.niunaijun.blackboxa.app.AppManager
+import top.niunaijun.blackboxa.util.AppShortcutIntent
 
 /** Passive host-process polling. No guest startup, service, wake lock or database writes. */
 internal object OfflineMessagePoller {
@@ -50,7 +50,7 @@ internal object OfflineMessagePoller {
                         diagnostics, { profile, baseline ->
                             read(databaseFile(BEnvironment.getVirtualRoot(),
                                 BEnvironment.getDataDir("com.facebook.aura", profile.id)), baseline)
-                        }, ::foreground, { post(host, it) }).also { monitor = it }
+                        }, ::foreground, { profile, preview -> post(host, profile, preview) }).also { monitor = it }
                     for (user in BlackBoxCore.get().users.distinctBy { it.id }) {
                         if (user.id >= 0) current.poll(Profile(user.id, user.name))
                     }
@@ -80,7 +80,7 @@ internal object OfflineMessagePoller {
         remark?.trim()?.takeIf { it.isNotEmpty() }
             ?: name?.trim()?.takeIf { it.isNotEmpty() } ?: "MuseSpace"
 
-    private fun post(host: Context, profile: Profile): Boolean {
+    private fun post(host: Context, profile: Profile, preview: String?): Boolean {
         val manager = host.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
         if (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled()) return false
         val builder = if (Build.VERSION.SDK_INT >= 26) {
@@ -91,12 +91,13 @@ internal object OfflineMessagePoller {
             Notification.Builder(host, channel.id)
         } else Notification.Builder(host).setPriority(Notification.PRIORITY_HIGH)
         val label = title(AppManager.mRemarkSharedPreferences.getString("Remark${profile.id}", null), profile.name)
-        val open = PendingIntent.getActivity(host, 0, Intent(host, MainActivity::class.java),
+        val open = PendingIntent.getActivity(host, profile.id,
+            AppShortcutIntent.create(host, "com.facebook.aura", profile.id),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = builder
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(label)
-            .setContentText("New message")
+            .setContentText(preview ?: "New message")
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setAutoCancel(true)
             .setContentIntent(open)
@@ -108,7 +109,7 @@ internal object OfflineMessagePoller {
 
     internal data class Profile(val id: Int, val name: String? = null)
     internal data class Baseline(val rowid: Long, val timestamp: Long)
-    internal data class Sample(val baseline: Baseline, val roles: LongArray) {
+    internal data class Sample(val baseline: Baseline, val roles: LongArray, val preview: String? = null) {
         val candidates: Long get() = roles[3] + roles[4]
     }
 
@@ -116,6 +117,7 @@ internal object OfflineMessagePoller {
         private val counts = linkedMapOf("ok" to 0L, "fail" to 0L, "new" to 0L, "notify" to 0L,
             "baseline" to 0L, "reset" to 0L, "foreground" to 0L, "debounce" to 0L,
             "blocked" to 0L, "notify_fail" to 0L,
+            "preview_ok" to 0L, "preview_fallback" to 0L,
             "user" to 0L, "human" to 0L, "system" to 0L, "assistant" to 0L, "unknown" to 0L)
         @Synchronized fun add(key: String, amount: Long = 1L) {
             val old = counts.getValue(key)
@@ -123,8 +125,8 @@ internal object OfflineMessagePoller {
         }
         @Synchronized fun report(): String =
             "offline_poll_v1 process_lifetime=1 interval_s=15 debounce_s=60 read_only=1\n" +
-                "poll " + counts.entries.take(10).joinToString(" ") { "${it.key}=${it.value}" } +
-                "\nroles_new " + counts.entries.drop(10).joinToString(" ") { "${it.key}=${it.value}" } + "\n"
+                "poll " + counts.entries.take(12).joinToString(" ") { "${it.key}=${it.value}" } +
+                "\nroles_new " + counts.entries.drop(12).joinToString(" ") { "${it.key}=${it.value}" } + "\n"
     }
 
     fun report(): String = diagnostics.report()
@@ -132,7 +134,7 @@ internal object OfflineMessagePoller {
     internal class Monitor(private val prefs: SharedPreferences, private val counters: Counters,
             private val read: (Profile, Baseline?) -> Sample,
             private val foreground: (Profile) -> Boolean,
-            private val post: (Profile) -> Boolean,
+            private val post: (Profile, String?) -> Boolean,
             private val wall: () -> Long = System::currentTimeMillis,
             private val elapsed: () -> Long = SystemClock::elapsedRealtime) {
         private val lastElapsed = mutableMapOf<Int, Long>()
@@ -178,8 +180,9 @@ internal object OfflineMessagePoller {
                 else prefs.contains(key + "notify_ms") &&
                     now - prefs.getLong(key + "notify_ms", 0L) in 0L until DEBOUNCE_MS
             if (cooling) { counters.add("debounce"); return }
+            counters.add(if (sample.preview != null) "preview_ok" else "preview_fallback")
             try {
-                if (!post(profile)) { counters.add("blocked"); return }
+                if (!post(profile, sample.preview)) { counters.add("blocked"); return }
                 lastElapsed[profile.id] = tick
                 counters.add("notify") // Accepted by NotificationManager; not proof of delivery.
                 if (!prefs.edit().putLong(key + "notify_ms", now).commit()) counters.add("notify_fail")
@@ -241,9 +244,9 @@ internal object OfflineMessagePoller {
             if (directory) attrs.isDirectory else attrs.isRegularFile)
     }
 
-    // One statement means maxima and counts share a SQLite snapshot, including live WAL rows.
-    // Only numeric metadata crosses the cursor. NULL/non-text/unrecognized roles are candidates;
-    // Role strings and other guest columns never cross the cursor or enter diagnostics.
+    // Maxima, counts and the newest candidate rowid share a snapshot, including live WAL rows.
+    // NULL/non-text/unrecognized roles are candidates. Role strings never cross the cursor.
+    // The optional preview lookup is restricted to that rowid, never a later arrival.
     // Either watermark may advance (backdated inserts or reused rowids); timestamp edits
     // can also look fresh because these two watermarks do not identify individual inserts.
     internal val SQL = """
@@ -262,9 +265,26 @@ internal object OfflineMessagePoller {
             SUM(CASE WHEN fresh AND kind=1 THEN 1 ELSE 0 END),
             SUM(CASE WHEN fresh AND kind=2 THEN 1 ELSE 0 END),
             SUM(CASE WHEN fresh AND kind=3 THEN 1 ELSE 0 END),
-            SUM(CASE WHEN fresh AND kind=4 THEN 1 ELSE 0 END)
+            SUM(CASE WHEN fresh AND kind=4 THEN 1 ELSE 0 END),
+            MAX(CASE WHEN fresh AND kind IN (3,4) THEN rid END)
         FROM delta
     """.trimIndent()
+
+    // Bound bytes inside SQLite, before CursorWindow/getBlob allocates the payload.
+    // Oversized, absent or non-textual payloads produce the generic notification.
+    internal val PREVIEW_SQL = """
+        SELECT CASE WHEN typeof(json) IN ('blob','text')
+            AND length(CAST(json AS BLOB)) BETWEEN 1 AND ${MessagePreview.MAX_BYTES}
+            THEN CAST(json AS BLOB) END
+        FROM offline_messages WHERE rowid = CAST(? AS INTEGER) LIMIT 1
+    """.trimIndent()
+
+    private fun readPreview(db: SQLiteDatabase, rowid: Long): String? = try {
+        db.rawQuery(PREVIEW_SQL, arrayOf(rowid.toString())).use { cursor ->
+            if (!cursor.moveToFirst() || cursor.isNull(0)) null else MessagePreview.extract(cursor.getBlob(0))
+        }
+    } catch (_: Exception) { null }
+      catch (_: LinkageError) { null }
 
     internal fun read(file: File, previous: Baseline?): Sample =
         SQLiteDatabase.openDatabase(file.path, null,
@@ -277,11 +297,16 @@ internal object OfflineMessagePoller {
             db.rawQuery("PRAGMA query_only", null).use { check(it.moveToFirst() && it.getLong(0) == 1L) }
             val args = arrayOf((previous?.rowid ?: Long.MAX_VALUE).toString(),
                 (previous?.timestamp ?: Long.MAX_VALUE).toString())
-            db.rawQuery(SQL, args).use { cursor ->
+            var newest: Long? = null
+            val sample = db.rawQuery(SQL, args).use { cursor ->
                 check(cursor.moveToFirst())
+                if (!cursor.isNull(7)) newest = cursor.getLong(7)
                 Sample(Baseline(if (cursor.isNull(0)) Long.MIN_VALUE else cursor.getLong(0),
                     if (cursor.isNull(1)) Long.MIN_VALUE else cursor.getLong(1)),
                     LongArray(5) { if (cursor.isNull(it + 2)) 0L else cursor.getLong(it + 2) })
             }
+            // Seeding/resetting a baseline stays silent and never reads historical content.
+            if (previous != null && sample.baseline.rowid >= previous.rowid && sample.candidates > 0L)
+                sample.copy(preview = newest?.let { readPreview(db, it) }) else sample
         }
 }

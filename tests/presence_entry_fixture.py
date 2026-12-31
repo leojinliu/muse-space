@@ -340,7 +340,7 @@ def prepare(source, work):
         val missing = describeGatewayMethods(emptyMap(), true)
         check(missing.contains("method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1"))
         check(missing.startsWith("method_dump lease_entry_v1 targets=1 found=0 deadline_hit=1"))
-        println("PASS 1.7.7 actual Kotlin lease/entry dumps, all string refs, exact/late callers, field reads, caps, compact metadata and no initialization")
+        println("PASS 1.7.8 actual Kotlin lease/entry dumps, all string refs, exact/late callers, field reads, caps, compact metadata and no initialization")
     }
 '''
     test = work / 'PresenceEntryTests.kt'

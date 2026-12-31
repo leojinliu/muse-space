@@ -1,7 +1,6 @@
 package top.niunaijun.blackboxa.util
 
 import android.content.Context
-import android.content.Intent
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -13,7 +12,6 @@ import top.niunaijun.blackboxa.app.App
 import top.niunaijun.blackboxa.app.AppManager
 import top.niunaijun.blackboxa.bean.AppInfo
 import top.niunaijun.blackboxa.util.ContextUtil.openAppSystemSettings
-import top.niunaijun.blackboxa.view.main.ShortcutActivity
 
 
 object ShortcutUtil {
@@ -24,10 +22,7 @@ object ShortcutUtil {
 
         if (ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
             val labelName = info.name + userID
-            val intent = Intent(context, ShortcutActivity::class.java)
-                .setAction(Intent.ACTION_MAIN)
-                .putExtra("pkg", info.packageName)
-                .putExtra("userId", userID)
+            val intent = AppShortcutIntent.create(context, info.packageName, userID)
             MaterialDialog(context).show {
                 title(res = R.string.app_shortcut)
                 input(
