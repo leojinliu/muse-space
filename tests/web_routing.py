@@ -13,6 +13,9 @@ stubs=env['stubs']
 art=sys.argv[1:2]==['--art']
 prefix='top.niunaijun.blackbox.'
 stubs.update({prefix+k:v for k,v in {
+'AttachmentRoute':'''class AttachmentRoute {
+ public static Object[] prepare(android.content.Intent i,Object[] args){return null;}
+}''',
 'CameraRoute':'''class CameraRoute {
  public static Object[] prepare(android.content.Intent i,Object[] args){throw new AssertionError();}
 }''',

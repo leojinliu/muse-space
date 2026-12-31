@@ -1,23 +1,30 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.6.5-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.6.6-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='555' versionName='1.6.5'" in info
+assert "package: name='com.local.musespace' versionCode='556' versionName='1.6.6'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
 xml=run('aapt','dump','xmltree',apk,'AndroidManifest.xml')
 assert 'spacetrace' not in xml and '${' not in xml
 authorities=re.findall(r'android:authorities\(.*?\)="([^"]+)"',xml)
-assert len(set(authorities))==len(authorities)==53
-assert set(authorities)=={pkg+'.proxy_content_provider_'+str(i) for i in range(50)}|{pkg+'.blackbox.FileProvider',pkg+'.blackbox.SystemCallProvider',pkg+'.androidx-startup'}
-print('PASS 53 provider authorities with release prefix')
+assert len(set(authorities))==len(authorities)==54
+assert set(authorities)=={pkg+'.proxy_content_provider_'+str(i) for i in range(50)}|{pkg+'.blackbox.FileProvider',pkg+'.blackbox.SystemCallProvider',pkg+'.androidx-startup',pkg+'.blackbox.attachments'}
+for component in ['AttachmentActivity','AttachmentProvider']:
+    block,=[b for b in re.split(r'^      E: ',xml,flags=re.M) if '"top.niunaijun.blackbox.'+component+'"' in b]
+    assert re.search(r'android:exported\(.*?\)=\(type 0x12\)0x0\b',block)
+    assert 'intent-filter' not in block
+    if component=='AttachmentProvider':
+        assert re.search(r'android:grantUriPermissions\(.*?\)=\(type 0x12\)0x0\b',block)
+        assert 'grant-uri-permission' not in block
+print('PASS 54 provider authorities and private attachment components')
 for name in [ns+'DualEntryActivity','top.niunaijun.blackbox.ColdWindowService']:
     block,=[b for b in re.split(r'^      E: ',xml,flags=re.M) if '"'+name+'"' in b]
     assert re.search(r'android:enabled\(.*?\)=\(type 0x12\)0xffffffff',block)
@@ -71,7 +78,7 @@ assert b"guest_lifecycle" in dex
 print('PASS presence A/B markers in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','555'),('VERSION_NAME','"1.6.5"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','556'),('VERSION_NAME','"1.6.6"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:

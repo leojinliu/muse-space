@@ -37,6 +37,8 @@ public class ActivityManagerCommonProxy {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Intent intent = getIntent(args);
+            Object[] attachment = top.niunaijun.blackbox.AttachmentRoute.prepare(intent, args);
+            if (attachment != null) return method.invoke(who, attachment);
             // Attribute only a recognised Muse text chooser to this APK's real
             // context. Other calls keep the existing package resolution path.
             if (intent != null && "android.media.action.IMAGE_CAPTURE".equals(intent.getAction())) {

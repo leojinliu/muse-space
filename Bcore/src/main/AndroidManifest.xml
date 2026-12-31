@@ -39,6 +39,15 @@
             android:process="@string/black_box_service_name" />
 
         
+        <activity android:name=".AttachmentActivity"
+            android:exported="false"
+            android:theme="@style/MuseCameraRelay" />
+
+        <provider android:name=".AttachmentProvider"
+            android:authorities="${applicationId}.blackbox.attachments"
+            android:exported="false"
+            android:grantUriPermissions="false" />
+
         <activity android:name=".CameraCaptureActivity"
             android:exported="false"
             android:theme="@style/MuseCameraRelay" />

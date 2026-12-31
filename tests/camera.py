@@ -8,6 +8,11 @@ b = root/'Bcore/src/main/java/top/niunaijun/blackbox'
 pkg = 'top.niunaijun.blackbox.'
 providers = 'fake/service/context/providers/'
 stubs = {
+pkg+'core.system.notification.NotificationChecks':'''class NotificationChecks {
+ public static void probeIdentityProvider(String value,String op){}
+ public static void probeGservicesProvider(int op,int key,int result){throw new AssertionError();}
+}''',
+'android.content.ContentValues':'class ContentValues extends java.util.HashMap<String,Object> {}',
 'android.os.IInterface':'interface IInterface {}',
 'black.android.content.BRAttributionSource':'class BRAttributionSource {}',
 pkg+'utils.compat.ContextCompat':'class ContextCompat {}',
@@ -70,6 +75,7 @@ pkg+'fake.hook.ClassInvocationStub':'''abstract class ClassInvocationStub implem
 'android.system.Os':'class Os {public static StructStat stat=new StructStat();public static StructStat fstat(Object fd){return stat;}public static void ftruncate(Object fd,int n){}}',
 'android.system.OsConstants':'class OsConstants {public static boolean S_ISREG(int m){return m==1;}}',
 'android.net.Uri':'''record Uri(String authority) {
+ public String getPath(){return null;}
  public String getScheme(){return "content";} public String getAuthority(){return authority;}
  public String getUserInfo(){return null;} public String getFragment(){return null;}
 }''',

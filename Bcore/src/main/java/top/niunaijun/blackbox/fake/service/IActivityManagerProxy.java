@@ -155,6 +155,13 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                     args[1] = BlackBoxCore.getHostPkg();
                 }
 
+                // Only the private read-only relay. Never fall through to arbitrary host providers.
+                if ((BlackBoxCore.getHostPkg() + ".blackbox.attachments").equals(auth)) {
+                    if (!"com.facebook.aura".equals(BActivityThread.getAppPackageName())) return null;
+                    Object holder = method.invoke(who, args);
+                    if (holder != null) ContentProviderDelegate.update(holder, (String) auth);
+                    return holder;
+                }
                 if (auth.equals("settings")
                         || auth.equals("media")
                         || auth.equals("telephony")
