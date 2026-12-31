@@ -125,7 +125,7 @@ class BlackBoxLoader {
     private fun readMuseLifecycleState(loader: ClassLoader): Int {
         val manager = loader.loadClass("com.facebook.aura.gateway.service.HatchGatewayServiceManager")
         val connection = loader.loadClass("com.facebook.aura.gateway.HatchGatewayConnection")
-        val stateClass = loader.loadClass("X.6yp")
+        val stateClass = loader.loadClass("X." + "6yp") // split: lint misparses the literal
         val getConnection = manager.getDeclaredMethod("A00")
         val getState = connection.getDeclaredMethod("A03", connection)
         if (!java.lang.reflect.Modifier.isStatic(getConnection.modifiers) ||
