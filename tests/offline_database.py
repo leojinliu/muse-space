@@ -3,10 +3,15 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
+from message_payload_fixtures import JSON_STUB, BASE64_STUB
 
 
 def run(work, main, compiler, stdlib, annotations, environment, fitter):
+    from guest_files import jar
+    gson = jar('com.google.code.gson', 'gson', '2.8.1')
     sources = {
+        'Json.kt': JSON_STUB,
+        'Base64.kt': BASE64_STUB,
         'Cursor.kt': r'''
 package android.database
 class Cursor(val rows: List<List<Any?>>) : java.io.Closeable {
@@ -15,6 +20,7 @@ class Cursor(val rows: List<List<Any?>>) : java.io.Closeable {
     fun moveToNext(): Boolean { position++; return position < rows.size }
     fun getString(i: Int): String = rows[position][i] as String
     fun getLong(i: Int): Long = rows[position][i] as Long
+    fun getBlob(i: Int): ByteArray = rows[position][i] as ByteArray
     fun isNull(i: Int) = rows[position][i] == null
     override fun close() { SQLiteCounters.closed++ }
 }
@@ -47,6 +53,8 @@ class SQLiteDatabase : java.io.Closeable {
         const val OPEN_READONLY = 1
         const val NO_LOCALIZED_COLLATORS = 16
         var tables = listOf<Table>()
+        var shapeRows = listOf<List<Any?>>()
+        var shapeFailure = false
         val queries = ArrayList<String>()
         val paths = ArrayList<String>()
         var opens = 0
@@ -85,6 +93,10 @@ class SQLiteDatabase : java.io.Closeable {
         check(queryOnly)
         if (sql == "SELECT name FROM sqlite_master WHERE type='table' LIMIT 9")
             return Cursor(tables.take(9).map { listOf(it.name) })
+        if (sql.contains("FROM offline_messages ORDER BY rowid DESC LIMIT 3")) {
+            if (shapeFailure) throw SQLiteException()
+            return Cursor(shapeRows.take(3))
+        }
         val quoted = Regex("\"([^\"]+)\"").findAll(sql).map { it.groupValues[1] }.toList()
         if (sql.startsWith("PRAGMA table_info(")) {
             val table = tables.first { it.name == quoted.single() }
@@ -112,7 +124,7 @@ import java.nio.file.Files
 import top.niunaijun.blackbox.core.env.BEnvironment
 private object NotificationChecks { const val PRESENCE_CANDIDATE_MAX_BYTES = 60000 }
 object OfflineDatabaseTests {
-    private const val MAX_REPORT_BYTES = 80 * 1024
+    private const val MAX_REPORT_BYTES = 96 * 1024
     FITTER
     @JvmStatic fun main(args: Array<String>) {
         val root = File(args[0], "offline-root").apply { mkdirs() }
@@ -156,9 +168,55 @@ object OfflineDatabaseTests {
         check(healthy.contains("column=body type=TEXT"))
         check(DB.queries.none { it.startsWith("SELECT MAX") &&
             listOf("thread_id", "created_id", "updated_string").any(it::contains) })
-        File(args[0], "offline-queries.txt").writeText(DB.queries.joinToString("\n"))
+        File(args[0], "offline-queries.txt").writeText(DB.queries.joinToString("\n-- query --\n"))
         check(DB.opens == DB.closes && android.database.SQLiteCounters.closed == DB.queries.size)
         check(file.readText() == "PRIVATE_ROW_CONTENT")
+
+        // Three newest rows, report-local profile label, fixed role categories;
+        // every value type and malformed/oversized payload remains content-free.
+        val payload = """{"text":"PRIVATE_MESSAGE","count":987654321,"flag":true,"nothing":null,"items":[{"body":"PRIVATE_NESTED"}],"a":{"b":{"c":{"d":{"secret":"PRIVATE_DEEP"}}}},"PRIVATE KEY\nforged":"PRIVATE_VALUE","account_123456789":"PRIVATE_ID"}""".toByteArray()
+        DB.shapeRows = listOf(
+            listOf(3L, payload.size.toLong(), 0L, payload),
+            listOf(4L, 14L, 3L, byteArrayOf(0, 1, 0xff.toByte())),
+            listOf(0L, 1000000L, 2L, null),
+            listOf(1L, 123L, 1L, "PRIVATE_FOURTH".toByteArray()))
+        val shaped = collect(); bounded(shaped)
+        check(shaped.contains("json_shape_v1 profile=p1 status=ok")) { shaped }
+        check(shaped.contains("sample=1 role=assistant bytes=${payload.size} first=brace top=object"))
+        check(shaped.contains("sample=2 role=unknown bytes=14 first=binary top=unparsed"))
+        check(shaped.contains("sample=3 role=user bytes=1000000 first=other top=unavailable"))
+        check(shaped.contains("samples=3") && !shaped.contains("sample=4"))
+        for (field in listOf("path=$.text type=string len=1_16", "path=$.count type=number",
+                "path=$.flag type=boolean", "path=$.nothing type=null", "path=$.items[] type=object",
+                "path=$.items[].body type=string", "path=$.a.b.c type=object", "path=$.a.b.c.d type=object",
+                "path=$.<redacted> type=string", "paths_omitted=1")) check(shaped.contains(field)) { shaped }
+        check(!shaped.contains("987654321") && !shaped.contains("secret") && !shaped.contains("123456789"))
+        check(JsonShapeProbe.shape("""{"text":"SECRET_ONE","count":123456,"flag":true}""".toByteArray()) ==
+            JsonShapeProbe.shape("""{"text":"SECRET_TWO","count":999999,"flag":false}""".toByteArray()))
+        for ((json, type) in listOf("[]" to "array", "null" to "null", "false" to "boolean",
+                "987654321" to "number", "\"PRIVATE_STRING\"" to "string")) {
+            val shape = JsonShapeProbe.shape(json.toByteArray())
+            check(shape.contains("top=$type") && !shape.contains("PRIVATE") && !shape.contains("987654321"))
+        }
+        for ((length, bucket) in listOf(0 to "0", 1 to "1_16", 16 to "1_16", 17 to "17_64",
+                64 to "17_64", 65 to "65_256", 256 to "65_256", 257 to "257_1024",
+                1024 to "257_1024", 1025 to "gt1024")) {
+            val shape = JsonShapeProbe.shape(("\"" + "界".repeat(length) + "\"").toByteArray())
+            check(shape.contains("top=string len=$bucket") && !shape.contains("界"))
+        }
+        val wide = ("{" + (1..500).joinToString(",") { "\"field_$it\":\"PRIVATE_VALUE\"" } + "}").toByteArray()
+        check(JsonShapeProbe.shape(wide, 600).let { it.length <= 600 && it.contains("paths_omitted=1") && !it.contains("PRIVATE") })
+        check(JsonShapeProbe.shape("[".repeat(33).plus("]".repeat(33)).toByteArray()).contains("top=unparsed"))
+        val encoded = java.io.ByteArrayOutputStream().also { output ->
+            java.util.zip.GZIPOutputStream(output).use { it.write(payload) }
+        }.toByteArray()
+        check(JsonShapeProbe.shape(java.util.Base64.getEncoder().encode(encoded)).let {
+            it.contains("top=object") && it.contains("path=$.text") && !it.contains("PRIVATE") })
+        check(runCatching { JsonShapeProbe.shape(payload) { throw android.os.OperationCanceledException() } }.isFailure)
+        DB.shapeFailure = true
+        val missingJson = collect(); bounded(missingJson)
+        check(missingJson.contains("json_shape_v1 profile=p1 status=sqlite") && missingJson.contains("table=messages"))
+        DB.shapeFailure = false
 
         for ((failure, category) in listOf(
                 SQLiteDatabaseLockedException() to "locked", SQLiteTableLockedException() to "locked",
@@ -213,13 +271,15 @@ object OfflineDatabaseTests {
         val capped = collect(); bounded(capped)
         check(capped.contains("profiles_capped=1") && capped.contains("profiles=16"))
         check(capped.lines().count { it.startsWith("profile=p") } == 16)
+        check(capped.lines().count { it.startsWith("json_shape_v1 profile=p") } == 16)
+        check(capped.lines().count { it.contains("samples=3") } == 16)
 
         // Preserve presence, inventory, DB probe and identity even at all byte caps.
-        val presence = "Presence candidates (1.7.8 budgeted; fixture)\n" + "p".repeat(60000)
+        val presence = "Presence candidates (1.7.9 budgeted; fixture)\n" + "p".repeat(60000)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence +
             "\nMuse source\n" + "界".repeat(40000)
         val inventory = "guest_files_v1\n" + "g".repeat(15985)
-        val offline = "offline_db_v1\n" + "d".repeat(2986)
+        val offline = "offline_db_v1\n" + "d".repeat(2986) + "j".repeat(JsonShapeProbe.MAX_REPORT_BYTES)
         val combined = fitReport(body, utf8Size(inventory) + 2 + utf8Size(offline) + 2) +
             "\n\n" + inventory + "\n\n" + offline
         check(utf8Size(combined) <= MAX_REPORT_BYTES)
@@ -235,7 +295,7 @@ object OfflineDatabaseTests {
         check(OfflineDatabaseProbe.report().contains("status=busy"))
         DB.slowOpen = false
         Thread.sleep(650)
-        println("PASS 1.7.8 production Kotlin offline DB: privacy, buckets, caps, cancellation, errors, paths and export retention")
+        println("PASS 1.7.9 production Kotlin offline DB: privacy, buckets, caps, cancellation, errors, paths and export retention")
     }
 }
 '''.replace('    FITTER', fitter),
@@ -246,10 +306,11 @@ object OfflineDatabaseTests {
         path.write_text(source)
         files.append(str(path))
     subprocess.run(['java', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
-                    '-no-stdlib', '-no-reflect', '-classpath', os.pathsep.join([stdlib, annotations]),
+                    '-no-stdlib', '-no-reflect', '-classpath', os.pathsep.join([stdlib, annotations, gson]),
                     '-d', str(work / 'offline-classes'), str(main / 'OfflineDatabaseProbe.kt'),
+                    str(main / 'JsonShapeProbe.kt'), str(main / 'MessagePayload.kt'),
                     str(environment), *files], check=True, timeout=60)
-    subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'offline-classes'), stdlib]),
+    subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'offline-classes'), stdlib, gson]),
                     'top.niunaijun.blackboxa.view.main.OfflineDatabaseTests', str(work)],
                    check=True, timeout=15)
     replay_sql(work)
@@ -267,13 +328,14 @@ def replay_sql(work):
         created_future INTEGER, unread_count INTEGER, created_text INTEGER, updated_null INTEGER,
         read_real INTEGER, read_blob INTEGER, created_id INTEGER, updated_string TEXT)''')
     writer.execute('CREATE TABLE empty(no_content TEXT)')
+    writer.execute('CREATE TABLE offline_messages(role, json)')
     values = (999999999999, 'PRIVATE_BODY', now - 59999, (now - 60000) // 1000,
               (now - 3600000) * 1000, (now - 86400000) * 1000000, now - 604800000,
               now + 1, 1, 'PRIVATE_TEXT_MAX', None, 1.5, b'PRIVATE_BLOB', now, 'PRIVATE_TIMESTAMP')
     writer.executemany('INSERT INTO messages VALUES (' + ','.join('?' * len(values)) + ')', [values] * 3)
     writer.commit()
     snapshots = {p: p.read_bytes() for p in (path, Path(str(path) + '-wal'))}
-    queries = (work / 'offline-queries.txt').read_text().splitlines()
+    queries = (work / 'offline-queries.txt').read_text().split('\n-- query --\n')
     reader = sqlite3.connect(path.as_uri() + '?mode=ro&immutable=0', uri=True)
     for sql in queries:
         rows = reader.execute(sql).fetchall()
@@ -290,6 +352,26 @@ def replay_sql(work):
         pass
     reader.close()
     assert all(p.read_bytes() == data for p, data in snapshots.items())
+    shape_sql, = [q for q in queries if 'FROM offline_messages ORDER BY rowid DESC LIMIT 3' in q]
+    # Replay the exact production SQL, including byte limits before CursorWindow.
+    cases = [('USER', b'{"text":"PRIVATE_OLD"}'), ('assistant', b'[1]'),
+             ('PRIVATE_ROLE', b'\x00\xff'), (sqlite3.Binary(b'PRIVATE_ROLE'), b'x' * 65537)]
+    writer.executemany('INSERT INTO offline_messages(role,json) VALUES (?,?)', cases)
+    writer.commit()
+    snapshots = {p: p.read_bytes() for p in (path, Path(str(path) + '-wal'))}
+    reader = sqlite3.connect(path.as_uri() + '?mode=ro&immutable=0', uri=True)
+    assert reader.execute(shape_sql).fetchall() == [
+        (4, 65537, 2, None), (4, 2, 3, b'\x00\xff'), (3, 3, 1, b'[1]')]
+    reader.close()
+    assert all(p.read_bytes() == data for p, data in snapshots.items())
+    for role, category in [('user', 0), ('HUMAN', 1), ('system', 2), ('Assistant', 3),
+                           (None, 4), (42, 4), ('unrecognized', 4)]:
+        for value, size, first, blob in [('{"text":"界"}', 14, 0, '{"text":"界"}'.encode()),
+                                        (None, 0, 3, None), (123, 0, 3, None),
+                                        (b'', 0, 3, None), (b'[]', 2, 1, b'[]'),
+                                        (b'a' * 65536, 65536, 2, b'a' * 65536)]:
+            writer.execute('INSERT INTO offline_messages(role,json) VALUES (?,?)', (role, value))
+            assert writer.execute(shape_sql).fetchone() == (category, size, first, blob)
     writer.close()
     locked = work / 'locked.db'
     writer = sqlite3.connect(locked)

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 import subprocess
+from message_payload_fixtures import JSON_STUB, BASE64_STUB
 
 
 def run(work, main, compiler, stdlib, annotations, environment, fitter):
@@ -192,34 +193,8 @@ package top.niunaijun.blackboxa.view.main
 object SpaceSessions { var visible = -1; fun isProfileForeground(user: Int) = visible == user }
 class ShortcutActivity
 ''',
-        'Json.kt': r'''
-package org.json
-import com.google.gson.*
-import com.google.gson.internal.Streams
-import com.google.gson.stream.*
-import java.io.StringReader
-private fun wrap(value: JsonElement?): Any? = when {
-    value == null || value.isJsonNull -> null
-    value.isJsonObject -> JSONObject(value.asJsonObject)
-    value.isJsonArray -> JSONArray(value.asJsonArray)
-    value.asJsonPrimitive.isString -> value.asString
-    value.asJsonPrimitive.isBoolean -> value.asBoolean
-    else -> value.asNumber
-}
-class JSONObject(private val value: JsonObject) {
-    fun keys(): Iterator<String> = value.entrySet().map { it.key }.iterator()
-    fun opt(key: String): Any? = wrap(value.get(key))
-}
-class JSONArray(private val value: JsonArray) {
-    fun length() = value.size()
-    fun opt(index: Int): Any? = wrap(value.get(index))
-}
-class JSONTokener(text: String) {
-    private val reader = JsonReader(StringReader(text)).apply { isLenient = false }
-    fun nextValue(): Any? = wrap(Streams.parse(reader))
-    fun nextClean(): Char = if (reader.peek() == JsonToken.END_DOCUMENT) '\u0000' else 'x'
-}
-''',
+        'Json.kt': JSON_STUB,
+        'Base64.kt': BASE64_STUB,
         'Tests.kt': r'''
 package top.niunaijun.blackboxa.view.main
 import android.content.*
@@ -232,7 +207,7 @@ import top.niunaijun.blackboxa.app.AppManager
 import top.niunaijun.blackboxa.view.main.OfflineMessagePoller as Poll
 private object NotificationChecks { const val PRESENCE_CANDIDATE_MAX_BYTES = 60000 }
 object OfflinePollTests {
-    private const val MAX_REPORT_BYTES = 80 * 1024
+    private const val MAX_REPORT_BYTES = 96 * 1024
     FITTER
     @JvmStatic fun main(args: Array<String>) {
         val prefs = SharedPreferences()
@@ -313,10 +288,10 @@ object OfflinePollTests {
         }
         val poll = counts.report()
         check(poll.length <= 768 && !poll.contains("=-"))
-        val heading = "Presence candidates (1.7.8 budgeted; fixture)\n"
+        val heading = "Presence candidates (1.7.9 budgeted; fixture)\n"
         val presence = heading + "p".repeat(61024 - heading.length)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence + "\nMuse source\n" + "界".repeat(40000)
-        val inventory = "g".repeat(16000); val offline = "d".repeat(3000)
+        val inventory = "g".repeat(16000); val offline = "d".repeat(15000)
         val combined = fitReport(body, utf8Size(inventory) + 2 + utf8Size(offline) + 2 + utf8Size(poll) + 2) +
             "\n\n" + inventory + "\n\n" + offline + "\n\n" + poll
         check(utf8Size(combined) <= MAX_REPORT_BYTES && combined.contains(presence) &&
@@ -410,11 +385,44 @@ object OfflinePollTests {
         while (BlackBoxCore.discovered == 0 && System.nanoTime() < until) Thread.sleep(1)
         check(BlackBoxCore.discovered == 1)
         check(Thread.getAllStackTraces().keys.count { it.name == "musespace-offline-poll" } == 1)
-        println("PASS 1.7.8 production host poller: baseline/restart, roles, debounce, foreground, failures, paths, previews, profile taps and export retention")
+        println("PASS 1.7.9 production host poller: baseline/restart, roles, debounce, foreground, failures, paths, previews, profile taps and export retention")
     }
 
     private fun testPreviews() {
         fun preview(json: String) = MessagePreview.extract(json.toByteArray())
+        fun gzip(bytes: ByteArray): ByteArray = java.io.ByteArrayOutputStream().also { output ->
+            java.util.zip.GZIPOutputStream(output).use { it.write(bytes) }
+        }.toByteArray()
+        fun zlib(bytes: ByteArray): ByteArray = java.io.ByteArrayOutputStream().also { output ->
+            java.util.zip.DeflaterOutputStream(output).use { it.write(bytes) }
+        }.toByteArray()
+        fun base64(bytes: ByteArray) = java.util.Base64.getEncoder().encode(bytes)
+        val json = """{"message":{"text":"Encoded 你好 👋 reply"}}"""
+        for (encoding in listOf(Charsets.UTF_8, Charsets.UTF_16, Charsets.UTF_16LE, Charsets.UTF_16BE)) {
+            val bytes = json.toByteArray(encoding)
+            for (encoded in listOf(bytes, gzip(bytes), zlib(bytes), base64(bytes),
+                    base64(gzip(bytes)), zlib(base64(bytes)), base64(zlib(base64(bytes)))))
+                check(MessagePreview.extract(encoded) == "Encoded 你好 👋 reply")
+        }
+        check(MessagePreview.extract(byteArrayOf(0xef.toByte(), 0xbb.toByte(), 0xbf.toByte()) +
+            json.toByteArray()) == "Encoded 你好 👋 reply")
+        check(MessagePreview.extract(java.util.Base64.getUrlEncoder().withoutPadding()
+            .encode(json.toByteArray())) == "Encoded 你好 👋 reply")
+        check(preview("not json") == "not json")
+        check(preview("Hello world") == "Hello world") // Also syntactically base64 without padding.
+        for (encoding in listOf(Charsets.UTF_16, Charsets.UTF_16LE, Charsets.UTF_16BE))
+            check(MessagePreview.extract("Raw Unicode 你好 reply".toByteArray(encoding)) == "Raw Unicode 你好 reply")
+        val wire = byteArrayOf(10, 7) + "tiny id".toByteArray() + byteArrayOf(0, 18, 31) +
+            "Longer printable 你好 reply".toByteArray() + byteArrayOf(0xff.toByte(), 0, 8)
+        for (bytes in listOf(wire, gzip(wire), zlib(wire), base64(wire)))
+            check(MessagePreview.extract(bytes) == "Longer printable 你好 reply")
+        check(MessagePreview.extract(byteArrayOf(0, 1) + "只有中文".toByteArray() + byteArrayOf(0)) == "只有中文")
+        check(MessagePreview.extract(byteArrayOf(0, 1) + "opaque_identifier".toByteArray()) == null)
+        check(MessagePreview.extract(byteArrayOf(0) + "word ".repeat(100).toByteArray())?.length == 120)
+        for (bytes in listOf(gzip(ByteArray(MessagePreview.MAX_BYTES + 1) { 65 }),
+                zlib(ByteArray(MessagePreview.MAX_BYTES + 1) { 65 }), byteArrayOf(0x1f, 0x8b.toByte(), 0)))
+            check(MessagePreview.extract(bytes) == null)
+        check(MessagePreview.extract(base64(base64(base64(base64(json.toByteArray()))))) == null)
         check(preview("""{"text":"**Hello** _world_ [link](https://example.test)"}""") == "Hello world link")
         check(preview("""{"envelope":[{"message":{"content":[{"text":"# Heading\n> Reply\n- item"}]}}]}""") == "Heading Reply item")
         check(preview("""{"id":"PRIVATE_ID","data":{"BODY":"nested"}}""") == "nested")
@@ -425,8 +433,8 @@ object OfflinePollTests {
         check(preview("""{"text":"line\n\t\u0000next"}""") == "line next")
         check(preview("""[{"wrapper":{"text":"你好，世界 👋"}}]""") == "你好，世界 👋")
         check(preview("""{"text":"escaped \"quote\" \\ path { literal }"}""") == "escaped \"quote\" \\ path { literal }")
-        for (bad in listOf("", "not json", "{broken", "{} trailing", "[]", "null", "42", "\"raw string\"",
-                "{'text':'single quotes'}", "/*comment*/{}",
+        for (bad in listOf("", "{broken", "[]", "null", "42", "\"raw string\"",
+                "/*comment*/{}",
                 """{"text":"***   ```"}""", "[".repeat(33) + "]".repeat(33))) check(preview(bad) == null)
         check(MessagePreview.extract(null) == null)
         val long = """{"text":"${"a".repeat(119)}😀more"}"""
@@ -448,7 +456,7 @@ object OfflinePollTests {
     subprocess.run(['java', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                     '-no-stdlib', '-no-reflect', '-classpath', os.pathsep.join([stdlib, annotations, gson]),
                     '-d', str(work / 'classes'), str(main / 'OfflineMessagePoller.kt'),
-                    str(main / 'MessagePreview.kt'), str(main.parent.parent / 'util/AppShortcutIntent.kt'),
+                    str(main / 'MessagePreview.kt'), str(main / 'MessagePayload.kt'), str(main.parent.parent / 'util/AppShortcutIntent.kt'),
                     str(environment), *files], check=True, timeout=60)
     subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'classes'), stdlib, gson]),
                     'top.niunaijun.blackboxa.view.main.OfflinePollTests', str(work)], check=True, timeout=15)

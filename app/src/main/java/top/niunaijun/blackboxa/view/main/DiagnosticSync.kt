@@ -27,7 +27,7 @@ internal object DiagnosticSync {
     private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
     private const val PERIOD = 15L * 60 * 1000
     private val lock = Any()
-    private const val MAX_REPORT_BYTES = 80 * 1024
+    private const val MAX_REPORT_BYTES = 96 * 1024
 
     // 1.5.0: never fail export with too_large because
     // our own diagnostics grew (1.4.9 candidate names
@@ -197,7 +197,7 @@ internal object DiagnosticSync {
         val share = runCatching { afterReset(ShareLaunch.diagnostics(ctx),time) }.getOrDefault("")
         val notifications = runCatching { afterReset(NotificationChecks.diagnostics(ctx),time) }.getOrDefault("Unavailable")
         val registration = runCatching { NotificationChecks.Registration.report(ctx,time) }.getOrDefault("Unavailable")
-        // Fresh host metadata only, with a separate reservation so export fitting
+        // Fresh host metadata/JSON structure only, with a separate reservation so export fitting
         // cannot discard the probe or consume the protected presence section.
         val guestFiles = GuestFilesInventory.report()
         val offlineDb = OfflineDatabaseProbe.report()

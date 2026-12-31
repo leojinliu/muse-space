@@ -18,9 +18,10 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import top.niunaijun.blackbox.core.env.BEnvironment
 
-/** Host-only, on-demand schema/aggregate diagnostics; never starts or modifies a guest. */
+/** Host-only, on-demand schema/aggregate/JSON-shape diagnostics; no message values. */
 internal object OfflineDatabaseProbe {
-    const val MAX_REPORT_BYTES = 3000
+    private const val SCHEMA_REPORT_BYTES = 3000
+    const val MAX_REPORT_BYTES = SCHEMA_REPORT_BYTES + JsonShapeProbe.MAX_REPORT_BYTES
     private const val MAX_PROFILES = 16
     private const val MAX_USER_ENTRIES = 64
     private const val MAX_TABLES = 8
@@ -75,13 +76,16 @@ internal object OfflineDatabaseProbe {
         val out = StringBuilder("offline_db_v1 schema_counts_age_only=1 read_only=1 immutable=0 query_only=1" +
             " budget_ms=1000 profile_ms=100 max_tables=8 max_columns=32 max_queries=96" +
             " profile_labels=report_local counts=per_query age=epoch_s_ms_us_ns_bucket\n")
+        val shapes = StringBuilder("json_shape_v1 structure_only=1 values=0 text=0 latest=3 order=rowid_desc" +
+            " max_depth=4 max_blob_bytes=65536 profile_labels=report_local keys=identifier_only\n")
         val profiles = sortedMapOf<Int, Path>()
         var entries = 0
         var skipped = 0
         var capped = false
         var discovery = "ok"
         val root = try { virtualRoot.toPath().toRealPath() } catch (e: Exception) {
-            return out.append("offline_db_v1 status=").append(category(e)).append('\n').toString()
+            return out.append("offline_db_v1 status=").append(category(e)).append('\n')
+                .append(shapes).append("json_shape_v1 status=").append(category(e)).append('\n').toString()
         }
         fun checked(path: Path, directory: Boolean) {
             val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
@@ -116,12 +120,15 @@ internal object OfflineDatabaseProbe {
         } catch (e: Exception) { discovery = category(e) }
 
         // Equal shares reserve a status for every profile without exporting storage/user IDs.
-        val share = (MAX_REPORT_BYTES - 512) / maxOf(1, profiles.size)
+        val share = (SCHEMA_REPORT_BYTES - 512) / maxOf(1, profiles.size)
+        val shapeShare = (JsonShapeProbe.MAX_REPORT_BYTES - 512) / maxOf(1, profiles.size)
         for ((index, guest) in profiles.values.withIndex()) {
             val section = StringBuilder()
             var status = "ok"
             var queries = 0
             var omitted = false
+            var shapeStatus = "unavailable"
+            var shape = ""
             val signal = CancellationSignal()
             val alarm = timer.schedule({ signal.cancel() }, PROFILE_MS, TimeUnit.MILLISECONDS)
             fun guard() {
@@ -167,6 +174,10 @@ internal object OfflineDatabaseProbe {
                     query("PRAGMA busy_timeout=0") { it.moveToFirst() }
                     query("PRAGMA query_only=ON") { it.moveToFirst() }
                     query("PRAGMA query_only") { if (!it.moveToFirst() || it.getLong(0) != 1L) throw UnsafePath() }
+                    try {
+                        shape = query(JsonShapeProbe.SQL) { JsonShapeProbe.collect(it, shapeShare - 96, ::guard) }
+                        shapeStatus = "ok"
+                    } catch (e: Exception) { shapeStatus = category(e) }
                     val tables = query("SELECT name FROM sqlite_master WHERE type='table' LIMIT 9") { cursor ->
                         val names = ArrayList<String>()
                         while (cursor.moveToNext()) { guard(); names.add(cursor.getString(0)) }
@@ -207,16 +218,21 @@ internal object OfflineDatabaseProbe {
                         }
                     }
                 }
-            } catch (e: Exception) { status = category(e) }
+            } catch (e: Exception) {
+                status = category(e)
+                if (shapeStatus == "unavailable") shapeStatus = status
+            }
             finally { alarm.cancel(false) }
             out.append("profile=p").append(index + 1).append(" status=").append(status)
                 .append(" queries=").append(queries).append(" omitted=").append(if (omitted) 1 else 0).append('\n')
             out.append(section)
+            shapes.append("json_shape_v1 profile=p").append(index + 1).append(" status=")
+                .append(shapeStatus).append('\n').append(shape)
         }
         out.append("offline_db_v1 profiles=").append(profiles.size).append(" discovery=").append(discovery)
             .append(" skipped=").append(skipped).append(" profiles_capped=").append(if (capped) 1 else 0)
             .append(" deadline_hit=").append(if (expired()) 1 else 0).append('\n')
-        return out.toString()
+        return out.append(shapes).toString()
     }
 
     private class Budget : Exception()
