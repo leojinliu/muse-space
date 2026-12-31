@@ -97,6 +97,19 @@ public final class EvidenceTests {
             assertCandidateRetention(storedFields, positive, storedFields);
             assertCandidateRetention(storedFields, positive + fieldEvidence, positive + fieldEvidence);
         }
+        String probeEmpty = "method_dump presence_probe_v2 found=0 classes=3 deadline_hit=1\n";
+        String probePositive = "method_dump presence_probe_v2 found=1 classes=1 deadline_hit=0\n"
+                + "probe_dump LX/6fe;.read()V access=1 invokes_dropped=0\n"
+                + "  probe_invoke LX/6fe;.read()V -> Ljava/lang/String;.valueOf(I)Ljava/lang/String;\n";
+        String probeStored = storedFields + probePositive;
+        assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + probeEmpty, storedFields);
+        assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + probePositive,
+                nextEmpty + fieldEvidence + probePositive);
+        assertCandidateRetention(probeStored, storedFields + probeEmpty, probeStored);
+        assertCandidateRetention(probeStored, storedFields, probeStored);
+        assertCandidateRetention(probeStored, storedFields + probePositive.replace(
+                "  probe_invoke LX/6fe;.read()V -> Ljava/lang/String;.valueOf(I)Ljava/lang/String;\n", ""), probeStored);
+        assertCandidateRetention(probeStored, storedFields + probePositive.replace("found=1", "found=0"), probeStored);
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);

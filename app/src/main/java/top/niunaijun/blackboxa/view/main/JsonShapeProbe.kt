@@ -59,7 +59,11 @@ internal object JsonShapeProbe {
             }
             if (parsed != null) break
         }
-        if (parsed == null) return "top=unparsed paths_omitted=0\n"
+        if (parsed == null) {
+            val variants = MessagePayload.variants(blob).filterNot { it.compressed }
+            val wire = variants.firstOrNull { ProtobufPayload.parse(it.bytes, guard).fields != null }?.bytes ?: blob
+            return "top=unparsed paths_omitted=0\n" + ProtobufPayload.shape(wire, maxBytes - 32, guard)
+        }
         val out = StringBuilder("top=${type(parsed.value)}${bucket(parsed.value)}\n")
         var nodes = 0
         var omitted = false

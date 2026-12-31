@@ -851,6 +851,63 @@ class BlackBoxLoader {
     private val leaseContextClass = "L" + leaseContextName.replace('.', '/') + ";"
     private val leaseStringTargets = linkedSetOf("presence_surface", "host_lease", "operation_lease")
 
+    // 1.8.0: DEX-only evidence. Never enters reflection loading or guest dispatch.
+    private val presenceProbeClasses = linkedSetOf("LX/6fe;", "LX/6fg;", "LX/7Uv;")
+    private fun namedPresenceProbe(owner: String): Boolean {
+        val name = owner.substringAfterLast('/').lowercase()
+        return owner in presenceProbeClasses ||
+            (owner.startsWith("Lcom/facebook/aura/gateway/") &&
+                (name.contains("lease") || name.contains("surface")))
+    }
+    private class PresenceProbeClass {
+        val methods = LinkedHashMap<String, GatewayMethodDump>()
+        var dropped = 0L
+    }
+    private class PresenceProbeScan {
+        val classes = LinkedHashMap<String, PresenceProbeClass>()
+        var dropped = 0L
+    }
+    private fun recordPresenceProbe(scan: PresenceProbeScan, owner: String, entry: PresenceProbeClass) {
+        if (owner.startsWith("Ltop/niunaijun/") || scan.classes.containsKey(owner)) return
+        if (owner.length > 512 || (owner !in presenceProbeClasses &&
+                scan.classes.keys.count { it !in presenceProbeClasses } >= 12)) { scan.dropped++; return }
+        scan.classes[owner] = entry
+    }
+
+    private fun describePresenceProbe(scan: PresenceProbeScan, deadlineHit: Boolean): String {
+        val out = StringBuilder("method_dump presence_probe_v2 found=" + scan.classes.values.sumOf { it.methods.size } +
+            " classes=" + scan.classes.size + " classes_dropped=" + scan.dropped +
+            " deadline_hit=" + (if (deadlineHit) 1 else 0) + " read_only=1 values=0\n")
+        val dynamic = scan.classes.keys.filter { it !in presenceProbeClasses }.sorted()
+        var omitted = 0L
+        for (owner in presenceProbeClasses + dynamic) {
+            // Independent shares ensure late fixed targets survive dynamic class noise.
+            val budget = if (owner in presenceProbeClasses) 1200 else 2000 / maxOf(1, dynamic.size)
+            val entry = scan.classes[owner]
+            val header = "probe_class " + owner + " methods=" + (entry?.methods?.size ?: 0) +
+                " dropped=" + (entry?.dropped ?: 0) + "\n"
+            var bytes = header.toByteArray(Charsets.UTF_8).size
+            if (bytes > budget) { omitted++; continue }
+            out.append(header)
+            val shown = LinkedHashMap<String, GatewayMethodDump>()
+            for ((signature, dump) in entry?.methods.orEmpty()) {
+                val line = "probe_dump " + signature + " access=" + dump.access +
+                    " invokes_dropped=" + dump.invokesDropped + "\n"
+                val size = line.toByteArray(Charsets.UTF_8).size
+                if (bytes + size > budget / 2) { omitted += 1 + dump.invokes.size; continue }
+                out.append(line); bytes += size; shown[signature] = dump
+            }
+            // Every invoke names its full caller; no string constants or field values.
+            for (row in 0 until 40) for ((signature, dump) in shown) {
+                if (row >= dump.invokes.size) continue
+                val line = "  probe_invoke " + signature + " -> " + dump.invokes[row] + "\n"
+                val size = line.toByteArray(Charsets.UTF_8).size
+                if (bytes + size > budget) omitted++ else { out.append(line); bytes += size }
+            }
+        }
+        return out.append("presence_probe_v2 lines_omitted=").append(omitted).append('\n').toString()
+    }
+
     private fun isLeaseDumpMethod(name: String, params: List<String>): Boolean =
         name == "A00" && params.size == 3 && params[0] == leaseContextClass &&
             params[1].startsWith("L") && params[1].endsWith("/HatchScreen;") &&
@@ -892,6 +949,7 @@ class BlackBoxLoader {
     }
     // Separate from XrefCandidate: diagnostic callers must never enter tries.
     private class CallerXrefScan(leaseTargets: Set<String>) {
+        val presenceProbe = PresenceProbeScan()
         val leaseCallers = LeaseMethodRefs()
         val leaseStrings = leaseTargets.associateWith { LeaseMethodRefs() }
         val fieldReads = FieldReadScan()
@@ -1828,7 +1886,8 @@ class BlackBoxLoader {
                 .append(pOmitted).append("\n")
         }
         return Triple(sb.toString(),
-            describeFieldReads(callerXrefs.fieldReads, methodDeadlineHit) +
+            describePresenceProbe(callerXrefs.presenceProbe, methodDeadlineHit) +
+                describeFieldReads(callerXrefs.fieldReads, methodDeadlineHit) +
                 describeCallerXrefs(callerXrefs, methodDeadlineHit) +
                 ssb.toString() + xsb.toString() + psb.toString() +
                 describeGatewayMethods(methodDumps, methodDeadlineHit),
@@ -2294,6 +2353,10 @@ class BlackBoxLoader {
                     val dataOff = u32(base + 24).toInt()
                     val classDesc = typeAt(classIdx)
                     require(classDesc.startsWith("L"))
+                    val probeClass = PresenceProbeClass()
+                    val namedProbe = namedPresenceProbe(classDesc)
+                    val collectProbe = namedProbe || leaseTargetIdx.isNotEmpty()
+                    if (namedProbe) recordPresenceProbe(callerXrefs.presenceProbe, classDesc, probeClass)
                     val superIdx = u32(base + 8)
                     if (superIdx != 0xffffffffL) require(typeAt(superIdx).startsWith("L"))
                     require(typeList(u32(base + 12)).all { it.startsWith("L") })
@@ -2324,7 +2387,7 @@ class BlackBoxLoader {
                         typeAt(classIdx) == lifecycleStateClass
                     // Invoke callers must be found even without xref strings
                     // and outside the targeted dump classes.
-                    if (dataOff == 0 || (targetIdx.isEmpty() && leaseTargetIdx.isEmpty() && !dumpClass &&
+                    if (dataOff == 0 || (targetIdx.isEmpty() && leaseTargetIdx.isEmpty() && !dumpClass && !namedProbe &&
                             lifecycleConstructors.isEmpty() && engineA0ARefs.isEmpty() &&
                             stateConstructorRefs.isEmpty() && stateFieldRefs.isEmpty() &&
                             presenceMethodRefs.isEmpty() && leaseMethodRefs.isEmpty())) return@classEntry
@@ -2361,6 +2424,17 @@ class BlackBoxLoader {
                             }
                             readDexEntry(metadata, invalidMethods, methodIdx.toInt()) methodEntry@{
                                 validateMethod(methodIdx)
+                                val probeSignature = if (collectProbe) classDesc + "." + methodSignature(methodIdx) else null
+                                val probeInvokes = ArrayList<String>()
+                                var probeDropped = 0
+                                fun recordProbeMethod() {
+                                    if (probeSignature == null) return
+                                    if (probeClass.methods.containsKey(probeSignature)) return
+                                    if (probeSignature.length > 1024 || probeClass.methods.size >= 48) probeClass.dropped++
+                                    else probeClass.methods[probeSignature] = GatewayMethodDump(
+                                        access.toInt(), probeInvokes.toList(), emptyList(), probeDropped)
+                                }
+                                if (codeOff == 0L) recordProbeMethod()
                                 if (codeOff == 0L) return@methodEntry
                                 val dumpSignature = if (dumpClass)
                                     atDexStage(metadata, DexFailureStage.method_table) {
@@ -2450,6 +2524,11 @@ class BlackBoxLoader {
                                                 u16(rBase).toLong())
                                             val rName = stringAt(
                                                 u32(rBase + 4))
+                                            if (probeSignature != null) {
+                                                val invoke = rClass + "." + methodSignature(refIdx)
+                                                if (probeInvokes.size < 40 && invoke.length <= 1024) probeInvokes.add(invoke)
+                                                else probeDropped++
+                                            }
                                             // Detect the target even after the invoke-detail caps.
                                             if (refIdx in leaseMethodRefs) callsLeaseA00 = true
                                             if (refIdx in presenceMethodRefs) {
@@ -2534,6 +2613,9 @@ class BlackBoxLoader {
                                     }
                                     p += opcodeLen(op) * 2
                                 }
+                                recordProbeMethod()
+                                if (leaseStrings.any { it == "host_lease" || it == "operation_lease" })
+                                    recordPresenceProbe(callerXrefs.presenceProbe, classDesc, probeClass)
                                 if (dumpSignature != null && !methodDumps.containsKey(dumpSignature)) {
                                     methodDumps[dumpSignature] = GatewayMethodDump(
                                         access.toInt(), methodInvokes.toList(), methodStrings.toList(),

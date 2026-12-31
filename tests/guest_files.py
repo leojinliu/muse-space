@@ -137,7 +137,7 @@ object GuestFilesTests {
         check(Regex("entries=128").containsMatchIn(capped))
 
         // Export truncation reserves the complete inventory and protected presence section.
-        val presence = "Presence candidates (1.7.9 budgeted; fixture)\n" + "p".repeat(60000)
+        val presence = "Presence candidates (1.8.0 budgeted; fixture)\n" + "p".repeat(60000)
         val text = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence +
             "\nMuse source\n" + "界".repeat(40000)
         val fitted = fitReport(text, utf8Size(capped) + 2) + "\n\n" + capped
@@ -153,7 +153,7 @@ object GuestFilesTests {
         val absent = File(args[0], "absent")
         check(GuestFilesInventory.collect(absent, ::dir).contains("status=unavailable"))
         check(!absent.exists())
-        println("PASS 1.7.9 actual Kotlin guest inventory: metadata, profiles, privacy, caches, symlinks, budgets, ages, read-only and export retention")
+        println("PASS 1.8.0 actual Kotlin guest inventory: metadata, profiles, privacy, caches, symlinks, budgets, ages, read-only and export retention")
     }
 }
 '''.replace('    FITTER', fitter)

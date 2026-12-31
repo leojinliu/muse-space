@@ -159,6 +159,27 @@ def lease_dex_fixture(with_strings=True, strings_only=False):
     return build_dex(methods, [], literals, bodies)
 
 
+def presence_v2_fixture():
+    owners = ['Lcom/facebook/aura/gateway/connection/OperationLease;',
+              'Lcom/facebook/aura/gateway/surface/VisibleSurface;',
+              'Lcom/facebook/aura/OtherSurface;', 'LX/Dynamic;',
+              'LX/6fe;', 'LX/6fg;', 'LX/7Uv;', 'LX/6feLookalike;']
+    methods = [(owner, name, 'V', ()) for owner in owners for name in ('before', 'read', 'after', 'native')]
+    methods += [('Ljava/lang/String;', 'valueOf', 'Ljava/lang/String;', ('I',)),
+                ('Lkotlin/Helper;', 'call', 'V', ())]
+    literals = ['host_lease', 'operation_lease', 'prefix_host_lease', 'PRIVATE_PAYLOAD']
+    def bodies(invoke, const, ti):
+        bodies = {}
+        for owner_index, owner in enumerate(owners):
+            i = owner_index * 4
+            bodies[i] = invoke(32) + invoke(33, 0x77)
+            bodies[i + 1] = (const('host_lease') + const('operation_lease', True)
+                             if owner in ('LX/Dynamic;', 'LX/6fe;') else const('prefix_host_lease'))
+            bodies[i + 2] = invoke(32) * 45 + const('PRIVATE_PAYLOAD')
+        return bodies
+    return build_dex(methods, [], literals, bodies)
+
+
 def prepare(source, work):
     def section(start, end):
         return start + source.split(start, 1)[1].split(end, 1)[0]
@@ -251,7 +272,7 @@ def prepare(source, work):
                 LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), capped, metadata)
             check(capped.presenceCallers.size == 60 && capped.presenceDropped == 3L)
         }
-        for (path in args.drop(2)) {
+        for (path in args.drop(2).take(3)) {
             val dumps = LinkedHashMap<String, GatewayMethodDump>()
             val scan = CallerXrefScan(leaseStringTargets)
             val candidates = ArrayList<XrefCandidate>()
@@ -323,6 +344,43 @@ def prepare(source, work):
             for (key in dumps.keys.toList()) dumps[key] = noisy
             check(describeGatewayMethods(dumps, true).toByteArray(Charsets.UTF_8).size <= 9000)
         }
+        val v2 = CallerXrefScan(leaseStringTargets)
+        val v2bytes = java.io.File(args.last()).readBytes()
+        repeat(2) {
+            val metadata = DexSourceMetadata()
+            val result = parseDexBytes(v2bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), v2, metadata)
+            check(!result.second && metadata.skippedEntries == 0L)
+        }
+        val probes = v2.presenceProbe
+        check(probes.classes.keys == setOf("LX/6fe;", "LX/6fg;", "LX/7Uv;", "LX/Dynamic;",
+            "Lcom/facebook/aura/gateway/connection/OperationLease;",
+            "Lcom/facebook/aura/gateway/surface/VisibleSurface;"))
+        for ((owner, entry) in probes.classes) {
+            check(entry.methods.size == 4) // Includes methods preceding a string ref and native signatures.
+            check(entry.methods.getValue(owner + ".before()V").invokes == listOf(
+                "Ljava/lang/String;.valueOf(I)Ljava/lang/String;", "Lkotlin/Helper;.call()V"))
+            check(entry.methods.getValue(owner + ".after()V").invokes.size == 40)
+            check(entry.methods.getValue(owner + ".after()V").invokesDropped == 5)
+            check(entry.methods.values.all { it.strings.isEmpty() })
+        }
+        val v2report = describePresenceProbe(probes, false)
+        check(v2report.startsWith("method_dump presence_probe_v2 found=24"))
+        check(v2report.toByteArray(Charsets.UTF_8).size <= 6000)
+        check(v2report.contains("probe_dump LX/6fe;.before()V"))
+        check(v2report.contains("probe_invoke LX/6fe;.before()V -> Ljava/lang/String;.valueOf(I)Ljava/lang/String;"))
+        check(!v2report.contains("PRIVATE") && !v2report.contains("prefix_host_lease"))
+        val noisyProbe = PresenceProbeScan()
+        repeat(30) { recordPresenceProbe(noisyProbe, "LX/Noise$it;", PresenceProbeClass()) }
+        check(noisyProbe.classes.size == 12 && noisyProbe.dropped == 18L)
+        for (owner in presenceProbeClasses) recordPresenceProbe(noisyProbe, owner, probes.classes.getValue(owner))
+        val bounded = describePresenceProbe(noisyProbe, true)
+        check(bounded.toByteArray(Charsets.UTF_8).size <= 6000 && bounded.contains("deadline_hit=1"))
+        for (owner in presenceProbeClasses) check(bounded.contains("probe_class " + owner))
+        val expired = CallerXrefScan(leaseStringTargets)
+        check(parseDexBytes(v2bytes, LinkedHashMap(), 0L, LinkedHashSet(), LongArray(3),
+            ArrayList(), LinkedHashMap(), expired, DexSourceMetadata()).second)
+        check(describePresenceProbe(expired.presenceProbe, true).contains("found=0"))
         // Loading metadata must not initialize a guest. This fixture's static
         // initializer and methods throw if any probe accidentally invokes them.
         val description = describeXrefClasses(PresenceEntryTests::class.java.classLoader, emptyList(), null, 20000)
@@ -340,7 +398,7 @@ def prepare(source, work):
         val missing = describeGatewayMethods(emptyMap(), true)
         check(missing.contains("method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1"))
         check(missing.startsWith("method_dump lease_entry_v1 targets=1 found=0 deadline_hit=1"))
-        println("PASS 1.7.9 actual Kotlin lease/entry dumps, all string refs, exact/late callers, field reads, caps, compact metadata and no initialization")
+        println("PASS 1.8.0 actual Kotlin lease/entry dumps, all string refs, exact/late callers, field reads, caps, compact metadata and no initialization")
     }
 '''
     test = work / 'PresenceEntryTests.kt'
@@ -372,4 +430,7 @@ class `5sf` {
         path = work / name
         path.write_bytes(lease_dex_fixture(with_strings, strings_only))
         dexes.append(path)
+    probe = work / 'presence-v2.dex'
+    probe.write_bytes(presence_v2_fixture())
+    dexes.append(probe)
     return [test, guest], dexes

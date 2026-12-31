@@ -213,6 +213,18 @@ object OfflineDatabaseTests {
         check(JsonShapeProbe.shape(java.util.Base64.getEncoder().encode(encoded)).let {
             it.contains("top=object") && it.contains("path=$.text") && !it.contains("PRIVATE") })
         check(runCatching { JsonShapeProbe.shape(payload) { throw android.os.OperationCanceledException() } }.isFailure)
+        val wire = byteArrayOf(10, 13) + "PRIVATE_PROTO".toByteArray() + byteArrayOf(16, 42)
+        val jsonRows = DB.shapeRows
+        DB.shapeRows = listOf(listOf(3L, wire.size.toLong(), 3L, wire))
+        val wireReport = collect(); bounded(wireReport)
+        check(wireReport.contains("proto_shape_v1 values=0 parsed=1"))
+        check(wireReport.contains("field=1 wire=2 len=1_16") && wireReport.contains("field=2 wire=0 len=1_16"))
+        check(!wireReport.contains("PRIVATE_PROTO") && !wireReport.contains("value=42"))
+        val wrappedWire = java.io.ByteArrayOutputStream().also { output ->
+            java.util.zip.GZIPOutputStream(output).use { it.write(wire) }
+        }.toByteArray()
+        check(JsonShapeProbe.shape(wrappedWire).contains("proto_shape_v1 values=0 parsed=1"))
+        DB.shapeRows = jsonRows
         DB.shapeFailure = true
         val missingJson = collect(); bounded(missingJson)
         check(missingJson.contains("json_shape_v1 profile=p1 status=sqlite") && missingJson.contains("table=messages"))
@@ -275,7 +287,7 @@ object OfflineDatabaseTests {
         check(capped.lines().count { it.contains("samples=3") } == 16)
 
         // Preserve presence, inventory, DB probe and identity even at all byte caps.
-        val presence = "Presence candidates (1.7.9 budgeted; fixture)\n" + "p".repeat(60000)
+        val presence = "Presence candidates (1.8.0 budgeted; fixture)\n" + "p".repeat(60000)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence +
             "\nMuse source\n" + "界".repeat(40000)
         val inventory = "guest_files_v1\n" + "g".repeat(15985)
@@ -295,7 +307,7 @@ object OfflineDatabaseTests {
         check(OfflineDatabaseProbe.report().contains("status=busy"))
         DB.slowOpen = false
         Thread.sleep(650)
-        println("PASS 1.7.9 production Kotlin offline DB: privacy, buckets, caps, cancellation, errors, paths and export retention")
+        println("PASS 1.8.0 production Kotlin offline DB: privacy, buckets, caps, cancellation, errors, paths and export retention")
     }
 }
 '''.replace('    FITTER', fitter),
@@ -308,7 +320,7 @@ object OfflineDatabaseTests {
     subprocess.run(['java', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                     '-no-stdlib', '-no-reflect', '-classpath', os.pathsep.join([stdlib, annotations, gson]),
                     '-d', str(work / 'offline-classes'), str(main / 'OfflineDatabaseProbe.kt'),
-                    str(main / 'JsonShapeProbe.kt'), str(main / 'MessagePayload.kt'),
+                    str(main / 'JsonShapeProbe.kt'), str(main / 'MessagePayload.kt'), str(main / 'ProtobufPayload.kt'),
                     str(environment), *files], check=True, timeout=60)
     subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'offline-classes'), stdlib, gson]),
                     'top.niunaijun.blackboxa.view.main.OfflineDatabaseTests', str(work)],

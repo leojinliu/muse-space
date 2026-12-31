@@ -123,6 +123,7 @@ class SQLiteDatabase : java.io.Closeable {
     companion object {
         const val OPEN_READONLY = 1; const val NO_LOCALIZED_COLLATORS = 16
         var snapshot: List<Long?> = listOf(10L, 100L, 0L, 0L, 0L, 0L, 0L, null)
+        var session: Any? = null; var sessionError = false; var sessionSql = ""; var sessionBound = listOf<String>()
         var payload: Any? = null; var present = true; var previewError = false
         var previewReads = 0; var previewBound = listOf<String>(); var previewSql = ""
         var error: Exception? = null
@@ -144,6 +145,13 @@ class SQLiteDatabase : java.io.Closeable {
     val isReadOnly get() = readonly
     var queryOnly = false
     fun rawQuery(query: String, args: Array<String>?): Cursor {
+        if (query.contains("SELECT CASE WHEN typeof(session_id)")) {
+            check(queryOnly && args != null && args.size == 1)
+            sessionSql = query; sessionBound = args.toList()
+            if (sessionError) error("PRIVATE_SESSION_ERROR")
+            queries++
+            return Cursor(listOf(session), present)
+        }
         if (query.contains("SELECT CASE WHEN typeof(json)")) {
             check(queryOnly && args != null && args.size == 1)
             previewReads++; previewBound = args.toList(); previewSql = query
@@ -224,12 +232,12 @@ object OfflinePollTests {
         fun monitor() = Poll.Monitor(prefs, counts, { p, baseline ->
             if (readThrows) error("PRIVATE_DB_ERROR")
             if (baseline != null) check(prefs.getLong("profile.${p.id}.rowid", -1) == baseline.rowid)
-            Poll.Sample(Poll.Baseline(row, timestamp), roles, preview)
+            Poll.Sample(Poll.Baseline(row, timestamp), roles, preview, "PRIVATE_SESSION")
         }, {
             if (foregroundThrows) error("PRIVATE_TRACKER")
             foreground
-        }, { p, text ->
-            check(text == preview)
+        }, { p, sample ->
+            check(sample.preview == preview && sample.sessionId == "PRIVATE_SESSION")
             // Baseline is durable before any outward action.
             check(prefs.getLong("profile.${p.id}.rowid", -1) == row)
             if (postThrows) error("PRIVATE_NOTIFICATION")
@@ -276,7 +284,7 @@ object OfflinePollTests {
         val report = counts.report()
         for (part in listOf("offline_poll_v1", "ok=", "fail=2", "notify=6", "reset=2",
                 "baseline=2", "foreground=1", "debounce=3", "blocked=1", "notify_fail=1",
-                "preview_ok=6", "preview_fallback=2",
+                "preview_ok=6", "preview_fallback=2", "tap_target=profile_only",
                 "user=1", "human=1", "system=1", "unknown=")) check(report.contains(part)) { report }
         check(!report.contains("PRIVATE") && !report.contains("412") && !report.contains("987"))
         check(Poll.title("  My remark ", "Name") == "My remark")
@@ -288,7 +296,7 @@ object OfflinePollTests {
         }
         val poll = counts.report()
         check(poll.length <= 768 && !poll.contains("=-"))
-        val heading = "Presence candidates (1.7.9 budgeted; fixture)\n"
+        val heading = "Presence candidates (1.8.0 budgeted; fixture)\n"
         val presence = heading + "p".repeat(61024 - heading.length)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence + "\nMuse source\n" + "界".repeat(40000)
         val inventory = "g".repeat(16000); val offline = "d".repeat(15000)
@@ -310,9 +318,19 @@ object OfflinePollTests {
         check(DB.previewReads == 0)
         DB.snapshot = listOf(11L, 101L, 0L, 0L, 0L, 1L, 0L, 11L)
         DB.payload = """{"body":"**PRIVATE_PREVIEW**"}""".toByteArray()
+        DB.session = "PRIVATE_SESSION".toByteArray()
         val fresh = Poll.read(db, Poll.Baseline(10, 100))
         check(fresh.preview == "PRIVATEPREVIEW" && DB.previewBound == listOf("11"))
+        check(fresh.sessionId == "PRIVATE_SESSION" && DB.sessionBound == listOf("11"))
         File(args[0], "preview-sql.txt").writeText(DB.previewSql)
+        File(args[0], "session-sql.txt").writeText(DB.sessionSql)
+        for (invalid in listOf(null, byteArrayOf(0xff.toByte()), "bad\nvalue".toByteArray(), ByteArray(513))) {
+            DB.session = invalid
+            check(Poll.read(db, Poll.Baseline(10, 100)).let { it.sessionId == null && it.preview == fresh.preview })
+        }
+        DB.sessionError = true
+        check(Poll.read(db, Poll.Baseline(10, 100)).preview == fresh.preview)
+        DB.sessionError = false
         for (bad in listOf(null, byteArrayOf(0xc3.toByte(), 0x28), "{broken".toByteArray(),
                 ByteArray(MessagePreview.MAX_BYTES + 1))) {
             DB.payload = bad
@@ -356,28 +374,34 @@ object OfflinePollTests {
         val host = Context()
         Poll.start(host); check(BlackBoxCore.discovered == 0) // Guest/server process guard.
         // Exercise the real notification adapter without starting another scheduler.
-        val method = Poll.javaClass.getDeclaredMethod("post", Context::class.java, Poll.Profile::class.java, String::class.java)
+        val method = Poll.javaClass.getDeclaredMethod("post", Context::class.java, Poll.Profile::class.java, String::class.java, String::class.java)
         method.isAccessible = true
         AppManager.mRemarkSharedPreferences.strings["Remark412"] = "Remark"
-        check(method.invoke(Poll, host, p1, null) == true)
+        check(method.invoke(Poll, host, p1, null, "SESSION_ONE") == true)
         check(host.manager.posts.single().let { it.first == "musespace-offline:412" &&
             it.second.title == "Remark" && it.second.text == "New message" && it.second.channel == "host" })
         val firstTap = host.manager.posts.single().second.contentIntent!!
         check(host.manager.posts.single().second.autoCancel)
-        check(method.invoke(Poll, host, p2, "A new reply") == true)
+        check(method.invoke(Poll, host, p2, "A new reply", "SESSION_TWO") == true)
         val second = host.manager.posts.last().second
         check(second.text == "A new reply" && second.autoCancel)
         val secondTap = second.contentIntent!!
         check(firstTap !== secondTap)
         for ((tap, profile) in listOf(firstTap to p1, secondTap to p2)) {
             check(tap.intent.cls == ShortcutActivity::class.java && tap.intent.action == Intent.ACTION_MAIN)
-            check(tap.intent.extras == mapOf("pkg" to "com.facebook.aura", "userId" to profile.id))
+            check(tap.intent.extras == mapOf("pkg" to "com.facebook.aura", "userId" to profile.id,
+                "session_id" to if (profile.id == p1.id) "SESSION_ONE" else "SESSION_TWO"))
         }
-        check(method.invoke(Poll, host, p1, "Replacement") == true)
+        check(method.invoke(Poll, host, p1, "Replacement", "SESSION_REPLACED") == true)
         check(host.manager.posts.last().second.contentIntent === firstTap && secondTap.intent.extras["userId"] == p2.id)
-        host.manager.enabled = false; check(method.invoke(Poll, host, p1, null) == false)
+        check(firstTap.intent.extras["session_id"] == "SESSION_REPLACED")
+        check(secondTap.intent.extras["session_id"] == "SESSION_TWO")
+        check(method.invoke(Poll, host, p1, "No session", null) == true)
+        check("session_id" !in firstTap.intent.extras)
+        check(!Poll.report().contains("SESSION") && Poll.report().contains("tap_target=profile_only"))
+        host.manager.enabled = false; check(method.invoke(Poll, host, p1, null, "SESSION_ONE") == false)
         host.manager.enabled = true; host.manager.channel.importance = 0
-        check(method.invoke(Poll, host, p1, null) == false)
+        check(method.invoke(Poll, host, p1, null, "SESSION_ONE") == false)
         testPreviews()
         BlackBoxCore.isMainProcess = true
         Poll.start(host); Poll.start(host)
@@ -385,7 +409,7 @@ object OfflinePollTests {
         while (BlackBoxCore.discovered == 0 && System.nanoTime() < until) Thread.sleep(1)
         check(BlackBoxCore.discovered == 1)
         check(Thread.getAllStackTraces().keys.count { it.name == "musespace-offline-poll" } == 1)
-        println("PASS 1.7.9 production host poller: baseline/restart, roles, debounce, foreground, failures, paths, previews, profile taps and export retention")
+        println("PASS 1.8.0 production host poller: baseline/restart, roles, debounce, foreground, failures, paths, previews, profile taps and export retention")
     }
 
     private fun testPreviews() {
@@ -408,17 +432,53 @@ object OfflinePollTests {
             json.toByteArray()) == "Encoded 你好 👋 reply")
         check(MessagePreview.extract(java.util.Base64.getUrlEncoder().withoutPadding()
             .encode(json.toByteArray())) == "Encoded 你好 👋 reply")
-        check(preview("not json") == "not json")
-        check(preview("Hello world") == "Hello world") // Also syntactically base64 without padding.
+        check(preview("not json") == null)
+        check(preview("Hello world") == null) // Arbitrary printable bytes are no longer preview candidates.
         for (encoding in listOf(Charsets.UTF_16, Charsets.UTF_16LE, Charsets.UTF_16BE))
-            check(MessagePreview.extract("Raw Unicode 你好 reply".toByteArray(encoding)) == "Raw Unicode 你好 reply")
-        val wire = byteArrayOf(10, 7) + "tiny id".toByteArray() + byteArrayOf(0, 18, 31) +
-            "Longer printable 你好 reply".toByteArray() + byteArrayOf(0xff.toByte(), 0, 8)
+            check(MessagePreview.extract("Raw Unicode 你好 reply".toByteArray(encoding)) == null)
+        fun varint(value: Int): ByteArray {
+            var n = value
+            val out = java.io.ByteArrayOutputStream()
+            while (n >= 128) { out.write((n and 127) or 128); n = n ushr 7 }
+            out.write(n); return out.toByteArray()
+        }
+        fun field(number: Int, bytes: ByteArray) = varint((number shl 3) or 2) + varint(bytes.size) + bytes
+        fun text(number: Int, value: String) = field(number, value.toByteArray())
+        val longer = "Longer printable 你好 reply"
+        val wire = text(1, "@z") + text(2, "550e8400-e29b-41d4-a716-446655440000") +
+            field(3, text(4, "https://example.test/" + "private".repeat(30)) + text(5, longer)) +
+            text(6, "short text") + byteArrayOf(8, 127, 17) + ByteArray(8) + byteArrayOf(29) + ByteArray(4)
         for (bytes in listOf(wire, gzip(wire), zlib(wire), base64(wire)))
-            check(MessagePreview.extract(bytes) == "Longer printable 你好 reply")
-        check(MessagePreview.extract(byteArrayOf(0, 1) + "只有中文".toByteArray() + byteArrayOf(0)) == "只有中文")
-        check(MessagePreview.extract(byteArrayOf(0, 1) + "opaque_identifier".toByteArray()) == null)
-        check(MessagePreview.extract(byteArrayOf(0) + "word ".repeat(100).toByteArray())?.length == 120)
+            check(MessagePreview.extract(bytes) == longer)
+        check(MessagePreview.extract(text(1, "只有中文")) == "只有中文")
+        check(MessagePreview.extract(text(1, "好的")) == "好的")
+        check(MessagePreview.extract(text(1, "word ".repeat(100)))?.length == 120)
+        check(MessagePreview.extract(text(1, "界".repeat(119) + "😀more")) == "界".repeat(119))
+        check(MessagePreview.extract(field(1, byteArrayOf(0xff.toByte())) + text(2, longer)) == longer)
+        for (metadata in listOf("@z", "opaque_identifier", "12345678901234", "mailto:abc@example.test",
+                "https://example.test/a", "www.example.test/private", "<https://example.test/a>",
+                "https://example.test/a https://example.test/b", "token-123_456", "ab-cd-ef", "\u0000Human text\u0000"))
+            check(MessagePreview.extract(text(1, metadata)) == null) { metadata }
+        for (bad in listOf(wire + byteArrayOf(0), wire.copyOf(wire.size - 1), byteArrayOf(0x12, 100, 65),
+                byteArrayOf(10, 1, 0xff.toByte()), byteArrayOf(0), ByteArray(11) { 0x80.toByte() },
+                byteArrayOf(10) + ByteArray(10) { 0xff.toByte() }, byteArrayOf(15),
+                byteArrayOf(0, 1) + "只有中文".toByteArray(), byteArrayOf(0) + "word ".repeat(100).toByteArray()))
+            check(MessagePreview.extract(bad) == null)
+        var nested = text(20, "Deep message with human text")
+        repeat(5) { nested = field(18, nested) }
+        check(MessagePreview.extract(nested) == "Deep message with human text")
+        check(MessagePreview.extract(field(18, nested)) == null)
+        val sameShape = text(1, "PRIVATE_ONE") + byteArrayOf(16, 42)
+        val changedValues = text(1, "PRIVATE_TWO") + byteArrayOf(16, 90)
+        check(ProtobufPayload.shape(sameShape, 1000, {}) == ProtobufPayload.shape(changedValues, 1000, {}))
+        val shape = ProtobufPayload.shape(wire, 1000, {})
+        check(shape.contains("proto_shape_v1 values=0 parsed=1") && shape.contains("field=3 wire=2"))
+        check(!shape.contains("printable") && !shape.contains("example") && !shape.contains("8400"))
+        val many = (1..3000).fold(java.io.ByteArrayOutputStream()) { out, _ -> out.apply { write(text(1, "Human text")) } }.toByteArray()
+        check(ProtobufPayload.parse(many).limited && MessagePreview.extract(many) == null)
+        val capped = ProtobufPayload.shape(wire, 160, {})
+        check(capped.length <= 160 && capped.contains("fields_omitted=1"))
+        check(runCatching { ProtobufPayload.shape(wire, 1000) { error("cancel") } }.isFailure)
         for (bytes in listOf(gzip(ByteArray(MessagePreview.MAX_BYTES + 1) { 65 }),
                 zlib(ByteArray(MessagePreview.MAX_BYTES + 1) { 65 }), byteArrayOf(0x1f, 0x8b.toByte(), 0)))
             check(MessagePreview.extract(bytes) == null)
@@ -456,7 +516,7 @@ object OfflinePollTests {
     subprocess.run(['java', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                     '-no-stdlib', '-no-reflect', '-classpath', os.pathsep.join([stdlib, annotations, gson]),
                     '-d', str(work / 'classes'), str(main / 'OfflineMessagePoller.kt'),
-                    str(main / 'MessagePreview.kt'), str(main / 'MessagePayload.kt'), str(main.parent.parent / 'util/AppShortcutIntent.kt'),
+                    str(main / 'MessagePreview.kt'), str(main / 'MessagePayload.kt'), str(main / 'ProtobufPayload.kt'), str(main.parent.parent / 'util/AppShortcutIntent.kt'),
                     str(environment), *files], check=True, timeout=60)
     subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'classes'), stdlib, gson]),
                     'top.niunaijun.blackboxa.view.main.OfflinePollTests', str(work)], check=True, timeout=15)
@@ -468,17 +528,18 @@ def replay_sql(work):
     writer = sqlite3.connect(path)
     writer.execute('PRAGMA journal_mode=WAL')
     writer.execute('PRAGMA wal_autocheckpoint=0')
-    writer.execute('CREATE TABLE offline_messages(timestamp INTEGER, role, content, json, title, snippet)')
-    writer.execute("INSERT INTO offline_messages VALUES (100, 'assistant', 'PRIVATE', 'PRIVATE', 'PRIVATE', 'PRIVATE')")
+    writer.execute('CREATE TABLE offline_messages(timestamp INTEGER, role, content, json, title, snippet, session_id)')
+    writer.execute("INSERT INTO offline_messages VALUES (100, 'assistant', 'PRIVATE', 'PRIVATE', 'PRIVATE', 'PRIVATE', 'PRIVATE_SESSION')")
     writer.commit()
     query = (work / 'sql.txt').read_text()
     preview_query = (work / 'preview-sql.txt').read_text()
+    session_query = (work / 'session-sql.txt').read_text()
     reader = sqlite3.connect(path.as_uri() + '?mode=ro&immutable=0', uri=True, timeout=0)
     reader.execute('PRAGMA query_only=ON')
     reads = set()
     def authorizer(action, table, column, *rest):
         if action == sqlite3.SQLITE_READ and table == 'offline_messages':
-            assert column in ('ROWID', 'timestamp', 'role', 'json'), column
+            assert column in ('ROWID', 'timestamp', 'role', 'json', 'session_id'), column
             reads.add(column)
         return sqlite3.SQLITE_OK
     reader.set_authorizer(authorizer)
@@ -487,8 +548,8 @@ def replay_sql(work):
     assert poll(2**63 - 1, 2**63 - 1) == (1, 100, 0, 0, 0, 0, 0, None)
     roles = ['USER', 'Human', 'sYsTeM', 'assistant', 'ASSISTANT', 'tool', '', None, 123, b'user']
     for role in roles:
-        writer.execute('INSERT INTO offline_messages VALUES (?, ?, ?, ?, ?, ?)',
-                       (90, role, 'PRIVATE', 'PRIVATE', 'PRIVATE', 'PRIVATE'))
+        writer.execute('INSERT INTO offline_messages VALUES (?, ?, ?, ?, ?, ?, ?)',
+                       (90, role, 'PRIVATE', 'PRIVATE', 'PRIVATE', 'PRIVATE', 'PRIVATE_SESSION'))
     writer.commit()
     snapshots = {p: p.read_bytes() for p in (path, Path(str(path) + '-wal'))}
     assert poll(1, 100) == (11, 100, 1, 1, 1, 2, 5, 11) # New rowids with backdated times, unknown roles.
@@ -523,6 +584,14 @@ def replay_sql(work):
     writer.commit()
     assert reader.execute(preview_query, (str(sample[7]),)).fetchone() == (b'{"text":"plain text JSON"}',)
     assert poll(12, 101)[7] == 13
+    assert reader.execute(session_query, (str(sample[7]),)).fetchone() == (b'PRIVATE_SESSION',)
+    for value, expected in [(None, None), ('s' * 512, b's' * 512), ('s' * 513, None), (123, b'123'),
+                            (b'raw', None), ('界' * 171, None), ('', None)]:
+        writer.execute('UPDATE offline_messages SET session_id=? WHERE rowid=11', (value,))
+        writer.commit()
+        snapshots = {p: p.read_bytes() for p in (path, Path(str(path) + '-wal'))}
+        assert reader.execute(session_query, ('11',)).fetchone() == (expected,)
+        assert all(p.read_bytes() == data for p, data in snapshots.items())
     # Missing JSON columns fail only the optional lookup; numeric polling still works.
     missing = sqlite3.connect(':memory:')
     missing.execute('CREATE TABLE offline_messages(timestamp INTEGER, role)')
@@ -531,6 +600,11 @@ def replay_sql(work):
     try:
         missing.execute(preview_query, ('1',))
         raise AssertionError('missing json should fail the optional lookup')
+    except sqlite3.OperationalError:
+        pass
+    try:
+        missing.execute(session_query, ('1',))
+        raise AssertionError('missing session_id should fail only the optional lookup')
     except sqlite3.OperationalError:
         pass
     missing.close()

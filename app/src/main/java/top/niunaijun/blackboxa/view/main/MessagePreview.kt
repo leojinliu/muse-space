@@ -26,10 +26,16 @@ internal object MessagePreview {
                 parsed = true
                 findText(root.value)?.let { return it }
             }
-            // A valid JSON document without message fields must not expose metadata.
+            // Valid JSON without message fields never exposes metadata. Binary previews
+            // use validated wire boundaries; malformed envelopes are not printable runs.
             if (parsed) null else {
-                printable(variants.filterNot { it.envelope })
-                    ?: printable(variants.filter { it.envelope && !it.compressed })
+                var longest: String? = null
+                for (variant in variants.filterNot { it.compressed }) {
+                    val wire = ProtobufPayload.parse(variant.bytes)
+                    val text = ProtobufPayload.longestText(variant.bytes, wire)
+                    if (text != null && text.length > (longest?.length ?: 0)) longest = text
+                }
+                longest?.let(::clean)
             }
         } catch (_: Exception) { null }
           catch (_: LinkageError) { null }
@@ -60,45 +66,6 @@ internal object MessagePreview {
             return null
         }
         return find(root, 0)
-    }
-
-    private fun printable(variants: List<MessagePayload.Variant>): String? {
-        var longest: String? = null
-        for (variant in variants) {
-            // Replacement characters delimit malformed UTF-8; wire tags/control bytes
-            // delimit protobuf-ish strings. No field IDs or protocol reconstruction.
-            val bytes = variant.bytes
-            val texts = MessagePayload.texts(bytes, scanning = true) + String(bytes, Charsets.UTF_8)
-            for (text in texts.distinct()) {
-                var start = 0
-                var index = 0
-                var qualified = false
-                fun finish(end: Int) {
-                    val run = text.substring(start, end).trim()
-                    if (qualified && run.any { it.isLetterOrDigit() } && run.length > (longest?.length ?: 0))
-                        longest = run
-                    qualified = false
-                }
-                while (index < text.length) {
-                    val point = text.codePointAt(index)
-                    val size = Character.charCount(point)
-                    val type = Character.getType(point)
-                    if (point == 0xfffd || type == Character.CONTROL.toInt() || type == Character.FORMAT.toInt() ||
-                            type == Character.SURROGATE.toInt() || type == Character.PRIVATE_USE.toInt() ||
-                            type == Character.UNASSIGNED.toInt() || type == Character.LINE_SEPARATOR.toInt() ||
-                            type == Character.PARAGRAPH_SEPARATOR.toInt()) {
-                        finish(index)
-                        start = index + size
-                    } else if (point == 32 || point in 0x3400..0x9fff || point in 0xf900..0xfaff ||
-                            point in 0x20000..0x323af || point in 0x3040..0x30ff || point in 0xac00..0xd7af) {
-                        qualified = true
-                    }
-                    index += size
-                }
-                finish(text.length)
-            }
-        }
-        return longest?.let(::clean)
     }
 
     private fun clean(text: String): String? {

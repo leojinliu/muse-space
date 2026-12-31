@@ -1860,6 +1860,25 @@ public final class NotificationChecks {
         return report != null && PRESENCE_SCAN_EVIDENCE.matcher(report).find();
     }
 
+    private static boolean presenceProbeHasEvidence(String report) {
+        return report != null && java.util.regex.Pattern.compile(
+                "(?m)^method_dump presence_probe_v2 found=0*[1-9][0-9]*(?=[ \\t\\r\\n]|$)")
+                .matcher(report).find();
+    }
+
+    private static boolean preservesPresenceProbe(String existing, String next) {
+        if (!presenceProbeHasEvidence(existing)) return true;
+        if (!presenceProbeHasEvidence(next)) return false;
+        // Partial/deadline/budget scans must not erase signatures or invoke evidence.
+        java.util.Set<String> nextLines = new java.util.HashSet<>(
+                java.util.Arrays.asList(next.split("\\r?\\n")));
+        for (String line : existing.split("\\r?\\n")) {
+            if ((line.startsWith("probe_dump ") || line.startsWith("  probe_invoke "))
+                    && !nextLines.contains(line)) return false;
+        }
+        return true;
+    }
+
     private static String capPresenceReport(String text, String marker) {
         if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8)
                 .length <= PRESENCE_CANDIDATE_MAX_BYTES) return text;
@@ -1916,6 +1935,7 @@ public final class NotificationChecks {
                         // header/entry counts alone never constitute DEX evidence.
                         if (existing != null && presenceScanHasEvidence(existing)) {
                             if (!presenceScanHasEvidence(text)) return;
+                            if (!preservesPresenceProbe(existing, text)) return;
                             // 1.7.0: unrelated method evidence must not erase
                             // field readers after an empty/failed/deadline scan.
                             if (fieldReadsHaveEvidence(existing) && !fieldReadsHaveEvidence(text)) return;
@@ -1974,6 +1994,8 @@ public final class NotificationChecks {
                             boolean leaseEntryUpgrade =
                                     text.contains("method_dump lease_entry_v1")
                                     && !existing.contains("method_dump lease_entry_v1");
+                            boolean presenceProbeUpgrade =
+                                    presenceProbeHasEvidence(text) && !presenceProbeHasEvidence(existing);
                             // 1.7.1: compact, filtered readers replace the v1 report;
                             // positive readers also replace an earlier zero-hit probe.
                             boolean fieldReadsUpgrade =
@@ -2005,6 +2027,7 @@ public final class NotificationChecks {
                                     || lifecycleDumpUpgrade
                                     || presenceEntryUpgrade
                                     || leaseEntryUpgrade
+                                    || presenceProbeUpgrade
                                     || fieldReadsUpgrade;
                             // A complete string scan is not
                             // replaced by a deadline-truncated
@@ -2024,6 +2047,7 @@ public final class NotificationChecks {
                                     && !lifecycleDumpUpgrade
                                     && !presenceEntryUpgrade
                                     && !leaseEntryUpgrade
+                                    && !presenceProbeUpgrade
                                     && !fieldReadsUpgrade
                                     && existing.contains("xref_scan")
                                     && text.contains("string_scan")
@@ -3031,7 +3055,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.7.9 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.8.0 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);

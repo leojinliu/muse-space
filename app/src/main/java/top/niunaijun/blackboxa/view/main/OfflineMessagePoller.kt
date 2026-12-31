@@ -50,7 +50,7 @@ internal object OfflineMessagePoller {
                         diagnostics, { profile, baseline ->
                             read(databaseFile(BEnvironment.getVirtualRoot(),
                                 BEnvironment.getDataDir("com.facebook.aura", profile.id)), baseline)
-                        }, ::foreground, { profile, preview -> post(host, profile, preview) }).also { monitor = it }
+                        }, ::foreground, { profile, sample -> post(host, profile, sample.preview, sample.sessionId) }).also { monitor = it }
                     for (user in BlackBoxCore.get().users.distinctBy { it.id }) {
                         if (user.id >= 0) current.poll(Profile(user.id, user.name))
                     }
@@ -80,7 +80,7 @@ internal object OfflineMessagePoller {
         remark?.trim()?.takeIf { it.isNotEmpty() }
             ?: name?.trim()?.takeIf { it.isNotEmpty() } ?: "MuseSpace"
 
-    private fun post(host: Context, profile: Profile, preview: String?): Boolean {
+    private fun post(host: Context, profile: Profile, preview: String?, sessionId: String?): Boolean {
         val manager = host.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
         if (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled()) return false
         val builder = if (Build.VERSION.SDK_INT >= 26) {
@@ -92,7 +92,11 @@ internal object OfflineMessagePoller {
         } else Notification.Builder(host).setPriority(Notification.PRIORITY_HIGH)
         val label = title(AppManager.mRemarkSharedPreferences.getString("Remark${profile.id}", null), profile.name)
         val open = PendingIntent.getActivity(host, profile.id,
-            AppShortcutIntent.create(host, "com.facebook.aura", profile.id),
+            AppShortcutIntent.create(host, "com.facebook.aura", profile.id).apply {
+                // No established guest session route exists in the shortcut/intent code.
+                // Carry the bounded session ID as host metadata without guessing guest extras.
+                sessionId?.let { putExtra("session_id", it) }
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = builder
             .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -109,7 +113,8 @@ internal object OfflineMessagePoller {
 
     internal data class Profile(val id: Int, val name: String? = null)
     internal data class Baseline(val rowid: Long, val timestamp: Long)
-    internal data class Sample(val baseline: Baseline, val roles: LongArray, val preview: String? = null) {
+    internal data class Sample(val baseline: Baseline, val roles: LongArray, val preview: String? = null,
+        val sessionId: String? = null) {
         val candidates: Long get() = roles[3] + roles[4]
     }
 
@@ -124,7 +129,7 @@ internal object OfflineMessagePoller {
             counts[key] = old + minOf(maxOf(0L, amount), Long.MAX_VALUE - old)
         }
         @Synchronized fun report(): String =
-            "offline_poll_v1 process_lifetime=1 interval_s=15 debounce_s=60 read_only=1\n" +
+            "offline_poll_v1 process_lifetime=1 interval_s=15 debounce_s=60 read_only=1 tap_target=profile_only\n" +
                 "poll " + counts.entries.take(12).joinToString(" ") { "${it.key}=${it.value}" } +
                 "\nroles_new " + counts.entries.drop(12).joinToString(" ") { "${it.key}=${it.value}" } + "\n"
     }
@@ -134,7 +139,7 @@ internal object OfflineMessagePoller {
     internal class Monitor(private val prefs: SharedPreferences, private val counters: Counters,
             private val read: (Profile, Baseline?) -> Sample,
             private val foreground: (Profile) -> Boolean,
-            private val post: (Profile, String?) -> Boolean,
+            private val post: (Profile, Sample) -> Boolean,
             private val wall: () -> Long = System::currentTimeMillis,
             private val elapsed: () -> Long = SystemClock::elapsedRealtime) {
         private val lastElapsed = mutableMapOf<Int, Long>()
@@ -182,7 +187,7 @@ internal object OfflineMessagePoller {
             if (cooling) { counters.add("debounce"); return }
             counters.add(if (sample.preview != null) "preview_ok" else "preview_fallback")
             try {
-                if (!post(profile, sample.preview)) { counters.add("blocked"); return }
+                if (!post(profile, sample)) { counters.add("blocked"); return }
                 lastElapsed[profile.id] = tick
                 counters.add("notify") // Accepted by NotificationManager; not proof of delivery.
                 if (!prefs.edit().putLong(key + "notify_ms", now).commit()) counters.add("notify_fail")
@@ -279,6 +284,27 @@ internal object OfflineMessagePoller {
         FROM offline_messages WHERE rowid = CAST(? AS INTEGER) LIMIT 1
     """.trimIndent()
 
+    // Session IDs are transient tap metadata, never persisted or exported. A separate
+    // optional query preserves previews on old schemas without a session_id column.
+    internal val SESSION_SQL = """
+        SELECT CASE WHEN typeof(session_id) IN ('text','integer')
+            AND length(CAST(session_id AS BLOB)) BETWEEN 1 AND 512
+            THEN CAST(session_id AS BLOB) END
+        FROM offline_messages WHERE rowid = CAST(? AS INTEGER) LIMIT 1
+    """.trimIndent()
+
+    private fun readSession(db: SQLiteDatabase, rowid: Long): String? = try {
+        db.rawQuery(SESSION_SQL, arrayOf(rowid.toString())).use { cursor ->
+            if (!cursor.moveToFirst() || cursor.isNull(0)) null else {
+                val bytes = cursor.getBlob(0)
+                if (bytes.size !in 1..512) null else Charsets.UTF_8.newDecoder()
+                    .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+                    .takeIf { it.isNotBlank() && it.none { char -> char.isISOControl() } }
+            }
+        }
+    } catch (_: Exception) { null }
+      catch (_: LinkageError) { null }
+
     private fun readPreview(db: SQLiteDatabase, rowid: Long): String? = try {
         db.rawQuery(PREVIEW_SQL, arrayOf(rowid.toString())).use { cursor ->
             if (!cursor.moveToFirst() || cursor.isNull(0)) null else MessagePreview.extract(cursor.getBlob(0))
@@ -307,6 +333,7 @@ internal object OfflineMessagePoller {
             }
             // Seeding/resetting a baseline stays silent and never reads historical content.
             if (previous != null && sample.baseline.rowid >= previous.rowid && sample.candidates > 0L)
-                sample.copy(preview = newest?.let { readPreview(db, it) }) else sample
+                sample.copy(preview = newest?.let { readPreview(db, it) },
+                    sessionId = newest?.let { readSession(db, it) }) else sample
         }
 }
