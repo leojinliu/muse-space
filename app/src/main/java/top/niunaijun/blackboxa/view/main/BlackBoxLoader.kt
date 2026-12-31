@@ -349,8 +349,12 @@ class BlackBoxLoader {
             val methodDumps = LinkedHashMap<String, GatewayMethodDump>()
             val (methodSection, stringSection, strongClasses) =
                 scanDexMethods(sources, xrefCandidates, methodDumps)
+            // 1.7.1: reserve every compact reader row before class descriptions.
+            val describeBudget = minOf(20000, maxOf(128, 59000 -
+                methodSection.toByteArray(Charsets.UTF_8).size -
+                stringSection.toByteArray(Charsets.UTF_8).size))
             val describeSection = describeXrefClasses(
-                loader, xrefCandidates, methodDumps[stateClinitTarget])
+                loader, xrefCandidates, methodDumps[stateClinitTarget], describeBudget)
             NotificationChecks.recordPresenceCandidates(
                 presenceCandidateReport(
                     if (initialReason == 0) "cnf" else "loaded",
@@ -750,8 +754,8 @@ class BlackBoxLoader {
             text.toByteArray(Charsets.UTF_8).size
         var reserve = 900 + utf8(methodSection)
         for (entry in entries) reserve += utf8(entry.name) + 1
-        // 1.7.0: eight section caps total 59k within the shared 60k guard.
-        // method/string/package/fields=4k each, xref=6k, dump=9k, caller=8k, describe=20k.
+        // 1.7.1: compact readers have no row/byte cutoff. Class descriptions
+        // use the remaining scan-section budget, within the shared 60k guard.
         // Keep at most 14k of legacy reflection details; reserve names first.
         val detailBudget = maxOf(0, minOf(14000,
             NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES - reserve))
@@ -876,7 +880,7 @@ class BlackBoxLoader {
         var stateDropped = 0L
     }
 
-    // 1.7.0: diagnostic field readers only, shared across DEX sources. Retain
+    // 1.7.1: diagnostic field readers only, shared across DEX sources. Retain
     // at most 60 distinct method signatures per field; later gateway readers
     // can evict lower-priority readers even after a cap is reached. Dropped
     // counts are sightings (including evictions), not unique-reader counts.
@@ -897,32 +901,50 @@ class BlackBoxLoader {
         }
     }
 
+    private fun isBoilerplateFieldReader(owner: String, name: String): Boolean {
+        if (owner == engineDumpClass) return name == "<init>"
+        if (owner != lifecycleStateClass) return false
+        return name in setOf("<init>", "equals", "hashCode", "toString", "copy", "copy\$default") ||
+            Regex("component[1-9][0-9]*").matches(name)
+    }
+
+    private fun shortFieldType(descriptor: String): String {
+        val type = descriptor.dropWhile { it == '[' }
+        return type.removePrefix("L").removeSuffix(";").substringAfterLast('/') +
+            "[]".repeat(descriptor.length - type.length)
+    }
+
+    private fun shortFieldReader(signature: String): String {
+        val owner = signature.substringBefore(";.") + ";"
+        val method = signature.substringAfter(";.")
+        val params = method.substringAfter('(').substringBefore(')')
+        val shortParams = Regex("\\[*([VZBSCIJFD]|L[^;]+;)").findAll(params)
+            .joinToString(",") { shortFieldType(it.value) }
+        return shortFieldType(owner) + "." + method.substringBefore('(') +
+            "(" + shortParams + "):" + shortFieldType(method.substringAfter(')'))
+    }
+
     private fun describeFieldReads(scan: FieldReadScan, deadlineHit: Boolean): String {
-        val sb = StringBuilder("field_reads_6yp_v1 hits=")
+        val sb = StringBuilder("field_reads_6yp_v2 hits=")
             .append(scan.readers.sumOf { it.size }).append(" dropped=").append(scan.dropped.sum())
             .append(" deadline_hit=").append(if (deadlineHit) 1 else 0).append("\n")
             .append("field_reads owner=").append(lifecycleStateClass)
             .append(" type=Z opcode=iget-boolean cap_per_field=60 dropped=sightings\n")
-        for (field in 0..7) sb.append("field A0").append(field)
-            .append(" readers=").append(scan.readers[field].size)
-            .append(" dropped=").append(scan.dropped[field]).append("\n")
-        var bytes = sb.toString().toByteArray(Charsets.UTF_8).size
-        var omitted = 0
-        // Connection package, then the rest of gateway, then other readers.
-        // Round-robin fields within each tier so a noisy A00 cannot take all rows.
-        for (priority in 2 downTo 0) {
-            val ordered = scan.readers.map { entries ->
-                entries.filterValues { it == priority }.keys.sorted()
-            }
-            for (row in 0 until 60) for (field in 0..7) {
-                if (row >= ordered[field].size) continue
-                val line = "  read A0" + field + " " + ordered[field][row] + "\n"
-                val lb = line.toByteArray(Charsets.UTF_8).size
-                if (bytes + lb > 4000 - 128) { omitted++; continue }
-                sb.append(line); bytes += lb
+        // Group by field, then connection/gateway/other readers. Keep the full
+        // descriptor as the identity so abbreviated overloads never dedupe.
+        for (field in 0..7) {
+            val entries = scan.readers[field]
+            sb.append("field A0").append(field)
+                .append(" readers=").append(entries.size)
+                .append(" dropped=").append(scan.dropped[field]).append("\n")
+            for (priority in 2 downTo 0) {
+                for (signature in entries.filterValues { it == priority }.keys.sorted()) {
+                    sb.append("  read A0").append(field).append(' ')
+                        .append(shortFieldReader(signature)).append('\n')
+                }
             }
         }
-        sb.append("field_reads reader_lines_omitted=").append(omitted).append("\n")
+        sb.append("field_reads reader_lines_omitted=0\n")
         return sb.toString()
     }
 
@@ -1084,7 +1106,8 @@ class BlackBoxLoader {
     private fun describeXrefClasses(
         loader: ClassLoader,
         xrefCandidates: List<XrefCandidate>,
-        stateClinit: GatewayMethodDump?
+        stateClinit: GatewayMethodDump?,
+        byteBudget: Int
     ): String {
         // 1.6.5: brief dispatch/state helpers before older clues. Rebalance
         // four older helpers to 625 each so explicit shares still total 19.75k.
@@ -1128,7 +1151,7 @@ class BlackBoxLoader {
         fun addLine(line: String): Boolean {
             val lb = line.toByteArray(Charsets.UTF_8).size
             // Reserve footer space globally and for each class.
-            if (bytes + lb > 20000 - 128 ||
+            if (bytes + lb > byteBudget - 128 ||
                 classBytes + lb > classBudget - 128) {
                 omitted++; classOmitted++; return false
             }
@@ -1224,7 +1247,7 @@ class BlackBoxLoader {
             if (classOmitted > 0) {
                 val line = "  class lines omitted=" + classOmitted + "\n"
                 val lb = line.toByteArray(Charsets.UTF_8).size
-                if (bytes + lb <= 20000 - 64) {
+                if (bytes + lb <= byteBudget - 64) {
                     sb.append(line)
                     bytes += lb
                 }
@@ -2364,14 +2387,17 @@ class BlackBoxLoader {
                                         methodInvokesDropped)
                                 }
                                 if (fieldsRead != 0 && !classDesc.startsWith("Ltop/niunaijun/")) {
-                                    val signature = classDesc + "." + methodSignature(methodIdx)
-                                    val priority = when {
-                                        classDesc.startsWith("Lcom/facebook/aura/gateway/connection/") -> 2
-                                        classDesc.startsWith("Lcom/facebook/aura/gateway/") -> 1
-                                        else -> 0
-                                    }
-                                    for (field in 0..7) if (fieldsRead and (1 shl field) != 0) {
-                                        callerXrefs.fieldReads.record(field, signature, priority)
+                                    val method = methodSignature(methodIdx)
+                                    if (!isBoilerplateFieldReader(classDesc, method.substringBefore('('))) {
+                                        val signature = classDesc + "." + method
+                                        val priority = when {
+                                            classDesc.startsWith("Lcom/facebook/aura/gateway/connection/") -> 2
+                                            classDesc.startsWith("Lcom/facebook/aura/gateway/") -> 1
+                                            else -> 0
+                                        }
+                                        for (field in 0..7) if (fieldsRead and (1 shl field) != 0) {
+                                            callerXrefs.fieldReads.record(field, signature, priority)
+                                        }
                                     }
                                 }
                                 if (callsStateConstructor) {

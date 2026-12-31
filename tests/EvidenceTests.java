@@ -65,11 +65,11 @@ public final class EvidenceTests {
         // A new positive dump count is sufficient even without other evidence.
         String dispatchEvidence = nextEmpty + lifecycleDump.replace("found=0", "found=1");
         assertCandidateRetention(old164, dispatchEvidence, dispatchEvidence);
-        // 1.7.0: the new marker alone is not evidence, and even successful
+        // 1.7.1: the new marker alone is not evidence, and even successful
         // unrelated scans cannot erase previously recorded field readers.
-        String fieldEmpty = "field_reads_6yp_v1 hits=0 dropped=0 deadline_hit=1\n";
+        String fieldEmpty = "field_reads_6yp_v2 hits=0 dropped=0 deadline_hit=1\n";
         String fieldEvidence = fieldEmpty.replace("hits=0", "hits=1")
-                + "field A00 readers=1 dropped=0\n  read A00 LX/Reader;.read(Z)V\n";
+                + "field A00 readers=1 dropped=0\n  read A00 Reader.read(Z):V\n";
         String old169 = old164 + lifecycleDump.replace("found=0", "found=4");
         assertCandidateRetention(old169, nextEmpty + fieldEmpty, old169);
         assertCandidateRetention(old169, nextEmpty + fieldEvidence, nextEmpty + fieldEvidence);
@@ -78,6 +78,14 @@ public final class EvidenceTests {
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);
         assertCandidateRetention(old169 + fieldEmpty, nextEmpty + fieldEvidence, nextEmpty + fieldEvidence);
+        // 1.7.1: v1 field hits remain evidence, but compact v2 readers upgrade
+        // even complete/higher-candidate v1 reports. Empty v2 cannot erase them.
+        String legacyFields = storedFields.replace("field_reads_6yp_v2", "field_reads_6yp_v1");
+        assertCandidateRetention(legacyFields, nextEmpty + fieldEvidence, nextEmpty + fieldEvidence);
+        assertCandidateRetention(legacyFields, nextEmpty + fieldEmpty, legacyFields);
+        assertCandidateRetention(legacyFields, old169 + fieldEmpty, legacyFields);
+        assertCandidateRetention(legacyFields, old169, legacyFields);
+        assertCandidateRetention(storedFields, legacyFields, storedFields);
         // 1.6.2: useful metadata replaces an empty stored scan, including
         // complete/high-candidate ones. Entry counts are never DEX evidence.
         assertCandidateRetention("", withMetadata, withMetadata);
@@ -95,6 +103,7 @@ public final class EvidenceTests {
                 "caller_xref state_6yp_constructor_v1 hits=1 dropped=0 deadline_hit=1\n",
                 "method_dump gateway_entry_v1 targets=9 found=1 deadline_hit=1\n",
                 "method_dump lifecycle_dispatch_v1 targets=4 found=1 deadline_hit=1\n",
+                "field_reads_6yp_v2 hits=0001 dropped=0 deadline_hit=1\n",
                 "field_reads_6yp_v1 hits=0001 dropped=0 deadline_hit=1\n",
                 "method_scan sources=0001/2\r\n",
                 "method_scan dex_parsed=99999999999999999999"}) {
@@ -126,9 +135,12 @@ public final class EvidenceTests {
                 "method_scan sources=-1/2 dex_parsed=-1\ncaller_xref hits=-1\nmethod_dump found=-1\n",
                 "method_scan sources=1x/2 dex_parsed=1x\ncaller_xref hits=1x\nmethod_dump found=1x\n",
                 "method_scan sources=1.5/2 dex_parsed=1.5\ncaller_xref hits=1.5\nmethod_dump found=1.5\n",
+                "field_reads_6yp_v2 hits=0 dropped=99\nfield A00 readers=99\n",
+                "field_reads_6yp_v2 hits=-1\nfield_reads_6yp_v2 hits=1x\nfield_reads_6yp_v2 hits=1.5\n",
+                "  field_reads_6yp_v2 hits=1\nfield_reads reader_lines_omitted=99\n",
                 "field_reads_6yp_v1 hits=0 dropped=99\nfield A00 readers=99\n",
                 "field_reads_6yp_v1 hits=-1\nfield_reads_6yp_v1 hits=1x\nfield_reads_6yp_v1 hits=1.5\n",
-                "  field_reads_6yp_v1 hits=1\nfield_reads reader_lines_omitted=99\n",
+                "field_reads_6yp_v3 hits=1\n",
                 "  method_scan sources=1/2\nmethod Example caller_xref hits=1\n  const-string method_dump found=1\n"}) {
             String stored = empty + noEvidence;
             assertCandidateRetention(stored, nextEmpty, nextEmpty);
@@ -138,7 +150,7 @@ public final class EvidenceTests {
                 "presence-candidates-v1").toPath());
         System.out.println("PASS 1.6.1 scan evidence retention, empty refresh and marker upgrade guards");
         System.out.println("PASS 1.6.2 metadata refresh without displacing scan evidence");
-        System.out.println("PASS 1.7.0 field-reader evidence survives empty/unrelated scans and upgrades zero-hit reports");
+        System.out.println("PASS 1.7.1 field-reader evidence survives empty/unrelated scans and upgrades zero-hit reports");
     }
     static void candidateRetention() throws Exception {
         var context = BlackBoxCore.getContext();
@@ -239,12 +251,13 @@ public final class EvidenceTests {
             assertCandidateRetention(complete, partial + callerMarker + "0\n"
                     + engineMarker + "0\n" + stateMarker + "0\n" + lifecycleDump + "1\n", complete);
         }
-        String fieldMarker = "field_reads_6yp_v1 hits=8 dropped=0 deadline_hit=";
+        String fieldMarker = "field_reads_6yp_v2 hits=8 dropped=0 deadline_hit=";
         for (int oldCount : new int[]{6, 24}) {
             for (boolean deadline : new boolean[]{false, true}) {
                 String old = candidateReport(oldCount, true, false, true)
                         + callerMarker + "0\n" + engineMarker + "0\n" + stateMarker + "0\n"
-                        + lifecycleDump + "0\n";
+                        + lifecycleDump + "0\nfield_reads_6yp_v1 hits=52 dropped=0 deadline_hit=0\n"
+                        + "field_reads reader_lines_omitted=42\n";
                 String next = candidateReport(6, false, deadline, true)
                         + callerMarker + "0\n" + engineMarker + "0\n" + stateMarker + "0\n"
                         + lifecycleDump + "1\n" + fieldMarker + (deadline ? 1 : 0) + "\n";
@@ -289,7 +302,7 @@ public final class EvidenceTests {
         assert exported.contains("candidate report truncated for export");
         assert exported.contains("complete=0");
         java.nio.file.Files.delete(file);
-        System.out.println("PASS 1.5.8/1.5.9/1.6.0/1.6.4/1.6.5/1.7.0 candidate retention upgrades and UTF-8 storage/export budgets");
+        System.out.println("PASS 1.5.8/1.5.9/1.6.0/1.6.4/1.6.5/1.7.1 candidate retention upgrades and UTF-8 storage/export budgets");
     }
     static void lifecycleState() throws Exception {
         var context = BlackBoxCore.getContext();
@@ -390,7 +403,7 @@ public final class EvidenceTests {
         assert largest.endsWith(dispatchFailures + String.join("/", java.util.Collections.nCopies(6,
                 Long.toString(Long.MAX_VALUE))) + "\n");
         assert java.util.Arrays.equals(stored, java.nio.file.Files.readAllBytes(file));
-        String heading = "Presence candidates (1.7.0 budgeted; metadata/filtered string constants, one deduped copy):\n";
+        String heading = "Presence candidates (1.7.1 budgeted; metadata/filtered string constants, one deduped copy):\n";
         assert (heading + largest).getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 1024;
         // A partial file is unknown, never a fabricated all-false state; next write recovers.
         java.nio.file.Files.write(file, java.util.Arrays.copyOf(stored, 84));
