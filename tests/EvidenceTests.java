@@ -34,6 +34,7 @@ public final class EvidenceTests {
         String engine = "caller_xref engine_a0a_v1 hits=0 dropped=0 deadline_hit=0\n";
         String caller = "caller_xref lifecycle_constructors_v1 hits=0 dropped=0 deadline_hit=0\n";
         String state = "caller_xref state_6yp_constructor_v1 hits=0 dropped=0 deadline_hit=0\n";
+        String lifecycleDump = "method_dump lifecycle_dispatch_v1 targets=4 found=0 deadline_hit=1\n";
         String empty = candidateReport(120, true, false, true)
                 .replace("sources=1/1", "sources=0/2 dex_parsed=0 methods=0 errors=2")
                 .replace("found=7", "found=0") + engine + caller + state;
@@ -56,6 +57,14 @@ public final class EvidenceTests {
         String old163 = old + engine.replace("hits=0", "hits=1");
         assertCandidateRetention(old163, empty, old163);
         assertCandidateRetention(old163, nextEmpty, old163);
+        // 1.6.5's new method-dump marker alone cannot replace 1.6.4 evidence.
+        String old164 = old163 + state.replace("hits=0", "hits=1");
+        assertCandidateRetention(old164, nextEmpty + lifecycleDump, old164);
+        assertCandidateRetention(old164, withMetadata + lifecycleDump, old164);
+        assertCandidateRetention(empty, nextEmpty + lifecycleDump, nextEmpty + lifecycleDump);
+        // A new positive dump count is sufficient even without other evidence.
+        String dispatchEvidence = nextEmpty + lifecycleDump.replace("found=0", "found=1");
+        assertCandidateRetention(old164, dispatchEvidence, dispatchEvidence);
         // 1.6.2: useful metadata replaces an empty stored scan, including
         // complete/high-candidate ones. Entry counts are never DEX evidence.
         assertCandidateRetention("", withMetadata, withMetadata);
@@ -72,6 +81,7 @@ public final class EvidenceTests {
                 "caller_xref engine_a0a_v1 hits=12 dropped=0 deadline_hit=1\n",
                 "caller_xref state_6yp_constructor_v1 hits=1 dropped=0 deadline_hit=1\n",
                 "method_dump gateway_entry_v1 targets=9 found=1 deadline_hit=1\n",
+                "method_dump lifecycle_dispatch_v1 targets=4 found=1 deadline_hit=1\n",
                 "method_scan sources=0001/2\r\n",
                 "method_scan dex_parsed=99999999999999999999"}) {
             String stored = "scan=fixture candidates=0 complete=0 budgeted=1\n" + evidence;
@@ -191,6 +201,26 @@ public final class EvidenceTests {
             assertCandidateRetention(complete, partial + callerMarker + "0\n"
                     + engineMarker + "0\n" + stateMarker + "1\n", complete);
         }
+        // 1.6.5 independently supersedes 1.6.4 even when all legacy markers
+        // and complete/high-count scans are already present. Same-marker
+        // refreshes must still respect normal count/completeness guards.
+        String lifecycleDump = "method_dump lifecycle_dispatch_v1 targets=4 found=4 deadline_hit=";
+        for (int oldCount : new int[]{6, 24}) {
+            for (boolean deadline : new boolean[]{false, true}) {
+                String old = candidateReport(oldCount, true, false, true)
+                        + callerMarker + "0\n" + engineMarker + "0\n" + stateMarker + "0\n";
+                String next = candidateReport(6, false, deadline, true)
+                        + callerMarker + "0\n" + engineMarker + "0\n" + stateMarker + "0\n"
+                        + lifecycleDump + (deadline ? 1 : 0) + "\n";
+                assertCandidateRetention(old, next, next);
+            }
+        }
+        complete += lifecycleDump + "0\n";
+        for (String partial : new String[]{candidateReport(6, false, true, true),
+                candidateReport(6, true, false, true), candidateReport(24, false, false, true)}) {
+            assertCandidateRetention(complete, partial + callerMarker + "0\n"
+                    + engineMarker + "0\n" + stateMarker + "0\n" + lifecycleDump + "1\n", complete);
+        }
         var utf8 = java.nio.charset.StandardCharsets.UTF_8;
         String tail = "class X.4ue final_candidate_tail\n";
         int room = NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES
@@ -222,7 +252,7 @@ public final class EvidenceTests {
         assert exported.contains("candidate report truncated for export");
         assert exported.contains("complete=0");
         java.nio.file.Files.delete(file);
-        System.out.println("PASS 1.5.8/1.5.9/1.6.0/1.6.4 candidate retention upgrades and UTF-8 storage/export budgets");
+        System.out.println("PASS 1.5.8/1.5.9/1.6.0/1.6.4/1.6.5 candidate retention upgrades and UTF-8 storage/export budgets");
     }
     static void run() throws Exception {
         candidateRetention();

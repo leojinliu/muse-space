@@ -708,7 +708,12 @@ class BlackBoxLoader {
     // this exact class, and retain the full descriptor/access of each overload.
     private val engineDumpClass =
         "Lcom/facebook/aura/gateway/connection/ConnectionEngine;"
-    private val engineDumpNames = linkedSetOf("A02", "A09")
+    private val engineDumpNames = linkedSetOf("A06", "A02", "A09")
+    // 1.6.5: discover full descriptors from DEX, never invoke these entries.
+    private val managerDumpClass =
+        "Lcom/facebook/aura/gateway/service/HatchGatewayServiceManager;"
+    private val gatewayEngineTarget = gatewayDumpClass + "." +
+        gatewayDumpSignatures.keys.single { it.startsWith("A02(") }
     // 1.6.0: established by the LifecycleChanged constructor callers in 1.5.9.
     // Match the exact descriptor for both the body and reverse invoke xrefs.
     private val engineA0ASignature = "A0A()V"
@@ -809,24 +814,46 @@ class BlackBoxLoader {
     private fun describeGatewayMethods(
         dumps: Map<String, GatewayMethodDump>, deadlineHit: Boolean
     ): String {
-        val sb = StringBuilder("method_dump gateway_entry_v1 class=")
-            .append(gatewayDumpClass)
-            .append(" targets=").append(1 + gatewayDumpSignatures.size + engineDumpNames.size)
+        fun namedSignatures(clazz: String, name: String): List<String> {
+            val prefix = clazz + "." + name + "("
+            val matches = dumps.keys.filter { it.startsWith(prefix) }.sorted()
+            return if (matches.isEmpty()) listOf(prefix + "*)") else matches
+        }
+        // Current entry chain first. Overloads share their selector's budget;
+        // a noisy A06 cannot spend A03/A02/manager bytes. Older dumps follow.
+        val priorityBudgets = LinkedHashMap<String, Int>()
+        fun prioritize(clazz: String, name: String, budget: Int) {
+            val matches = namedSignatures(clazz, name)
+            for (signature in matches) priorityBudgets[signature] = budget / matches.size
+        }
+        prioritize(engineDumpClass, "A06", 2400)
+        prioritize(gatewayDumpClass, "A03", 1800)
+        priorityBudgets[gatewayEngineTarget] = 900
+        prioritize(managerDumpClass, "A00", 1400)
+        val sb = StringBuilder("method_dump lifecycle_dispatch_v1 targets=4 found=")
+            .append(priorityBudgets.keys.count { dumps.containsKey(it) })
+            .append(" deadline_hit=").append(if (deadlineHit) 1 else 0).append("\n")
+            .append("method_dump gateway_entry_v1 class=").append(gatewayDumpClass)
+            .append(" targets=").append(3 + gatewayDumpSignatures.size + engineDumpNames.size)
             .append(" found=").append(dumps.keys.count { it != stateClinitTarget })
             .append(" deadline_hit=").append(if (deadlineHit) 1 else 0)
             .append("\n")
         var bytes = sb.toString().toByteArray(Charsets.UTF_8).size
-        val signatures = mutableListOf(engineA0ATarget)
-        signatures.addAll(gatewayDumpSignatures.keys)
-        for (name in engineDumpNames) {
-            val prefix = engineDumpClass + "." + name + "("
-            val matches = dumps.keys.filter { it.startsWith(prefix) }.sorted()
-            if (matches.isEmpty()) signatures.add(prefix + "*)")
-            else signatures.addAll(matches)
+        val signatures = priorityBudgets.keys.toMutableList()
+        signatures.add(engineA0ATarget)
+        for (signature in gatewayDumpSignatures.keys) {
+            val target = gatewayDumpClass + "." + signature
+            if (target !in signatures) signatures.add(target)
         }
-        // Reserve 3k for A0A; share the remaining bytes among older targets.
-        // Interleave strings/invokes so both survive a method's byte cap.
-        val perMethod = (9000 - bytes - 128 - 3000) / (signatures.size - 1)
+        for (name in engineDumpNames) {
+            for (target in namedSignatures(engineDumpClass, name)) {
+                if (target !in signatures) signatures.add(target)
+            }
+        }
+        // The same 9k section includes both markers, all headers and tails.
+        // Invoke descriptors lead filtered literals for the current targets.
+        val perMethod = maxOf(0, (9000 - bytes - 128 - priorityBudgets.values.sum()) /
+            maxOf(1, signatures.size - priorityBudgets.size))
         var omitted = 0
         for (signature in signatures) {
             val dump = dumps[signature]
@@ -838,7 +865,7 @@ class BlackBoxLoader {
             sb.append(header)
             bytes += headerBytes
             var methodBytes = headerBytes
-            val methodBudget = if (signature == engineA0ATarget) 3000 else perMethod
+            val methodBudget = priorityBudgets[signature] ?: perMethod
             var methodOmitted = 0
             if (dump == null) continue
             fun addLine(line: String) {
@@ -851,7 +878,10 @@ class BlackBoxLoader {
                 methodBytes += lb
                 bytes += lb
             }
-            for (index in 0 until maxOf(dump.strings.size, dump.invokes.size)) {
+            if (signature in priorityBudgets) {
+                for (invoke in dump.invokes) addLine("  invoke " + invoke + "\n")
+                for (value in dump.strings) addLine("  const-string " + value + "\n")
+            } else for (index in 0 until maxOf(dump.strings.size, dump.invokes.size)) {
                 if (index < dump.strings.size)
                     addLine("  const-string " + dump.strings[index] + "\n")
                 if (index < dump.invokes.size)
@@ -879,13 +909,16 @@ class BlackBoxLoader {
         xrefCandidates: List<XrefCandidate>,
         stateClinit: GatewayMethodDump?
     ): String {
-        // 1.6.4: manager/state first; brief helper metadata before older clues.
-        // 2.5k + 4k + .75k + 1k + five 1.5k + four 1k = 19.75k, within 20k.
+        // 1.6.5: brief dispatch/state helpers before older clues. Rebalance
+        // four older helpers to 625 each so explicit shares still total 19.75k.
+        // 2.5k + 4k + three .75k + 1k + five 1.5k + four .625k, within 20k.
         val names = linkedSetOf(
             "com.facebook.aura.gateway.service.HatchGatewayServiceManager",
             "X.6yp",
             "X.1bO",
             "X.7Sj",
+            "X.6Z7",
+            "X.Ami",
             "com.facebook.aura.gateway.connection.ConnectionEvent\$LifecycleChanged",
             "com.facebook.aura.gateway.connection.ConnectionEvent\$PauseRequested",
             "com.facebook.aura.gateway.connection.ConnectionEvent\$PauseDetected",
@@ -932,9 +965,9 @@ class BlackBoxLoader {
             classBudget = when (name) {
                 "com.facebook.aura.gateway.service.HatchGatewayServiceManager" -> 2500
                 "X.6yp" -> 4000
-                "X.1bO" -> 750
+                "X.1bO", "X.6Z7", "X.Ami" -> 750
                 "X.7Sj" -> 1000
-                "X.701", "X.6zu", "X.6z2", "X.4ue" -> 1000
+                "X.701", "X.6zu", "X.6z2", "X.4ue" -> 625
                 else -> 1500
             }
             classOmitted = 0
@@ -1874,6 +1907,15 @@ class BlackBoxLoader {
                         methodSignature(methodIdx) == engineA0ASignature)
                         clazz + "." + methodSignature(methodIdx) else null
                 }
+                if (clazz == managerDumpClass) {
+                    return (clazz + "." + methodSignature(methodIdx)).takeIf {
+                        stringAt(u32(base + 4)) == "A00"
+                    }
+                }
+                if (clazz == gatewayDumpClass && stringAt(u32(base + 4)) == "A03") {
+                    // Static state factory; keep every discovered descriptor.
+                    return (clazz + "." + methodSignature(methodIdx)).takeIf { (access and 8L) != 0L }
+                }
                 if (clazz == lifecycleStateClass) {
                     return stateClinitTarget.takeIf {
                         methodSignature(methodIdx) == "<clinit>()V" && (access and 8L) != 0L
@@ -1882,7 +1924,7 @@ class BlackBoxLoader {
                 if (clazz != gatewayDumpClass) return null
                 val signature = methodSignature(methodIdx)
                 val expectedStatic = gatewayDumpSignatures[signature] ?: return null
-                return signature.takeIf { expectedStatic == ((access and 8L) != 0L) }
+                return (clazz + "." + signature).takeIf { expectedStatic == ((access and 8L) != 0L) }
             }
             var ci = 0L
             while (ci < classDefsSize) {
@@ -1921,6 +1963,7 @@ class BlackBoxLoader {
                     }
                     val dumpClass = typeAt(classIdx) == gatewayDumpClass ||
                         typeAt(classIdx) == engineDumpClass ||
+                        typeAt(classIdx) == managerDumpClass ||
                         typeAt(classIdx) == lifecycleStateClass
                     // Invoke callers must be found even without xref strings
                     // and outside the targeted dump classes.
@@ -2056,8 +2099,10 @@ class BlackBoxLoader {
                                                     else callerInvokesDropped++
                                                 }
                                                 if (methodInvokes.size < 60) {
-                                                    methodInvokes.add(
-                                                        rClass + "." + rName)
+                                                    // Full descriptors for targeted dumps; legacy xrefs
+                                                    // keep their existing class/name-only detail.
+                                                    methodInvokes.add(rClass + "." +
+                                                        if (dumpSignature != null) methodSignature(refIdx) else rName)
                                                 } else if (!methodInvokes
                                                         .contains(
                                                             "invoke_truncated")) {

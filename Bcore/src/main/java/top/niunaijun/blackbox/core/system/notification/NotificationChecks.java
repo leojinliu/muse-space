@@ -1814,6 +1814,11 @@ public final class NotificationChecks {
                             boolean stateCallerUpgrade =
                                     text.contains("caller_xref state_6yp_constructor_v1")
                                     && !existing.contains("caller_xref state_6yp_constructor_v1");
+                            // 1.6.5: dispatch/state-factory/entry-chain method bodies
+                            // upgrade 1.6.4 after the shared positive-evidence guard.
+                            boolean lifecycleDumpUpgrade =
+                                    text.contains("method_dump lifecycle_dispatch_v1")
+                                    && !existing.contains("method_dump lifecycle_dispatch_v1");
                             // A report carrying method-scan
                             // results replaces one without,
                             // whatever the class counts: the
@@ -1835,7 +1840,8 @@ public final class NotificationChecks {
                                     || methodDumpUpgrade
                                     || callerXrefUpgrade
                                     || engineCallerUpgrade
-                                    || stateCallerUpgrade;
+                                    || stateCallerUpgrade
+                                    || lifecycleDumpUpgrade;
                             // A complete string scan is not
                             // replaced by a deadline-truncated
                             // one; a complete new scan replaces
@@ -1851,6 +1857,7 @@ public final class NotificationChecks {
                                     && !callerXrefUpgrade
                                     && !engineCallerUpgrade
                                     && !stateCallerUpgrade
+                                    && !lifecycleDumpUpgrade
                                     && existing.contains("xref_scan")
                                     && text.contains("string_scan")
                                     && (!text.contains("class_describe")
@@ -2857,7 +2864,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.6.4 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.6.5 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + presenceCandidatesForSummary(ctx);
         java.util.function.IntFunction<Integer> n =
