@@ -815,7 +815,7 @@ class BlackBoxLoader {
     )
 
     // Producers reserve the first 58k for ordered evidence, before legacy class details.
-    // Whole lines only: flow evidence leads, with presence reserved before legacy dumps.
+    // Whole lines only: source evidence leads, then flow and presence before legacy dumps.
     private fun budgetPresenceSection(text: String): String {
         if (text.toByteArray(Charsets.UTF_8).size <= 58000) return text
         val out = StringBuilder()
@@ -1280,6 +1280,61 @@ class BlackBoxLoader {
         }
     }
 
+    // 1.9.1: exact source DEX metadata only; no values or guest execution.
+    private class NotificationSourceClass(val source: Boolean) {
+        val rows = ProbeRows(if (source) listOf("field", "constructor", "method", "invoke", "caller")
+            else listOf("caller"), 256)
+        private val targets = linkedSetOf<String>()
+        private val callers = linkedSetOf<String>()
+        var observed = false
+        var fields = 0L
+        var constructors = 0L
+        var methods = 0L
+        var invokes = 0L
+        var callSites = 0L
+        fun method(signature: String, name: String, access: Long, code: Boolean) {
+            val lane = if (name == "<init>") { constructors++; "constructor" } else { methods++; "method" }
+            rows.add(lane, "notif_source_signature $signature access=$access code=${if (code) 1 else 0} kind=$lane")
+        }
+        fun call(caller: String, target: String, pc: Int, opcode: Int) {
+            invokes++
+            val priority = if (target.length <= 1024 && target !in targets && targets.size < 256) {
+                targets.add(target); 2
+            } else 1
+            rows.add("invoke", "notif_source_invoke caller=$caller pc=$pc opcode=$opcode target=$target", priority)
+        }
+        fun caller(caller: String, target: String, access: Long, pc: Int, opcode: Int) {
+            callSites++
+            val identity = "$caller->$target"
+            if (identity in callers) return
+            if (identity.length <= 2048 && callers.size < 256) callers.add(identity)
+            rows.add("caller", "notif_source_caller caller=$caller access=$access pc=$pc opcode=$opcode target=$target")
+        }
+    }
+
+    private class NotificationSourceScan {
+        companion object {
+            val sources = linkedSetOf("LX/2Ax;", "LX/2BF;")
+            val models = linkedSetOf("LX/4sB;", "LX/73x;", "LX/6gJ;")
+            val owners = sources + models
+        }
+        val classes = linkedMapOf<String, NotificationSourceClass>()
+        fun entry(owner: String) = classes.getOrPut(owner) { NotificationSourceClass(owner in sources) }
+        fun report(deadlineHit: Boolean, complete: Boolean): String = buildString {
+            val found = classes.values.sumOf { it.fields + it.constructors + it.methods + it.invokes + it.callSites }
+            append("method_dump notif_source_v1 found=$found targets=5 read_only=1 values=0 content=0 guest_invocation=0 static_evidence=1")
+            append(" scan_complete=${if (complete) 1 else 0} deadline_hit=${if (deadlineHit) 1 else 0}\n")
+            for (owner in owners) {
+                val entry = classes[owner]
+                append("notif_source_control owner=$owner observed=${if (entry?.observed == true) 1 else 0}")
+                append(" fields=${entry?.fields ?: 0} constructors=${entry?.constructors ?: 0} methods=${entry?.methods ?: 0}")
+                append(" invokes=${entry?.invokes ?: 0} call_sites=${entry?.callSites ?: 0}\n")
+                if (entry != null) append(entry.rows.report(if (owner in sources) 7000 else 2000))
+            }
+            append("notif_source_v1 counts=observations zero_hits=not_proof_of_absence\n")
+        }
+    }
+
     // 1.8.9: exact flow/model DEX metadata only; never load, initialize or invoke guests.
     private val notificationFlowClasses get() = NotificationFlowScan.owners
 
@@ -1612,6 +1667,7 @@ class BlackBoxLoader {
     // 1.9.0: retired probes are opt-in only for historical JVM fixtures.
     // Production never enables them: flow gets the scan deadline and report budget first.
     private class CallerXrefScan(leaseTargets: Set<String>, val legacyProbes: Boolean = false) {
+        val notificationSource = NotificationSourceScan()
         val notificationFlow = NotificationFlowScan()
         val notificationBuilder by lazy { NotificationBuilderScan() }
         val fcmEntry by lazy { FcmEntryScan() }
@@ -2563,6 +2619,8 @@ class BlackBoxLoader {
                 .append(pOmitted).append("\n")
         }
         return Triple(sb.toString(),
+            callerXrefs.notificationSource.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
+                skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
             callerXrefs.notificationFlow.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
                 skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
             callerXrefs.sessionLink.report(!methodDeadlineHit && errors == 0 && skippedEntries == 0L &&
@@ -2788,6 +2846,19 @@ class BlackBoxLoader {
                 name + "(" + params.joinToString("") + ")" + returnType
             })
         }
+        fun opcodeLen(op: Int): Int = when (op) {
+            0x02, 0x05, 0x08, 0x13, 0x15, 0x16, 0x19,
+            0x1a, 0x1c, 0x1f, 0x20, 0x22, 0x23, 0x29,
+            in 0x2d..0x3d, in 0x44..0x6d, in 0x90..0xaf,
+            in 0xd0..0xe2, 0xfe, 0xff -> 2
+            0x03, 0x06, 0x09, 0x14, 0x17, 0x1b, 0x24,
+            0x25, 0x26, 0x2a, 0x2b, 0x2c, in 0x6e..0x72,
+            in 0x74..0x78, 0xfc, 0xfd -> 3
+            0xfa, 0xfb -> 4
+            0x18 -> 5
+            else -> 1
+        }
+
         // Check unreferenced type/proto entries too, without turning a bad
         // row into a whole-table failure. All loops retain the scan deadline.
         for (ti in 0 until typeIdsSize) {
@@ -2798,6 +2869,135 @@ class BlackBoxLoader {
             if (System.currentTimeMillis() >= deadline) return 0L to true
             readDexEntry(metadata, invalidProtos, pi.toInt()) { protoAt(pi) }
         }
+        // Run source diagnostics before general field/method/string scans. Within
+        // each DEX, source definitions/bodies precede reverse callers. All passes
+        // share the acquisition deadline and malformed-entry accounting.
+        fun scanNotificationSource(): Boolean {
+            val refs = HashMap<Long, String>()
+            for (mi in 0 until methodIdsSize) {
+                if (System.currentTimeMillis() >= deadline) return false
+                metadata.stage = DexFailureStage.method_table
+                readDexEntry(metadata, invalidMethods, mi.toInt()) {
+                    val base = methodIdsOff + (mi * 8).toInt()
+                    val owner = typeAt(u16(base).toLong())
+                    val name = stringAt(u32(base + 4))
+                    if (owner in NotificationSourceScan.sources ||
+                        owner in NotificationSourceScan.models && name == "<init>") {
+                        validateMethod(mi)
+                        refs[mi] = owner
+                    }
+                }
+            }
+            for (sourcePass in listOf(true, false)) for (ci in 0 until classDefsSize) {
+                if (System.currentTimeMillis() >= deadline) return false
+                metadata.stage = DexFailureStage.class_defs
+                readDexEntry(metadata, invalidClasses, ci.toInt()) sourceClass@{
+                    val base = (classDefsOff + ci * 32).toInt()
+                    val owner = typeAt(u32(base))
+                    require(owner.startsWith("L"))
+                    val source = owner in NotificationSourceScan.sources
+                    if (source != sourcePass || owner.startsWith("Ltop/niunaijun/")) return@sourceClass
+                    val entry = if (owner in NotificationSourceScan.owners)
+                        callerXrefs.notificationSource.entry(owner).also { it.observed = true } else null
+                    if (!source && refs.isEmpty()) return@sourceClass
+                    val dataOff = u32(base + 24)
+                    if (dataOff == 0L) return@sourceClass
+                    require(dataOff >= 112L && dataOff < b.size.toLong())
+                    var off = dataOff.toInt()
+                    val (staticFields, o1) = uleb(off); off = o1
+                    val (instanceFields, o2) = uleb(off); off = o2
+                    val (directMethods, o3) = uleb(off); off = o3
+                    val (virtualMethods, o4) = uleb(off); off = o4
+                    for ((group, count) in longArrayOf(staticFields, instanceFields).withIndex()) {
+                        var fieldIdx = 0L
+                        for (fi in 0 until count) {
+                            if (System.currentTimeMillis() >= deadline) return false
+                            val (diff, n1) = uleb(off); off = n1; fieldIdx += diff
+                            val (access, n2) = uleb(off); off = n2
+                            if (source) {
+                                require(fieldIdx in 0 until fieldIdsSize)
+                                metadata.stage = DexFailureStage.field_table
+                                readDexEntry(metadata, invalidFields, fieldIdx.toInt()) {
+                                    val fieldBase = fieldIdsOff + (fieldIdx * 8).toInt()
+                                    require(typeAt(u16(fieldBase).toLong()) == owner)
+                                    val type = typeAt(u16(fieldBase + 2).toLong())
+                                    val name = stringAt(u32(fieldBase + 4))
+                                    require(type != "V" && name.isNotEmpty())
+                                    entry!!.fields++
+                                    entry.rows.add("field", "notif_source_field $owner.$name:$type access=$access static=${if (group == 0) 1 else 0}")
+                                }
+                            }
+                        }
+                    }
+                    for (count in longArrayOf(directMethods, virtualMethods)) {
+                        var methodIdx = 0L
+                        for (mi in 0 until count) {
+                            if (System.currentTimeMillis() >= deadline) return false
+                            val (diff, n1) = uleb(off); off = n1; methodIdx += diff
+                            val (access, n2) = uleb(off); off = n2
+                            val (codeOff, n3) = uleb(off); off = n3
+                            if (methodIdx !in 0 until methodIdsSize) {
+                                metadata.skippedEntries++; continue
+                            }
+                            metadata.stage = DexFailureStage.method_table
+                            readDexEntry(metadata, invalidMethods, methodIdx.toInt()) sourceMethod@{
+                                validateMethod(methodIdx)
+                                require(typeAt(u16(methodIdsOff + (methodIdx * 8).toInt()).toLong()) == owner)
+                                val signature = methodSignature(methodIdx)
+                                val caller = "$owner.$signature"
+                                if (source) entry!!.method(caller, signature.substringBefore('('), access, codeOff != 0L)
+                                if (codeOff == 0L) return@sourceMethod
+                                require(codeOff >= 112L && codeOff % 4L == 0L && codeOff <= b.size.toLong() - 16)
+                                val code = codeOff.toInt()
+                                val size = u32(code + 12)
+                                var p = code + 16
+                                require(size <= (b.size.toLong() - p) / 2)
+                                val end = p + (size * 2).toInt()
+                                while (p < end) {
+                                    if (System.currentTimeMillis() >= deadline) return false
+                                    val unit = u16(p)
+                                    val op = unit and 0xff
+                                    if (op == 0 && unit != 0) {
+                                        require(p <= end - 4)
+                                        val bytes = when (unit) {
+                                            0x0100 -> (u16(p + 2) * 2L + 4) * 2
+                                            0x0200 -> (u16(p + 2) * 4L + 2) * 2
+                                            0x0300 -> {
+                                                require(p <= end - 8)
+                                                ((u32(p + 4) * u16(p + 2) + 1) / 2 + 4) * 2
+                                            }
+                                            else -> throw IllegalArgumentException()
+                                        }
+                                        require(bytes <= (end - p).toLong())
+                                        p += bytes.toInt(); continue
+                                    }
+                                    require(opcodeLen(op) * 2 <= end - p)
+                                    if (op in 0x6e..0x72 || op in 0x74..0x78 || op == 0xfa || op == 0xfb) {
+                                        val refIdx = u16(p + 2).toLong()
+                                        require(refIdx in 0 until methodIdsSize)
+                                        if (source || refIdx in refs) readDexEntry(metadata, invalidMethods, refIdx.toInt()) {
+                                            validateMethod(refIdx)
+                                            val targetOwner = typeAt(u16(methodIdsOff + (refIdx * 8).toInt()).toLong())
+                                            val targetSignature = methodSignature(refIdx)
+                                            val target = "$targetOwner.$targetSignature"
+                                            val pc = (p - code - 16) / 2
+                                            if (source) entry!!.call(caller, target, pc, op)
+                                            if (refIdx in refs && op in 0x6e..0x78 &&
+                                                (!targetSignature.startsWith("<init>(") || op == 0x70 || op == 0x76))
+                                                callerXrefs.notificationSource.entry(refs.getValue(refIdx))
+                                                    .caller(caller, target, access, pc, op)
+                                        }
+                                    }
+                                    p += opcodeLen(op) * 2
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return true
+        }
+        if (!scanNotificationSource()) return 0L to true
         // Exact field references, local to this DEX. Same names on other owners
         // or non-boolean fields never qualify, even with an iget-boolean opcode.
         val stateFieldRefs = HashMap<Int, Int>()
@@ -2980,18 +3180,6 @@ class BlackBoxLoader {
         // payload pseudo-instructions handled by ident.
         run {
             metadata.stage = DexFailureStage.class_defs
-            fun opcodeLen(op: Int): Int = when (op) {
-                0x02, 0x05, 0x08, 0x13, 0x15, 0x16, 0x19,
-                0x1a, 0x1c, 0x1f, 0x20, 0x22, 0x23, 0x29,
-                in 0x2d..0x3d, in 0x44..0x6d, in 0x90..0xaf,
-                in 0xd0..0xe2, 0xfe, 0xff -> 2
-                0x03, 0x06, 0x09, 0x14, 0x17, 0x1b, 0x24,
-                0x25, 0x26, 0x2a, 0x2b, 0x2c, in 0x6e..0x72,
-                in 0x74..0x78, 0xfc, 0xfd -> 3
-                0xfa, 0xfb -> 4
-                0x18 -> 5
-                else -> 1
-            }
             fun gatewaySignature(methodIdx: Long, access: Long): String? {
                 require(methodIdx in 0 until methodIdsSize)
                 val base = (methodIdsOff + methodIdx * 8).toInt()

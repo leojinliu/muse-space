@@ -175,6 +175,31 @@ public final class EvidenceTests {
         // New flow evidence cannot erase existing field-reader evidence.
         assertCandidateRetention(storedFields, flow, storedFields);
         assertCandidateRetention(withFlow, flow, withFlow);
+        String source = "method_dump notif_source_v1 found=6 targets=5 read_only=1 values=0 content=0 guest_invocation=0\n"
+                + "notif_source_control owner=LX/2Ax; observed=1 fields=1 constructors=1 methods=1 invokes=1 call_sites=1\n"
+                + "notif_source_field LX/2Ax;.A00:LX/4sB; access=1 static=0\n"
+                + "notif_source_signature LX/2Ax;.<init>()V access=1 code=1 kind=constructor\n"
+                + "notif_source_signature LX/2BF;.invoke()V access=1 code=1 kind=method\n"
+                + "notif_source_invoke caller=LX/2Ax;.<init>()V pc=0 opcode=112 target=LX/4sB;.<init>()V\n"
+                + "notif_source_caller caller=LX/Caller;.call()V access=1 pc=0 opcode=112 target=LX/2Ax;.<init>()V\n"
+                + "notif_source_caller caller=LX/Caller;.call()V access=1 pc=3 opcode=118 target=LX/73x;.<init>()V\n";
+        String withSource = source + withFlow;
+        assertCandidateRetention(withFlow, withSource, withSource);
+        // Source evidence has first priority when the shared deadline prevents older scans.
+        assertCandidateRetention(withFlow, source, source);
+        assertCandidateRetention(storedFields, source, source);
+        assertCandidateRetention(withSource, withFlow, withSource);
+        assertCandidateRetention(source, nextEmpty, source);
+        for (String line : source.split("\\n")) {
+            if (!line.matches("notif_source_(field|signature|invoke|caller) .*")) continue;
+            assertCandidateRetention(withSource, withSource.replace(line + "\n", ""), withSource);
+            assertCandidateRetention(line + "\n", nextEmpty, line + "\n");
+        }
+        String partialSource = source.replace("notif_source_v1 found=6", "notif_source_v1 found=6 deadline_hit=1");
+        assertCandidateRetention(source, partialSource, partialSource);
+        String emptySource = "method_dump notif_source_v1 found=0 targets=5\nnotif_source_control owner=LX/2Ax; observed=0\n";
+        assertCandidateRetention(withFlow, nextEmpty + emptySource, withFlow);
+        assertCandidateRetention(source, withFlow + emptySource, source);
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);
@@ -669,7 +694,7 @@ public final class EvidenceTests {
         NotificationChecks.probeMcsConnection(new android.content.Intent("com.google.android.gcm.intent.SERVICE_STATE"));
         NotificationChecks.WRITER.submit(() -> {}).get();
         assert NotificationChecks.checkinProbeCounters(context).equals(mcs);
-        System.out.println("PASS 1.9.0 retired-probe migration, flow evidence retention and passive MCS state positive controls");
+        System.out.println("PASS 1.9.1 source priority/retention, retired-probe migration, flow retention and passive MCS state positive controls");
         System.out.println("PASS source hints, unknown/ambiguous, socket accounting, bounded rings, reset, registration windows");
     }
 }

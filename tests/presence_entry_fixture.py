@@ -636,6 +636,52 @@ def notification_flow_fixture(callers_only=False):
                      virtual_methods={2, 3, 4})
 
 
+def notification_source_fixture(callers_only=False):
+    sources = ['LX/2Ax;', 'LX/2BF;']
+    models = ['LX/4sB;', 'LX/73x;', 'LX/6gJ;']
+    obj, string = 'Ljava/lang/Object;', 'Ljava/lang/String;'
+    methods, fields, groups = [], [], {}
+    for owner in sources:
+        methods += [(owner, '<init>', 'V', ()), (owner, '<init>', 'V', (string,)),
+                    (owner, 'invoke', obj, ()), (owner, 'invoke', 'V', ())]
+        first = len(fields)
+        fields += [(owner, 'A00', obj), (owner, 'A01', 'I'), (owner, 'A02', '[Ljava/lang/String;')]
+        groups[owner] = ([first], [first + 1, first + 2])
+    for owner in models:
+        methods += [(owner, '<init>', 'V', ()), (owner, '<init>', 'V', (string, 'I')),
+                    (owner, 'other', 'V', ())]
+    methods += [('LX/SourceCaller;', 'create', 'V', ()),             # 17
+                ('Landroidx/SourceBridge;', 'call', 'V', ()),        # 18
+                ('LX/SourceCaller;', 'wrongOpcode', 'V', ()),       # 19
+                ('LX/SourceCaller;', 'typeOnly', 'V', ()),          # 20
+                ('LX/SourceCaller;', 'wrongOwner', 'V', ()),        # 21
+                ('LX/2AxLookalike;', '<init>', 'V', ()),            # 22
+                ('Ltop/niunaijun/Host;', 'call', 'V', ()),          # 23
+                ('Ljava/util/Objects;', 'requireNonNull', obj, (obj,)), # 24
+                ('Lkotlin/Helper;', 'late', obj, ())]              # 25
+    literals = ['PRIVATE_MESSAGE_BODY', 'token=PRIVATE_TOKEN', 'hatch://thread/PRIVATE_ID']
+
+    def bodies(invoke, const, ti):
+        private = sum((const(value, i % 2 == 0) for i, value in enumerate(literals)), [])
+        code = private + invoke(24) * 320 + invoke(25, 0x77)
+        result = {0: code, 1: invoke(24), 2: code, 4: code, 5: invoke(25), 6: code,
+                  17: invoke(0, 0x70) * 320 + invoke(1, 0x76) + invoke(2, 0x72)
+                      + invoke(4, 0x76) + invoke(6, 0x74),
+                  18: invoke(3) + invoke(7, 0x78),
+                  19: invoke(0) + invoke(4, 0x74),
+                  20: [0x22, ti[sources[0]]], 21: invoke(22, 0x70),
+                  23: invoke(0, 0x70) + invoke(8, 0x70)}
+        for index in (8, 11, 14):
+            result[17] += invoke(index, 0x70) * 320 + invoke(index + 1, 0x76) + invoke(index + 2)
+            result[19] += invoke(index) + invoke(index + 1, 0x74)
+        # Payload bytes resemble a constructor invoke but must never become a caller.
+        result[20] += [0x0300, 2, 3, 0, 0x70, 8, 0]
+        return result
+    return build_dex(methods, fields, literals, bodies, groups,
+                     {'LX/SourceCaller;', 'Landroidx/SourceBridge;', 'Ltop/niunaijun/Host;'} if callers_only else None,
+                     virtual_methods={2, 3, 6, 7})
+
+
 def prepare(source, work):
     def section(start, end):
         return start + source.split(start, 1)[1].split(end, 1)[0]
@@ -1159,7 +1205,7 @@ def prepare(source, work):
 
         val defaultScan = CallerXrefScan(leaseStringTargets)
         for (file in listOf("presence-v2.dex", "notification-v185.dex", "notification-dump.dex",
-                "notif-model.dex", "notif-callers.dex", "fcm-entry.dex", "notif-builder.dex", "notif-flow.dex")) {
+                "notif-model.dex", "notif-callers.dex", "fcm-entry.dex", "notif-builder.dex", "notif-flow.dex", "notif-source.dex")) {
             val bytes = java.io.File(java.io.File(args[0]).parentFile, file).readBytes()
             val meta = DexSourceMetadata()
             val result = parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
@@ -1174,15 +1220,17 @@ def prepare(source, work):
         }
         check(defaultScan.notificationFlow.report(false, true).contains("notif_flow_invoke caller="))
         // Exercise production assembly, including acquisition and the shared deadline.
-        val scanSources = listOf("notif-flow-callers.dex", "notif-builder.dex", "fcm-entry.dex", "presence-v2.dex",
+        val scanSources = listOf("notif-source-callers.dex", "notif-source.dex", "notif-flow-callers.dex", "notif-builder.dex", "fcm-entry.dex", "presence-v2.dex",
             "notif-callers.dex", "notif-model.dex", "notification-v185.dex", "notification-dump.dex", "notif-flow.dex")
             .map { DexScanSource(File(File(args[0]).parentFile, it).path, DexSourceKind.sourceDir) }
         val (methodReport, productionReport, _) = scanDexMethods(scanSources, ArrayList(), LinkedHashMap())
-        check(productionReport.startsWith("method_dump notif_flow_v1 found="))
+        check(productionReport.startsWith("method_dump notif_source_v1 found="))
+        check(productionReport.contains("notif_source_invoke caller="))
+        check(productionReport.contains("notif_source_caller caller=Landroidx/SourceBridge;"))
         check(productionReport.contains("scan_complete=1 deadline_hit=0"))
         check(productionReport.contains("notif_flow_invoke caller="))
         check(productionReport.contains("notif_flow_caller caller=Landroidx/FlowBridge;"))
-        check(methodReport.contains("sources=9/9 dex_parsed=9"))
+        check(methodReport.contains("sources=11/11 dex_parsed=11"))
         for (retired in listOf("notif_builder_v1", "fcm_entry_v1", "presence_probe_v4", "notif_caller_v1",
                 "notif_model_v1", "notification_post_v1", "notification_dump_v1")) {
             check(!productionReport.contains("method_dump " + retired)) { retired }
@@ -1191,7 +1239,7 @@ def prepare(source, work):
             check(!productionReport.contains(secret)) { secret }
         val flowSection = productionReport.substringBefore("session_link_v1")
         check(budgetPresenceSection(productionReport + "tail\n".repeat(20000)).startsWith(flowSection))
-        println("PASS 1.9.0 production scan leaves retired collectors uninitialized and reports flow first with full budget")
+        println("PASS 1.9.1 production scan leaves retired collectors uninitialized and reports source then flow with reserved budgets")
 
         val flowScan = CallerXrefScan(leaseStringTargets)
         val flowXrefs = ArrayList<XrefCandidate>()
@@ -1272,6 +1320,67 @@ def prepare(source, work):
         check(budgetPresenceSection(fullReservations + "tail\n".repeat(20000)).startsWith(fullReservations))
         println("PASS 1.9.0 static flow/model fields, constructors, emit overloads/invokes, cross-DEX callers, privacy, caps and priority")
 
+        val sourceScan = CallerXrefScan(leaseStringTargets)
+        val sourceXrefs = ArrayList<XrefCandidate>()
+        for ((index, file) in listOf("notif-source-callers.dex", "notif-source.dex").withIndex()) {
+            val bytes = File(File(args[0]).parentFile, file).readBytes()
+            val meta = DexSourceMetadata()
+            val parsed = parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                LinkedHashSet(), LongArray(3), sourceXrefs, LinkedHashMap(), sourceScan, meta)
+            check(!parsed.second && meta.skippedEntries == 0L)
+            if (index == 0) {
+                val partial = sourceScan.notificationSource.report(false, false)
+                check(partial.contains("owner=LX/2Ax; observed=0"))
+                check(partial.contains("notif_source_caller caller=LX/SourceCaller;"))
+            }
+        }
+        check(sourceXrefs.isEmpty())
+        val sourceReport = sourceScan.notificationSource.report(false, true)
+        check(sourceReport.startsWith("method_dump notif_source_v1 found="))
+        check(sourceReport.contains("read_only=1 values=0 content=0 guest_invocation=0"))
+        check(sourceReport.contains("scan_complete=1 deadline_hit=0"))
+        for (owner in NotificationSourceScan.sources) {
+            check(sourceReport.contains("owner=$owner observed=1 fields=3 constructors=2 methods=2"))
+            check(sourceReport.contains("notif_source_field $owner.A00:Ljava/lang/Object; access=9 static=1"))
+            check(sourceReport.contains("notif_source_field $owner.A01:I access=1 static=0"))
+            check(sourceReport.contains("notif_source_field $owner.A02:[Ljava/lang/String; access=1 static=0"))
+            check(sourceReport.contains("notif_source_signature $owner.<init>()V access=1 code=1 kind=constructor"))
+            check(sourceReport.contains("notif_source_signature $owner.<init>(Ljava/lang/String;)V access=1 code=1 kind=constructor"))
+            check(sourceReport.contains("notif_source_signature $owner.invoke()V access=1 code=0 kind=method"))
+            check(sourceReport.lines().any { it.startsWith("notif_source_invoke caller=$owner.") && it.endsWith("target=Lkotlin/Helper;.late()Ljava/lang/Object;") })
+        }
+        for (owner in NotificationSourceScan.models) {
+            check(sourceReport.contains("target=$owner.<init>()V"))
+            check(sourceReport.contains("target=$owner.<init>(Ljava/lang/String;I)V"))
+            check(!sourceReport.contains("target=$owner.other()V"))
+        }
+        check(sourceReport.lines().count { it.startsWith("notif_source_caller ") } == 13)
+        for (bad in listOf("PRIVATE", "token=", "hatch://", "wrongOpcode", "wrongOwner", "typeOnly", "Lookalike", "Ltop/niunaijun/"))
+            check(!sourceReport.contains(bad)) { bad }
+        check(Regex("probe_lane invoke retained=256 lines_omitted=[1-9]").containsMatchIn(sourceReport))
+        val emptySource = expired.notificationSource.report(true, false)
+        check(emptySource.contains("found=0") && emptySource.contains("scan_complete=0 deadline_hit=1"))
+        for (owner in NotificationSourceScan.owners) check(emptySource.contains("owner=$owner observed=0"))
+        val saturatedSource = NotificationSourceScan()
+        for (owner in NotificationSourceScan.owners) {
+            val entry = saturatedSource.entry(owner)
+            for (i in 0..300) {
+                val name = "A" + "a".repeat(100) + i
+                entry.caller("LX/$name;.call()V", "$owner.<init>()V", 1, i, 112)
+                if (entry.source) {
+                    entry.rows.add("field", "notif_source_field $owner.$name:I access=1 static=0")
+                    entry.method("$owner.<init>(L$name;)V", "<init>", 1, true)
+                    entry.method("$owner.$name()V", name, 1, true)
+                    entry.call("$owner.invoke()V", "LX/$name;.call()V", i, 110)
+                }
+            }
+        }
+        val saturatedSourceReport = saturatedSource.report(false, true)
+        check(saturatedSourceReport.toByteArray().size <= 22000)
+        val sourceReservations = reserve(saturatedSourceReport, 22000) + fullReservations
+        check(budgetPresenceSection(sourceReservations + "tail\n".repeat(20000)).startsWith(sourceReservations))
+        println("PASS 1.9.1 source fields/constructors/invokes/callers, exact model constructors, cross-DEX, payloads, privacy, caps and first reservation")
+
         val description = describeXrefClasses(PresenceEntryTests::class.java.classLoader, emptyList(), null, 20000)
         check(description.contains("class X.7Ub super=Object"))
         check(description.contains("field A00:String static=false"))
@@ -1337,4 +1446,6 @@ class `5sf` {
     (work / 'notif-builder-callers.dex').write_bytes(notification_builder_fixture(callers_only=True))
     (work / 'notif-flow.dex').write_bytes(notification_flow_fixture())
     (work / 'notif-flow-callers.dex').write_bytes(notification_flow_fixture(callers_only=True))
+    (work / 'notif-source.dex').write_bytes(notification_source_fixture())
+    (work / 'notif-source-callers.dex').write_bytes(notification_source_fixture(callers_only=True))
     return [test, guest], dexes
