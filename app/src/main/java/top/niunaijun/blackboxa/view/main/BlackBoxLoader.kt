@@ -199,7 +199,7 @@ class BlackBoxLoader {
         }
     }
 
-    // 1.9.6: one read-only DEX scan, independent of the unchanged 5s dispatcher.
+    // 1.9.8: one read-only DEX scan, independent of the unchanged 5s dispatcher.
     // Only loader metadata is read; no guest class is loaded or invoked.
     private fun startPushOriginProbe(packageName: String?, processName: String?, application: Application?) {
         if (packageName != MUSE_PKG || processName != MUSE_PKG || application == null) return
@@ -1338,6 +1338,15 @@ class BlackBoxLoader {
     private class PushOriginScan {
         companion object {
             const val owner = "LX/5uf;"
+            // Obfuscated names are case-sensitive. Accept representation changes,
+            // never a different class (5uF/5Uf), array, suffix or package lookalike.
+            fun ownerDescriptor(value: String): String {
+                if (value.startsWith("[")) return value
+                val name = if (value.startsWith("L") && value.endsWith(";"))
+                    value.substring(1, value.length - 1) else value
+                return "L" + name.replace('.', '/') + ";"
+            }
+            fun matchesOwner(value: String): Boolean = ownerDescriptor(value) == owner
             fun stringCategory(value: String): String = PushHandlerScan.stringCategory(value)
         }
         val rows = ProbeRows(listOf("field", "constructor", "method", "invoke", "caller", "string"), 256)
@@ -1351,6 +1360,12 @@ class BlackBoxLoader {
         var invokes = 0L
         var callSites = 0L
         var strings = 0L
+        var dexFiles = 0L
+        var typeRefs = 0L
+        var normalizedTypeRefs = 0L
+        var caseOnlyTypeRefs = 0L
+        var methodRefs = 0L
+        var classDefs = 0L
         fun method(signature: String, name: String, access: Long, code: Boolean) {
             val lane = if (name == "<init>") { constructors++; "constructor" } else { methods++; "method" }
             rows.add(lane, "push_origin_signature $signature access=$access code=${if (code) 1 else 0} kind=$lane")
@@ -1381,6 +1396,8 @@ class BlackBoxLoader {
             append(" scan_complete=${if (complete) 1 else 0} deadline_hit=${if (deadlineHit) 1 else 0}\n")
             append("push_origin_control owner=$owner observed=${if (observed) 1 else 0}")
             append(" fields=$fields constructors=$constructors methods=$methods invokes=$invokes call_sites=$callSites const_strings=$strings\n")
+            append("push_origin_match_v1 dex_files=$dexFiles type_refs=$typeRefs normalized_type_refs=$normalizedTypeRefs")
+            append(" case_only_type_refs=$caseOnlyTypeRefs method_refs=$methodRefs class_defs=$classDefs case_sensitive=1\n")
             append(rows.report(byteBudget - 1000))
             append("push_origin_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only\n")
         }
@@ -3105,11 +3122,28 @@ class BlackBoxLoader {
             else -> 1
         }
 
+        // 1.9.8: resolve the origin once in the type lane, then use exactly the
+        // same type IDs for method refs and class definitions. The old separate
+        // string comparisons gave no evidence about which lane failed to match.
+        // Counts distinguish an absent owner, a case-only lookalike and refs
+        // without a definition; raw strings and source paths never leave here.
+        val originTypeIds = HashSet<Long>()
+        val origin = callerXrefs.pushOrigin
+        origin.dexFiles++
         // Check unreferenced type/proto entries too, without turning a bad
         // row into a whole-table failure. All loops retain the scan deadline.
         for (ti in 0 until typeIdsSize) {
             if (System.currentTimeMillis() >= deadline) return 0L to true
-            readDexEntry(metadata, invalidTypes, ti.toInt()) { typeAt(ti) }
+            readDexEntry(metadata, invalidTypes, ti.toInt()) {
+                val descriptor = typeAt(ti)
+                if (PushOriginScan.matchesOwner(descriptor)) {
+                    originTypeIds.add(ti)
+                    origin.typeRefs++
+                    if (descriptor != PushOriginScan.owner) origin.normalizedTypeRefs++
+                } else if (PushOriginScan.ownerDescriptor(descriptor).equals(PushOriginScan.owner, ignoreCase = true)) {
+                    origin.caseOnlyTypeRefs++
+                }
+            }
         }
         for (pi in 0 until protoIdsSize) {
             if (System.currentTimeMillis() >= deadline) return 0L to true
@@ -3125,10 +3159,11 @@ class BlackBoxLoader {
                 metadata.stage = DexFailureStage.method_table
                 readDexEntry(metadata, invalidMethods, mi.toInt()) {
                     val base = methodIdsOff + (mi * 8).toInt()
-                    val owner = typeAt(u16(base).toLong())
-                    if (owner == PushOriginScan.owner) {
+                    val ownerType = u16(base).toLong()
+                    if (ownerType in originTypeIds) {
                         validateMethod(mi)
-                        refs[mi] = owner
+                        refs[mi] = typeAt(ownerType)
+                        origin.methodRefs++
                     }
                 }
             }
@@ -3137,11 +3172,12 @@ class BlackBoxLoader {
                 metadata.stage = DexFailureStage.class_defs
                 readDexEntry(metadata, invalidClasses, ci.toInt()) sourceClass@{
                     val base = (classDefsOff + ci * 32).toInt()
-                    val owner = typeAt(u32(base))
+                    val ownerType = u32(base)
+                    val owner = typeAt(ownerType)
                     require(owner.startsWith("L"))
-                    val source = owner == PushOriginScan.owner
+                    val source = ownerType in originTypeIds
                     if (source != sourcePass || owner.startsWith("Ltop/niunaijun/")) return@sourceClass
-                    val entry = if (source) callerXrefs.pushOrigin.also { it.observed = true } else null
+                    val entry = if (source) origin.also { it.observed = true; it.classDefs++ } else null
                     if (!source && refs.isEmpty()) return@sourceClass
                     val dataOff = u32(base + 24)
                     if (dataOff == 0L) return@sourceClass
@@ -4701,7 +4737,7 @@ class BlackBoxLoader {
     companion object {
         private val pushOriginProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val PUSH_ORIGIN_SCAN_MODE =
-            "push_origin_scan_v196 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n"
+            "push_origin_scan_v198 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n"
         private val lifecycleProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val TAG = "BlackBoxLoader"
         private const val MUSE_PKG = "com.facebook.aura"

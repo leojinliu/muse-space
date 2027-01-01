@@ -816,6 +816,18 @@ public final class SourceChecks {
                     android.os.Handler.advance(140);
                     assert v.overlay.cover==null && v.layout==null && g.backs.pending!=null;
                     var originalBack=g.backs.pending;
+                    if (mode.startsWith("extraDoorHome")) {
+                        android.content.Context.homeAllowed=true;
+                        boolean changed=mode.endsWith("Other");
+                        if (changed) tabs(g,0,5);
+                        originalBack.onBackInvoked();
+                        originalBack.onBackInvoked();
+                        assert i!=0 && nodes[i].clicks==1;
+                        assert android.content.Context.homeRequests==(changed?0:1);
+                        assert g.parked==0 && g.nativeBack==(changed?1:0);
+                        assert card.removals==0 && Activity.launched.size()==1;
+                        System.out.println("PASS independent five-Space root "+mode);return;
+                    }
                     if (mode.startsWith("extraDoorDiag")) {
                         var row=tabs(g,0,5);
                         TabChecks.tree(v,MarkChecks.page(),row[0],row[1],row[2],row[3],row[4]);
@@ -830,6 +842,8 @@ public final class SourceChecks {
                         System.out.println("PASS five tabs after system Back "+mode);return;
                     }
                     if(mode.contains("DoorTrace")){
+                        boolean direct=mode.equals("extraDoorTraceParkDirectPassiveRepeat");
+                        if(direct)android.content.Context.homeAllowed=true;
                         android.os.Handler.advance(9000);
                         if(mode.contains("Park")) originalBack.onBackInvoked();
                         if(mode.contains("Touch")){
@@ -852,9 +866,11 @@ public final class SourceChecks {
                                 assert g.backs.pending!=null:iteration;
                                 var back=g.backs.pending;
                                 back.onBackInvoked();
-                                assert g.parked==2+iteration && g.backs.pending==null;
+                                int parked=direct?0:2+iteration;
+                                assert g.parked==parked && g.backs.pending==null;
                                 originalBack.onBackInvoked();
-                                assert g.parked==2+iteration && g.nativeBack==0;
+                                assert g.parked==parked && g.nativeBack==0;
+                                if(direct)assert android.content.Context.homeRequests==2+iteration;
                                 DualWatch.paused(g);DualWatch.event(g,3);
                             }
                             assert android.view.accessibility.AccessibilityNodeInfo.total==taps;
@@ -2182,6 +2198,85 @@ public final class SourceChecks {
         }
         android.os.Handler.advance(12000);
         assert extra.idle() && records.load(host,7,p.target.action)!=null:android.util.Log.events;
+        if(mode.startsWith("singleHome")){
+            // "parked" counts actual moveTaskToBack calls, separate from HOME.
+            android.content.Context.homeAllowed=!mode.contains("Denied");
+            int clicks=android.view.accessibility.AccessibilityNodeInfo.total;
+            var first=g.backs.pending;
+            assert first!=null;
+            var v=g.window.decor;
+            if(mode.endsWith("IME"))android.view.WindowInsets.ime=true;
+            if(mode.endsWith("Child"))g.root=false;
+            if(mode.endsWith("Wrong"))TabChecks.tree(v,MarkChecks.page(),MarkChecks.item(tags[1],true));
+            if(mode.endsWith("DeniedChanged"))android.content.Context.homeFailure=()->v.token=new android.os.Binder();
+            if(mode.endsWith("Cancel")){
+                var gesture=(android.window.OnBackAnimationCallback)first;
+                gesture.onBackStarted(null);gesture.onBackCancelled();
+                assert android.content.Context.homeRequests==0 && g.nativeBack==0 && g.parked==0;
+                assert g.backs.pending==first;
+                System.out.println("PASS cancelled Back remains local");return;
+            }
+            if(mode.endsWith("Edge")){
+                android.view.WindowInsets.strip=28;
+                var cb=g.window.callback;
+                cb.dispatchTouchEvent(new android.view.MotionEvent(0));
+                cb.dispatchTouchEvent(new android.view.MotionEvent(2,-245,3,40));
+                var up=new android.view.MotionEvent(1,0,0,90);up.startX=246;
+                assert cb.dispatchTouchEvent(up);
+                assert android.view.MotionEvent.cancelled==1;
+            } else first.onBackInvoked();
+            first.onBackInvoked();
+            boolean invalidRoot=mode.endsWith("IME")||mode.endsWith("Child")||mode.endsWith("Wrong");
+            boolean changed=mode.endsWith("DeniedChanged");
+            assert android.content.Context.homeRequests==(invalidRoot?0:1):mode;
+            assert g.parked==(mode.endsWith("Denied")?1:0) && g.nativeBack==(invalidRoot||changed?1:0):mode;
+            String initial=extra.reportForHelp();
+            if(mode.contains("Denied"))assert initial.contains("back_home_failed"):initial;
+            if(!invalidRoot && !mode.contains("Denied")) {
+                assert initial.contains("back_home_requested") && !initial.contains("back_parked"):initial;
+                if(!mode.endsWith("System")&&!mode.endsWith("Edge")){
+                    DualWatch.paused(g);DualWatch.event(g,3);
+                    android.os.Handler.advance(3800);
+                    if(mode.endsWith("Warm")){
+                        assert start(p.target).finished && am.moved.equals(List.of(g.task));
+                    }
+                    DualWatch.event(g,2);DualWatch.afterResume(g);
+                    if(mode.endsWith("Detach"))v.attached=false;
+                    else if(mode.endsWith("Root"))g.root=false;
+                    else if(!mode.endsWith("Warm")&&!mode.endsWith("Repeat"))
+                        g.window.setCallback(new android.view.Window.Callback(){});
+                    var cb=g.window.getCallback();
+                    android.os.Handler.advance(55);
+                    if(!mode.endsWith("Warm")&&!mode.endsWith("Repeat"))assert g.backs.pending==null;
+                    if(mode.endsWith("Detach"))v.attached=true;
+                    if(mode.endsWith("Root"))g.root=true;
+                    if(mode.endsWith("Token"))v.token=new android.os.Binder();
+                    if(mode.endsWith("TwoSwaps"))g.window.setCallback(new android.view.Window.Callback(){});
+                    if(mode.endsWith("Pause")){DualWatch.paused(g);DualWatch.event(g,3);}
+                    if(mode.endsWith("Other"))TabChecks.tree(v,MarkChecks.page(),MarkChecks.item(tags[1],true));
+                    if(mode.endsWith("Late"))android.os.SystemClock.now+=850;
+                    android.os.Handler.advance(850);
+                    boolean expected=mode.endsWith("Warm")||mode.endsWith("Swap")||mode.endsWith("Root")||
+                        mode.endsWith("Detach")||mode.endsWith("Stale")||mode.endsWith("Repeat");
+                    assert (g.backs.pending!=null)==expected:mode+" "+extra.reportForHelp();
+                    assert android.content.Context.homeRequests==1;
+                    first.onBackInvoked();
+                    if(expected){
+                        if(!mode.endsWith("Warm"))assert g.window.getCallback()==cb;
+                        if(mode.endsWith("Swap"))assert extra.reportForHelp().contains("resume_back_recovered"):extra.reportForHelp();
+                        var next=g.backs.pending;
+                        if(mode.endsWith("Stale"))DualWatch.paused(g);
+                        next.onBackInvoked();next.onBackInvoked();
+                        assert android.content.Context.homeRequests==(mode.endsWith("Stale")?1:2);
+                    }
+                    assert g.parked==0 && g.nativeBack==0;
+                }
+            }
+            assert android.view.accessibility.AccessibilityNodeInfo.total==clicks;
+            assert card.removals==0 && Activity.launched.size()==1 && !g.finished;
+            assert records.load(host,7,p.target.action)!=null;
+            System.out.println("PASS verified desktop return "+mode);return;
+        }
         if(mode.startsWith("singleSavedBack")){
             var binding=records.load(host,7,p.target.action);
             assert binding.held(host);

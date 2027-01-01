@@ -432,7 +432,7 @@ stubs = {
    }
    if(t.equals("MuseDualBoot")){assert m.matches("event=entry_created ms=[0-9]+"):m;return 0;}
    if(t.equals("MuseDualTime")){
-     assert m.matches("event=(entry_parked|entry_existing|entry_preselected|idle_recheck|back_preselected|entry_revealed|back_restored|back_selected|back_disarmed|back_parked|back_changed|back_refused|link_ready_probe|dispatch|relay_reread|relay_check|relay_reply|gap_reply_wait|entry_read|pending_draft|proxy_returned|focus_race|init_reserved|review_conflict|review_prompt|credentials_inline|busy_gap|busy_pair|local_endpoints|hot_lookup|entry_focused|permit_worker|permit_verified|focus_timer|cards_complete|pair_checked|late_pair|gap_advanced|frame_queued|entry_focus_wait|relay_candidates|relay_joined|mid_sync|overlap_first|overlap_pair|stop_wait|stop_wait_end|permit_loaded|cards_first|hot_check|hot_confirmed|inspect_start|peer_verified|prepare_start|prepared|" +
+     assert m.matches("event=(entry_parked|entry_existing|entry_preselected|idle_recheck|back_preselected|entry_revealed|back_restored|back_selected|back_disarmed|back_home_requested|back_parked|back_changed|back_refused|link_ready_probe|dispatch|relay_reread|relay_check|relay_reply|gap_reply_wait|entry_read|pending_draft|proxy_returned|focus_race|init_reserved|review_conflict|review_prompt|credentials_inline|busy_gap|busy_pair|local_endpoints|hot_lookup|entry_focused|permit_worker|permit_verified|focus_timer|cards_complete|pair_checked|late_pair|gap_advanced|frame_queued|entry_focus_wait|relay_candidates|relay_joined|mid_sync|overlap_first|overlap_pair|stop_wait|stop_wait_end|permit_loaded|cards_first|hot_check|hot_confirmed|inspect_start|peer_verified|prepare_start|prepared|" +
        "consume_start|consumed|ready_received|begin_sent|guard_ready|probe_entry|key_wait|key_ready|candidate_done|mid_done|late_done|relay_verified|sample_mid|sample_late|sample_end|frame|commit|live_pair|live_peer|move|restored|service_wait|service_ready|cards_stable|launch|resumed|" +
        "begin|guest|focused|candidate|stable|action|positive|check_one|check_two|final_check|verified|bound|stop|" +
        "action_call|timer_failed|action_stalled|queue_stalled|sample_stalled|check_due|check_stop|action_false|action_return|" +
@@ -464,6 +464,20 @@ stubs = {
 "android.content.pm.PackageManager": "class PackageManager {}",
 "android.content.Context": """class Context {
  public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();}
+ public static boolean homeAllowed;
+ public static int homeRequests;
+ public static Runnable homeFailure;
+ public void startActivity(Intent intent){
+  assert Intent.ACTION_MAIN.equals(intent.action) && Intent.CATEGORY_HOME.equals(intent.category);
+  assert intent.flags==Intent.FLAG_ACTIVITY_NEW_TASK;
+  assert intent.key==null && intent.uri==null && intent.pkg==null && intent.cmp==null;
+  assert intent.extras.isEmpty() && intent.selector==null && intent.type==null;
+  homeRequests++;
+  if(!homeAllowed){
+   if(homeFailure!=null)homeFailure.run();
+   throw new SecurityException("HOME unavailable");
+  }
+ }
  public static final int BIND_AUTO_CREATE=1, BIND_IMPORTANT=64;
  public static int connects,closes;
  public static ServiceConnection connection;
@@ -549,7 +563,9 @@ stubs = {
  public ComponentName(String pkg,String cls){this(Object.class);}
 }""",
 "android.content.Intent": """class Intent {
- public Intent addCategory(String name){return this;}
+ public static final String CATEGORY_HOME="android.intent.category.HOME";
+ public String category;
+ public Intent addCategory(String name){assert category==null;category=name;return this;}
  public ComponentName resolveActivity(android.content.pm.PackageManager pm){return new ComponentName(Object.class);}
  public static final int FLAG_ACTIVITY_RETAIN_IN_RECENTS=0x2000;
  public static final int FLAG_ACTIVITY_NEW_TASK=0x10000000, FLAG_ACTIVITY_MULTIPLE_TASK=0x8000000, FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS=0x800000,FLAG_ACTIVITY_NO_ANIMATION=0x10000,URI_INTENT_SCHEME=1;
@@ -1817,6 +1833,17 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False,popup=False):
             subprocess.run(["java","-ea","-Dtest.popup="+str(popup).lower(),"-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        if os.environ.get("HOME_ONLY"):
+            for suffix in ("System","Edge","Denied","DeniedChanged","IME","Child","Wrong","Cancel",
+                           "Warm","Swap","Detach","Root","TwoSwaps","Token","Pause","Other","Late","Stale","Repeat"):
+                mode="singleHome"+suffix
+                dest=t/mode;dest.mkdir()
+                run_source(dest,mode,"SourceChecks")
+            for mode in ("extraDoorHome","extraDoorHomeOther","extraDoorTraceParkDirectPassiveRepeat"):
+                dest=t/mode;dest.mkdir()
+                run_source(dest,"extraSeed","SourceChecks")
+                run_source(dest,mode,"SourceChecks")
+            raise SystemExit(0)
         if os.environ.get("SPACE_DIAGNOSTICS_ONLY"):
             for case in ("singleStripNormal","singleStripRefused","singleStripChanged","singleStripReversed",
                          "singleStripNoMove","singleStripRepeated","singleStripSlow","singleStripCancel",

@@ -639,7 +639,7 @@ public final class DualWatch {
     private final class ParkedBack implements Runnable, android.view.ViewTreeObserver.OnWindowFocusChangeListener {
         final Activity activity;
         final InputGuard old;
-        final android.view.Window.Callback replacement;
+        android.view.Window.Callback replacement;
         final int task, user;
         final long generation = epoch;
         final SpaceEntrance door;
@@ -662,15 +662,69 @@ public final class DualWatch {
             });
             door.diagnostic = DualWatch.this::spaceEvent;
         }
-        boolean current() {
+        boolean sameOwner() {
             return backOnly == this && generation == epoch && resumed && (passive || !interrupted) &&
                     resume == old.ticket && active.get(task) == DualWatch.this &&
                     owner != null && owner.get() == activity && activity.getTaskId() == task &&
                     !activity.isDestroyed() && !activity.isFinishing() && !activity.isChangingConfigurations() &&
                     host.getBinder().isBinderAlive() && SpaceTrace.shortcuts() &&
                     user == BActivityThread.getUserId() && "com.facebook.aura".equals(BActivityThread.getAppPackageName()) &&
-                    old.sameWindow(activity) && tree.isAlive() && old.initialDecor.isAttachedToWindow() &&
-                    replacement != null && replacement == old.original.getCallback();
+                    document != null && document.startsWith("ms-space-");
+        }
+        boolean sameSurface() {
+            return old.sameWindow(activity) && tree.isAlive() && old.initialDecor.isAttachedToWindow();
+        }
+        boolean current() {
+            return sameOwner() && sameSurface() && replacement != null &&
+                    replacement == old.original.getCallback();
+        }
+
+        // Only before installing the independent Back dispatcher on a passive
+        // resume. No Window.Callback writes, new grant, tab click or task move.
+        private int settleChecks;
+        private boolean firstFrame = true;
+        private boolean settle(String code) {
+            if (settleChecks >= 2 || waiting || refocusing || listening ||
+                    android.os.SystemClock.elapsedRealtime() + 64 >= retryUntil) return false;
+            if (!probe.postDelayed(this,64)) return false;
+            settleChecks++;
+            door.observe(code,null);
+            return true;
+        }
+        private boolean pendingSurface() {
+            boolean first = firstFrame;
+            firstFrame = false;
+            if (!sameOwner()) {
+                door.observe("resume_owner_invalid",null);
+                return false;
+            }
+            if (!old.sameWindow(activity) || !tree.isAlive()) {
+                door.observe("resume_window_changed",null);
+                return false;
+            }
+            if (!old.initialDecor.isAttachedToWindow()) {
+                door.observe("resume_detached",null);
+                return settle("resume_wait_window");
+            }
+            android.view.Window.Callback cb = old.original.getCallback();
+            if (replacement != cb || cb == null) {
+                door.observe("resume_callback_changed",null);
+                // Android may finish installing the Activity callback after
+                // onResume. Observe only a first-frame change. A second swap,
+                // a stale guard or a swap after input/redraw is a hard veto.
+                if (first && cb != null && !(cb instanceof InputGuard) &&
+                        old.parkedResume != null && old.parkedResume.token == old.initialToken &&
+                        activity.isTaskRoot() && settle("resume_wait_callback")) {
+                    replacement = cb;
+                    return true;
+                }
+                return false;
+            }
+            if (!activity.isTaskRoot()) {
+                door.observe("resume_not_root",null);
+                return settle("resume_wait_root");
+            }
+            return false;
         }
         boolean listening, waiting, refocusing;
         final long retryUntil = android.os.SystemClock.elapsedRealtime() + 700L;
@@ -722,8 +776,10 @@ public final class DualWatch {
             boolean saved = passive && !refocusing && savedBack == old.parkedResume;
             Client reason = Client.back_resume_invalid;
             try {
-                if (saved && android.os.SystemClock.elapsedRealtime() >= retryUntil) {
+                if ((saved || (!refocusing && settleChecks > 0)) && android.os.SystemClock.elapsedRealtime() >= retryUntil) {
                     reason = Client.back_resume_expired;
+                } else if (passive && !refocusing && pendingSurface()) {
+                    return;
                 } else if (current()) {
                     if (!activity.hasWindowFocus() || !old.initialDecor.hasWindowFocus()) {
                         reason = Client.back_resume_focus;
@@ -752,7 +808,7 @@ public final class DualWatch {
                         if (result == TabProbe.Landing.Result.SAME && current() && !waiting &&
                                 activity.hasWindowFocus() && old.initialDecor.hasWindowFocus() &&
                                 (!saved || (activity.isTaskRoot() && door.keyboardHidden())) &&
-                                ((!saved && redraws == 0) || android.os.SystemClock.elapsedRealtime() < retryUntil)) {
+                                ((!saved && redraws == 0 && (refocusing || settleChecks == 0)) || android.os.SystemClock.elapsedRealtime() < retryUntil)) {
                             listen();
                             door.selected(old.parkedResume,true);
                             if (door.armed()) {
@@ -760,6 +816,7 @@ public final class DualWatch {
                                 if (refocusing && parked == old.parkedResume) parked = null;
                                 NotificationChecks.client(refocusing ? Client.back_focus_restored :
                                         passive ? Client.back_resume_ready : Client.back_rearmed);
+                                if (settleChecks > 0 && !refocusing) door.observe("resume_back_recovered",null);
                                 return;
                             }
                         }
@@ -1681,7 +1738,7 @@ public final class DualWatch {
         } catch (Exception | LinkageError ignored) { }
         if (proof == null) return;
         switch (code) {
-            case "back_changed": case "back_refused": case "back_parked":
+            case "back_changed": case "back_refused": case "back_parked": case "back_home_requested":
             case "back_yield_direction": case "back_edge_kept": case "resume_mismatch":
             case "back_tap_mismatch":
                 long now = android.os.SystemClock.elapsedRealtime();

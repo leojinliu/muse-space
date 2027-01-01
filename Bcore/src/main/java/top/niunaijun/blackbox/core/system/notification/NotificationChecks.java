@@ -771,7 +771,9 @@ public final class NotificationChecks {
         reg_checkin_trigger_explicit_sent,
         reg_checkin_trigger_explicit_no_component,
         background_600s, background_600s_late, background_1800s, background_1800s_late,
-        reg_reply_request_forwarded, reg_reply_request_refused
+        reg_reply_request_forwarded, reg_reply_request_refused,
+        // Append only. Android accepted a HOME request, visibility is separate.
+        back_home_requested, back_home_failed
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1884,8 +1886,10 @@ public final class NotificationChecks {
         if (!pushOriginHasEvidence(existing)) return true;
         java.util.Set<String> lines = new java.util.HashSet<>(java.util.Arrays.asList(next.split("\\r?\\n")));
         for (String line : existing.split("\\r?\\n")) {
-            if (line.startsWith("push_origin_") && !line.startsWith("push_origin_control ")
-                    && !line.startsWith("push_origin_v1 ") && !lines.contains(line)) return false;
+            // Version/matching controls can change; only actual origin evidence
+            // must survive a refresh (including migration from the v196 scan).
+            if (line.matches("push_origin_(field|signature|invoke|caller|string) .*")
+                    && !lines.contains(line)) return false;
         }
         return true;
     }
@@ -1991,7 +1995,7 @@ public final class NotificationChecks {
                         // 1.9.6 retires every other scan. Their rows/counts must not
                         // prevent an origin-only refresh, even for the same origin rows.
                         // The origin evidence guard above still rejects any lost row.
-                        String originMode = "\npush_origin_scan_v196 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+                        String originMode = "\npush_origin_scan_v198 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
                         boolean originOnlyReport = text.contains(originMode);
                         if (existing != null && existing.contains(originMode)) {
                             if (!originOnlyReport) return;
@@ -3192,7 +3196,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.9.6 budgeted; push origin metadata/"
+            + "\nPresence candidates (1.9.8 budgeted; push origin metadata/"
             + "string categories only, one deduped copy):\n"
             + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);

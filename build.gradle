@@ -10,8 +10,8 @@ ext {
     targetSdkVersion = 28 
 
     minSdk = 21
-    versionCode = 586
-    versionName = "1.9.6"
-    xVersion = '1.9.6'
+    versionCode = 588
+    versionName = "1.9.8"
+    xVersion = '1.9.8'
     hiddenApiBypass = '4.3'
 }

@@ -275,7 +275,7 @@ public final class EvidenceTests {
         String emptyOrigin = "method_dump push_origin_v1 found=0 targets=1\npush_origin_control observed=0\n";
         assertCandidateRetention(withUpstream, nextEmpty + emptyOrigin, withUpstream);
         assertCandidateRetention(origin, withUpstream + emptyOrigin, origin);
-        String originMode = "push_origin_scan_v196 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+        String originMode = "push_origin_scan_v198 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
         String originOnly = origin.replace("guest_invocation=0", "guest_invocation=0 scan_complete=1") + originMode;
         String originOnlyPartial = originOnly.replace("scan_complete=1", "scan_complete=0");
         String originOnlyEmpty = emptyOrigin + originMode;
@@ -287,6 +287,17 @@ public final class EvidenceTests {
         assertCandidateRetention(originOnly, originOnlyPartial, originOnly);
         assertCandidateRetention(originOnly, originOnlyEmpty, originOnly);
         assertCandidateRetention(originOnly, withOrigin, originOnly);
+        // Scan versions and match counters are controls, not evidence rows.
+        // A v196 report containing real evidence must allow a v198 refresh.
+        String origin196 = originOnly.replace("push_origin_scan_v198", "push_origin_scan_v196");
+        String match1 = "push_origin_match_v1 dex_files=1 type_refs=1 normalized_type_refs=0 case_only_type_refs=0 method_refs=2 class_defs=1 case_sensitive=1\n";
+        String match2 = match1.replace("dex_files=1", "dex_files=2");
+        assertCandidateRetention(origin196, originOnly + match1, originOnly + match1);
+        String origin197 = originOnly.replace("push_origin_scan_v198", "push_origin_scan_v197");
+        assertCandidateRetention(origin197 + match1, originOnly + match2, originOnly + match2);
+        assertCandidateRetention(originOnly + match1, originOnly + match2, originOnly + match2);
+        assertCandidateRetention(originOnly + match1, originOnlyEmpty + match2, originOnly + match1);
+        assertCandidateRetention(emptyOrigin + match1, originOnlyEmpty + match2, originOnlyEmpty + match2);
         for (String line : origin.split("\n")) {
             if (line.matches("push_origin_(field|signature|invoke|caller|string) .*"))
                 assertCandidateRetention(originOnly, originOnly.replace(line + "\n", ""), originOnly);

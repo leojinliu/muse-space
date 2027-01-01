@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox;
 
 import android.app.Activity;
+import android.content.Intent;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
 import android.graphics.Canvas;
@@ -364,6 +365,27 @@ final class SpaceEntrance {
         return false;
     }
 
+    // Both callers are restricted to a bound ms-space document. Put the
+    // system launcher in front, rather than uncovering the next task (which
+    // can itself be Muse). No guest Intent, extras, task clearing or finish.
+    private Client returnHome(TabProbe.Landing proof) throws Exception {
+        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            BlackBoxCore.getContext().startActivity(home);
+            return Client.back_home_requested;
+        } catch (RuntimeException | LinkageError unavailable) {
+            observe("back_home_failed", null);
+            NotificationChecks.client(Client.back_home_failed);
+        }
+        // A rejected request can take time. Recheck the same proof before
+        // falling back to the old task operation. Never launch HOME later.
+        if (!armed() || landing != proof || !current.getAsBoolean() || !keyboardHidden() ||
+                proof.inspect(activity,decor,current,false) != TabProbe.Landing.Result.SAME ||
+                !armed() || landing != proof || !current.getAsBoolean()) return Client.back_changed;
+        return activity.moveTaskToBack(false) ? Client.back_parked : Client.back_refused;
+    }
+
     @SuppressWarnings("deprecation")
     private boolean park(boolean systemBack, boolean retrying) {
         if (!armed()) return false;
@@ -379,8 +401,8 @@ final class SpaceEntrance {
                     if (state == TabProbe.Landing.Result.LOADING && observesInput && systemBack &&
                             !retrying && recheckBack(proof)) return false;
                     if (state == TabProbe.Landing.Result.SAME) {
-                        parked = activity.moveTaskToBack(false);
-                        outcome = parked ? Client.back_parked : Client.back_refused;
+                        outcome = returnHome(proof);
+                        parked = outcome == Client.back_home_requested || outcome == Client.back_parked;
                     }
                 }
             }

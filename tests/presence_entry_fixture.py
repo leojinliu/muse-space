@@ -1578,6 +1578,51 @@ def prepare(source, work):
         }
 
         run {
+            // Reproduce the device's upstream edge in the SAME DEX as the
+            // origin definition, so a working upstream lane cannot mask a miss.
+            for (spelling in listOf("LX/5uf;", "LX.5uf;", "X/5uf", "X.5uf"))
+                check(PushOriginScan.matchesOwner(spelling)) { spelling }
+            for (spelling in listOf("LX/5uF;", "LX/5Uf;", "Lx/5uf;", "[LX/5uf;",
+                    "LX/5ufExtra;", "LY/5uf;", "5uf", "LX/5uf", "X/5uf;"))
+                check(!PushOriginScan.matchesOwner(spelling)) { spelling }
+            for ((file, expected, normalized, caseOnly) in listOf(
+                    listOf("origin-owner-exact.dex", "LX/5uf;", "0", "1"),
+                    listOf("origin-owner-normalized.dex", "LX.5uf;", "1", "1"),
+                    listOf("origin-owner-case.dex", "", "0", "2"))) {
+                val ownerScan = CallerXrefScan(leaseStringTargets, legacyProbes = true)
+                val bytes = File(File(args[0]).parentFile, file).readBytes()
+                val meta = DexSourceMetadata()
+                val parsed = parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                    LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), ownerScan, meta)
+                check(!parsed.second && meta.skippedEntries == 0L)
+                val upstream = ownerScan.pushUpstream.report(false, true)
+                check(upstream.contains("owner=LX/7UA; observed=1"))
+                check(upstream.contains("push_upstream_caller caller="))
+                val report = ownerScan.pushOrigin.report(false, true)
+                check(report.contains("normalized_type_refs=$normalized case_only_type_refs=$caseOnly")) { report }
+                if (expected.isEmpty()) {
+                    check(report.contains("found=0") && report.contains("observed=0"))
+                    check(report.contains("type_refs=0 normalized_type_refs=0"))
+                    check(report.contains("method_refs=0 class_defs=0 case_sensitive=1"))
+                } else {
+                    check(report.contains("observed=1 fields=1 constructors=1 methods=1"))
+                    check(report.contains("type_refs=1 normalized_type_refs=$normalized"))
+                    check(report.contains("method_refs=2 class_defs=1 case_sensitive=1"))
+                    check(report.contains("push_origin_field $expected.A00:"))
+                    check(report.contains("push_origin_signature $expected.<init>()V"))
+                    check(report.contains("push_origin_signature $expected.A07("))
+                    check(report.contains("push_origin_invoke caller=$expected.A07("))
+                    check(report.contains("push_origin_caller caller=LX/OriginCaller;.create()V"))
+                    check(report.contains("category=notification"))
+                    check(report.contains("category=credential"))
+                    check(!report.contains("PRIVATE"))
+                    check(!report.contains("wrongCase()"))
+                }
+            }
+            println("PASS 1.9.8 shared origin type-ID matching, descriptor forms, case-sensitive near misses and real upstream caller edge")
+        }
+
+        run {
             val originScan = CallerXrefScan(leaseStringTargets)
             val originXrefs = ArrayList<XrefCandidate>()
             val originOwner = PushOriginScan.owner
@@ -1591,6 +1636,7 @@ def prepare(source, work):
                     val partial = originScan.pushOrigin.report(false, false)
                     check(partial.contains("owner=$originOwner observed=0"))
                     check(partial.contains("push_origin_caller caller=LX/PushCaller;"))
+                    check(partial.contains("type_refs=1 normalized_type_refs=0 case_only_type_refs=0 method_refs=7 class_defs=0"))
                 }
             }
             check(originXrefs.isEmpty())
@@ -1731,6 +1777,23 @@ class `5sf` {
     (work / 'push-origin.dex').write_bytes(push_handler_fixture(handler='LX/5uf;'))
     (work / 'push-origin-callers.dex').write_bytes(push_handler_fixture(callers_only=True, handler='LX/5uf;'))
     (work / 'push-origin-malformed.dex').write_bytes(push_handler_fixture(malformed=True, handler='LX/5uf;'))
+    for name, owner in [('exact', 'LX/5uf;'), ('normalized', 'LX.5uf;'), ('case', 'LX/5Uf;')]:
+        upstream = 'LX/7UA;'
+        methods = [(owner, '<init>', 'V', ()),
+                   (owner, 'A07', 'V', ('LX/3FT;', 'LX/3du;', 'LX/3DS;', 'Ljava/lang/String;',
+                                       'Lkotlin/jvm/functions/Function1;', 'I', 'I')),
+                   (upstream, '<init>', 'V', ('Ljava/lang/Object;', 'Ljava/lang/String;',
+                                            'Ljava/lang/String;', 'Ljava/lang/Object;',
+                                            'Ljava/lang/Object;', 'LX/2XS;', 'I')),
+                   ('LX/OriginCaller;', 'create', 'V', ()),
+                   ('LX/5uF;', 'wrongCase', 'V', ()),
+                   ('LX/5ufExtra;', 'wrongSuffix', 'V', ())]
+        (work / f'origin-owner-{name}.dex').write_bytes(build_dex(
+            methods, [(owner, 'A00', 'Ljava/lang/Object;')],
+            ['notification_PRIVATE_BODY', 'token=PRIVATE'],
+            lambda invoke, const, ti: {1: const('notification_PRIVATE_BODY') + const('token=PRIVATE') + invoke(2, 0x76),
+                                      3: invoke(0, 0x70) + invoke(4) + invoke(5)},
+            {owner: ([], [0])}))
     (work / 'push-upstream.dex').write_bytes(push_handler_fixture(handler='LX/7UA;'))
     (work / 'push-upstream-callers.dex').write_bytes(push_handler_fixture(callers_only=True, handler='LX/7UA;'))
     (work / 'push-upstream-malformed.dex').write_bytes(push_handler_fixture(malformed=True, handler='LX/7UA;'))
