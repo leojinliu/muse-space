@@ -4743,7 +4743,7 @@ class BlackBoxLoader {
     companion object {
         private val pushOriginProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val PUSH_ORIGIN_SCAN_MODE =
-            "push_origin_scan_v1910 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n"
+            "push_origin_scan_v1911 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n"
         private val lifecycleProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val TAG = "BlackBoxLoader"
         private const val MUSE_PKG = "com.facebook.aura"

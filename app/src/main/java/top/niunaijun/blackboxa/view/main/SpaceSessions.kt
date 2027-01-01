@@ -1159,6 +1159,7 @@ private object ShortcutHistory {
         "back_edge_unclaimed", "back_edge_kept", "back_edge_cancel", "back_tap_mismatch",
         "back_drop_focus", "back_drop_yield", "back_drop_cover", "back_drop_lifecycle",
         "back_drop_idle", "back_drop_row", "back_drop_install", "back_drop_replaced",
+        "back_flick_recovered", "back_load_wait", "back_load_cancelled", "back_load_unresolved",
         "back_park_error", "resume_owner_invalid", "resume_window_changed",
         "resume_detached", "resume_callback_changed", "resume_not_root", "resume_wait_window",
         "resume_wait_callback", "resume_wait_root", "resume_back_recovered",

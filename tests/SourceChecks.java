@@ -816,6 +816,33 @@ public final class SourceChecks {
                     android.os.Handler.advance(140);
                     assert v.overlay.cover==null && v.layout==null && g.backs.pending!=null;
                     var originalBack=g.backs.pending;
+                    if (mode.startsWith("extraDoorFlick")) {
+                        // Five bindings in one profile. A loading gap must not
+                        // carry a Back into another selected tab or reordered row.
+                        android.os.Handler.advance(9000);
+                        android.view.WindowInsets.strip=28;
+                        int actions=android.view.accessibility.AccessibilityNodeInfo.total;
+                        var cb=g.window.callback;
+                        cb.dispatchTouchEvent(new android.view.MotionEvent(0));
+                        cb.dispatchTouchEvent(new android.view.MotionEvent(2,-7,11,16));
+                        cb.dispatchTouchEvent(new android.view.MotionEvent(2,-97,1,39));
+                        TabChecks.tree(v);
+                        var up=new android.view.MotionEvent(1,0,0,68);up.startX=165;
+                        cb.dispatchTouchEvent(up);
+                        assert android.view.MotionEvent.cancelled==1 && g.parked==0 && g.nativeBack==0;
+                        android.os.Handler.advance(300);
+                        assert g.parked==0 && g.nativeBack==0;
+                        var restored=tabs(g,mode.endsWith("Other")?0:i,5);
+                        if(mode.endsWith("Reorder"))
+                            TabChecks.tree(v,restored[1],restored[0],restored[2],restored[3],restored[4]);
+                        android.os.Handler.advance(600);
+                        originalBack.onBackInvoked();
+                        assert i!=0 && g.parked==(mode.endsWith("Same")?1:0) && g.nativeBack==0:mode;
+                        assert actions==android.view.accessibility.AccessibilityNodeInfo.total;
+                        assert nodes[i].clicks==1 && card.removals==0 && Activity.launched.size()==1;
+                        assert android.content.Context.homeRequests==0 && !g.finished;
+                        System.out.println("PASS five-Space loading guard "+mode);return;
+                    }
                     if (mode.startsWith("extraDoorHome")) {
                         boolean changed=mode.endsWith("Other");
                         if (changed) tabs(g,0,5);
@@ -2558,7 +2585,7 @@ public final class SourceChecks {
                 if(mode.endsWith("Missing"))TabChecks.tree(g.window.decor,resumedTarget);
                 if(mode.endsWith("Other"))TabChecks.tree(g.window.decor,MarkChecks.page(),MarkChecks.item("other-tab",true));
             }
-            android.os.Handler.advance(mode.startsWith("singleLabCoverBack")?40000:295);
+            android.os.Handler.advance((mode.startsWith("singleLabCoverBack") || mode.startsWith("singleLabFlickCover"))?40000:295);
             assert start(p.target).finished && am.moved.equals(List.of(g.task));
             var current=MarkChecks.item(tags[0],false);
             boolean chat=mode.contains("Chat");
@@ -2618,6 +2645,87 @@ public final class SourceChecks {
                 assert card.removals==0 && Activity.launched.size()==1 && resumedTarget.clicks==0 && wanted.clicks==1;
                 System.out.println("PASS "+mode);
                 return;
+            }
+            if(mode.startsWith("singleLabFlick")){
+                String kind=mode.substring("singleLabFlick".length());
+                boolean covered=kind.startsWith("Cover"), loading=kind.contains("Load");
+                boolean system=kind.startsWith("System"), ambiguous=kind.equals("Ambiguous");
+                android.os.Handler.advance(covered || kind.equals("Diagonal") ? 409 : 1200);
+                var v=g.window.decor;
+                var cb=g.window.callback;
+                var back=(android.window.OnBackAnimationCallback)g.backs.pending;
+                assert back!=null && g.parked==1 && (v.overlay.cover!=null)==covered:kind+" armed="+(back!=null)+" covered="+(v.overlay.cover!=null);
+                android.view.WindowInsets.strip=28;
+                int taps=android.view.accessibility.AccessibilityNodeInfo.total;
+                int sent=g.window.forwarded;
+                var down=new android.view.MotionEvent(0);
+                if(kind.equals("Outside")) down.startX=80;
+                if(kind.equals("Ime"))android.view.WindowInsets.ime=true;
+                cb.dispatchTouchEvent(down);
+                if(system){
+                    back.onBackStarted(new android.window.BackEvent());
+                    cb.dispatchTouchEvent(new android.view.MotionEvent(3));
+                    TabChecks.tree(v);
+                    back.onBackInvoked();
+                }else{
+                    // A brief diagonal lead, followed by a clear rightward
+                    // endpoint. No claim about the actual device coordinates.
+                    if(kind.equals("Multi")) cb.dispatchTouchEvent(new android.view.MotionEvent(5));
+                    cb.dispatchTouchEvent(new android.view.MotionEvent(2,-7,kind.equals("Vertical")?80:11,16));
+                    if(!kind.equals("ShortLead"))
+                        cb.dispatchTouchEvent(new android.view.MotionEvent(2,-97,1,39));
+                    if(kind.equals("Reverse"))cb.dispatchTouchEvent(new android.view.MotionEvent(2,55,0,55));
+                    if(kind.equals("Other"))TabChecks.tree(v,MarkChecks.page(),MarkChecks.item("other-tab",true));
+                    if(loading||ambiguous)TabChecks.tree(v);
+                    var up=new android.view.MotionEvent(kind.equals("Cancel")?3:1,0,0,
+                            kind.equals("Slow")?285:68);
+                    up.startX=kind.equals("Short")||ambiguous?31:down.startX+164;
+                    if(kind.equals("Steep"))up.startY+=96;
+                    cb.dispatchTouchEvent(up);
+                }
+                if(loading){
+                    assert g.parked==1 && g.nativeBack==0 && g.backs.pending==back:kind;
+                    assert extra.reportForHelp().contains("back_load_wait"):extra.reportForHelp();
+                    if(!covered && !system)assert android.view.MotionEvent.cancelled==1:kind;
+                    android.os.Handler.advance(190);
+                    assert g.parked==1 && g.nativeBack==0:kind;
+                    if(kind.endsWith("Drift"))TabChecks.tree(v,MarkChecks.page(),MarkChecks.item("different",true));
+                    else if(!kind.endsWith("Timeout"))TabChecks.tree(v,MarkChecks.page(),MarkChecks.item(tags[0],true));
+                    if(kind.endsWith("Token"))v.token=new android.os.Binder();
+                    if(kind.endsWith("Ime"))android.view.WindowInsets.ime=true;
+                    if(kind.endsWith("Touch"))cb.dispatchTouchEvent(new android.view.MotionEvent(0));
+                    if(kind.endsWith("Pause")){DualWatch.paused(g);DualWatch.event(g,3);}
+                    if(kind.endsWith("Cancel"))back.onBackCancelled();
+                    if(kind.endsWith("Busy"))android.os.SystemClock.now+=220;
+                }
+                if(ambiguous){
+                    android.os.Handler.advance(410);
+                    TabChecks.tree(v,MarkChecks.page(),MarkChecks.item(tags[0],true));
+                }
+                android.os.Handler.advance(800);
+                boolean park=List.of("ShortLead","Diagonal","Cover","CoverLoading","Load","SystemLoad").contains(kind);
+                assert g.parked==(park?2:1) && g.nativeBack==0:kind+" "+extra.reportForHelp();
+                if(park){
+                    assert g.backs.pending==null;
+                    if(!system){
+                        assert extra.reportForHelp().contains("back_flick_recovered"):extra.reportForHelp();
+                        if(!covered)assert android.view.MotionEvent.cancelled==1;
+                    }
+                    back.onBackInvoked();
+                    assert g.parked==2 && g.nativeBack==0;
+                }
+                if(covered)assert sent==g.window.forwarded;
+                if(!loading && !park)assert android.view.MotionEvent.cancelled==0:kind;
+                if(kind.endsWith("Timeout"))assert extra.reportForHelp().contains("back_load_unresolved");
+                if(ambiguous){
+                    assert g.backs.pending!=null && g.backs.pending!=back;
+                    g.backs.pending.onBackInvoked();
+                    assert g.parked==2 && g.nativeBack==0;
+                }
+                assert android.content.Context.homeRequests==0 && card.removals==0 && !g.finished;
+                assert Activity.launched.size()==1 && android.view.accessibility.AccessibilityNodeInfo.total==taps;
+                assert records.load(host,7,p.target.action)!=null;
+                System.out.println("PASS restored Space flick "+kind);return;
             }
             if(mode.startsWith("singleLabCoverBack")){
                 // A parked document has a valid callback before its cover lifts.
@@ -2722,8 +2830,10 @@ public final class SourceChecks {
                 android.os.Handler.advance(500);
                 assert extra.reportForHelp().contains("target_seen_before_input"):extra.reportForHelp();
                 boolean park=mode.endsWith("Stable") || mode.endsWith("Gap") || mode.endsWith("MissingPage");
-                boolean delegate=mode.endsWith("Changed") || mode.endsWith("Idle") ||
-                        mode.endsWith("StillMissing") || mode.endsWith("Drift");
+                // Never replay the original Back after a loading gap.
+                boolean delegate=mode.endsWith("Changed") || mode.endsWith("Idle");
+                if(mode.endsWith("StillMissing"))assert extra.reportForHelp().contains("back_load_unresolved");
+                if(mode.endsWith("Drift"))assert g.backs.pending==null && g.nativeBack==0;
                 assert g.parked==(park?2:1) && g.nativeBack==(delegate?1:0):mode;
                 assert card.removals==0 && Activity.launched.size()==1 && current.clicks==0;
                 System.out.println("PASS "+mode);

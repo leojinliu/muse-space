@@ -28,7 +28,7 @@ final class SpaceEntrance {
     // Available only after a previously armed root lost its row during warm-up.
     private TabProbe.Landing interruptedRow;
     private long tapUntil;
-    private int tapRetries;
+    private int tapRetries, tapLimit;
     private final Runnable retry = () -> afterTap(true);
     private OnBackInvokedDispatcher dispatcher;
     private TabProbe.Landing landing;
@@ -184,6 +184,7 @@ final class SpaceEntrance {
                 }
                 @Override public void onBackCancelled() {
                     if (back == this) {
+                        cancelBackRetry();
                         NotificationChecks.client(Client.back_system_cancelled);
                         observe("back_system_cancelled", null);
                     }
@@ -267,12 +268,15 @@ final class SpaceEntrance {
 
     boolean checkingTap() { return pending != null; }
 
-    boolean suspendTap() {
+    boolean suspendTap(boolean direction) {
         if (!armed()) return false;
         TabProbe.Landing proof = landing;
         clearLanding(Client.back_drop_tap);
         pending = proof;
-        tapUntil = android.os.SystemClock.elapsedRealtime() + 500L;
+        // An ambiguous drag is still forwarded. Only re-arm after a fresh
+        // exact match; never replay the drag or navigate on its behalf.
+        tapUntil = android.os.SystemClock.elapsedRealtime() + (direction ? 700L : 500L);
+        tapLimit = direction ? 4 : 2;
         tapRetries = 0;
         return handler.postDelayed(retry, 150L);
     }
@@ -302,7 +306,7 @@ final class SpaceEntrance {
                             return;
                         }
                     } else if (state == TabProbe.Landing.Result.LOADING && mayWait &&
-                            remaining >= 100L && tapRetries < 2 && handler.postDelayed(retry, 100L)) {
+                            remaining >= 100L && tapRetries < tapLimit && handler.postDelayed(retry, 100L)) {
                         tapRetries++;
                         NotificationChecks.client(Client.back_tap_loading);
                         return;
@@ -330,34 +334,42 @@ final class SpaceEntrance {
         backRetry = null;
     }
 
+    // Keep the original proof and deadline. A later gesture, focus loss,
+    // pause or detach invalidates pending work. A passive observer cannot
+    // see new touches, so it must never schedule a delayed navigation.
+    private static final int[] BACK_DELAYS = {48, 80, 112, 128};
+
     private boolean park(boolean systemBack) {
-        if (backRetry != null) return false;
-        return park(systemBack, false);
+        if (backRetry != null) return true;
+        return park(systemBack, 0, android.os.SystemClock.elapsedRealtime() + 450L);
     }
 
-    // Only the input guard can cancel on a new touch. Never delay an unclaimed
-    // edge UP, or a Back from a passive observer with no control of input.
-    private boolean recheckBack(TabProbe.Landing proof) {
-        long until = android.os.SystemClock.elapsedRealtime() + 120L;
+    private boolean recheckBack(TabProbe.Landing proof, boolean systemBack, int attempt, long until) {
+        if (!observesInput || attempt >= BACK_DELAYS.length) return false;
+        int delay = BACK_DELAYS[attempt];
+        long due = android.os.SystemClock.elapsedRealtime() + delay;
+        if (due > until) return false;
         backRetry = new Runnable() {
             @Override public void run() {
                 if (backRetry != this) return;
                 backRetry = null;
                 try {
-                    if (armed() && landing == proof && current.getAsBoolean() &&
-                            proof.token == decor.getWindowToken() && activity.hasWindowFocus() &&
-                            decor.hasWindowFocus() && keyboardHidden() && activity.isTaskRoot() &&
-                            !activity.isInMultiWindowMode() && !activity.isInPictureInPictureMode() &&
-                            android.os.SystemClock.elapsedRealtime() <= until) {
-                        park(true, true);
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (now <= until && now <= due + 72L && armed() && landing == proof &&
+                            current.getAsBoolean() && proof.token == decor.getWindowToken() &&
+                            activity.hasWindowFocus() && decor.hasWindowFocus() &&
+                            keyboardHidden() && activity.isTaskRoot() &&
+                            !activity.isInMultiWindowMode() && !activity.isInPictureInPictureMode()) {
+                        park(systemBack, attempt + 1, until);
                         return;
                     }
                 } catch (RuntimeException | LinkageError ignored) { }
                 NotificationChecks.client(Client.back_retry_cancelled);
             }
         };
-        if (handler.postDelayed(backRetry, 48L)) {
+        if (handler.postDelayed(backRetry, delay)) {
             NotificationChecks.client(Client.back_retry_loading);
+            if (attempt == 0) observe("back_load_wait", null);
             return true;
         }
         backRetry = null;
@@ -365,7 +377,8 @@ final class SpaceEntrance {
     }
 
     @SuppressWarnings("deprecation")
-    private boolean park(boolean systemBack, boolean retrying) {
+    private boolean park(boolean systemBack, int attempt, long until) {
+        boolean retrying = attempt != 0;
         if (!armed()) return false;
         if (!retrying) NotificationChecks.client(systemBack ? Client.back_system_invoked : Client.back_edge_attempt);
         observe(retrying ? "back_retry" : systemBack ? "back_system_invoked" : "back_edge_attempt", null);
@@ -376,8 +389,20 @@ final class SpaceEntrance {
             if (current.getAsBoolean() && keyboardHidden()) {
                 TabProbe.Landing.Result state = proof.inspect(activity, decor, current, false);
                 if (armed() && landing == proof && current.getAsBoolean()) {
-                    if (state == TabProbe.Landing.Result.LOADING && observesInput && systemBack &&
-                            !retrying && recheckBack(proof)) return false;
+                    if (!keyboardHidden() || android.os.SystemClock.elapsedRealtime() > until) {
+                        observe("back_load_cancelled", null);
+                        return true;
+                    }
+                    if (state == TabProbe.Landing.Result.LOADING) {
+                        if (!recheckBack(proof, systemBack, attempt, until)) {
+                            observe("back_load_unresolved", null);
+                            close(Client.back_drop_completed);
+                            leave.accept(null);
+                        }
+                        // Own the committed gesture, including edge UP. Never
+                        // deliver it to a screen that appeared during loading.
+                        return true;
+                    }
                     if (state == TabProbe.Landing.Result.SAME) {
                         // A verified root owns this gesture even if Android refuses
                         // to park. Do not pop Muse's history or send a second Back.
@@ -390,7 +415,7 @@ final class SpaceEntrance {
                     }
                 }
             }
-        } catch (Exception | LinkageError ignored) { /* Let Muse handle this Back below. */ }
+        } catch (Exception | LinkageError ignored) { /* No task move without proof. */ }
         mark(outcome.name());
         NotificationChecks.client(outcome);
         // Return value means consumed for edge UP. Keep the existing guard
@@ -398,7 +423,9 @@ final class SpaceEntrance {
         if (outcome == Client.back_refused) return true;
         close(Client.back_drop_completed);
         leave.accept(parked ? proof : null);
-        if (!parked && systemBack && !activity.isDestroyed() && !activity.isFinishing()) activity.onBackPressed();
-        return parked;
+        // Only a synchronous mismatch can be handed back to Muse.
+        if (!retrying && !parked && systemBack && !activity.isDestroyed() && !activity.isFinishing())
+            activity.onBackPressed();
+        return parked || retrying;
     }
 }

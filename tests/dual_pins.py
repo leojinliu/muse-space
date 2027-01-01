@@ -681,7 +681,7 @@ stubs = {
  public int getToolType(int i){return TOOL_TYPE_FINGER;}
  public float startX=1;
  public float getX(){return startX;}
- public float getY(){return 600;}
+ public float startY=600; public float getY(){return startY;}
  public long getDownTime(){return 0;}
  public static MotionEvent obtain(MotionEvent other){return new MotionEvent(other.action);}
  public static int cancelled;
@@ -1833,6 +1833,21 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False,popup=False):
             subprocess.run(["java","-ea","-Dtest.popup="+str(popup).lower(),"-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        if os.environ.get("MULTI_FLICK_ONLY"):
+            for mode in ("extraDoorFlickSame","extraDoorFlickOther","extraDoorFlickReorder"):
+                dest=t/mode;dest.mkdir()
+                run_source(dest,"extraSeed","SourceChecks")
+                run_source(dest,mode,"SourceChecks")
+            raise SystemExit(0)
+        if os.environ.get("FLICK_ONLY"):
+            for suffix in ("ShortLead","Diagonal","Outside","Reverse","Vertical","Slow","Short","Steep",
+                           "Multi","Cancel","Ime","Other","Cover","CoverLoading","Load","LoadDrift",
+                           "LoadTouch","LoadPause","LoadIme","LoadToken","LoadTimeout","LoadBusy",
+                           "SystemLoad","SystemLoadDrift","SystemLoadTimeout","SystemLoadCancel","Ambiguous"):
+                mode="singleLabFlick"+suffix
+                dest=t/mode;dest.mkdir()
+                run_source(dest,mode,"SourceChecks")
+            raise SystemExit(0)
         if os.environ.get("HOME_ONLY"):
             for suffix in ("System","Edge","Denied","Throw","DeniedChanged","EdgeThrow","IME","Child","Wrong","Cancel",
                            "Warm","Swap","Detach","Root","TwoSwaps","Token","Pause","Other","Late","Stale","Repeat"):
