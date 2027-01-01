@@ -313,7 +313,7 @@ object OfflinePollTests {
         }
         val poll = counts.report()
         check(poll.length <= 1024 && !poll.contains("=-"))
-        val heading = "Presence candidates (1.8.4 budgeted; fixture)\n"
+        val heading = "Presence candidates (1.8.5 budgeted; fixture)\n"
         val presence = heading + "p".repeat(61024 - heading.length)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence + "\nMuse source\n" + "界".repeat(40000)
         val inventory = "g".repeat(16000); val offline = "d".repeat(15000)
@@ -439,7 +439,7 @@ object OfflinePollTests {
         check(Thread.getAllStackTraces().keys.none { it.name == "musespace-offline-poll" })
         check(Poll.report() == "offline_poll_v1 disabled=1 notifications=0 content=0\n")
         testPreviews()
-        println("PASS 1.8.4 retired poller: inert startup, no notifications or reads; dormant reader/preview/privacy fixtures")
+        println("PASS 1.8.5 retired poller: inert startup, no notifications or reads; dormant reader/preview/privacy fixtures")
     }
 
     private fun testPreviews() {

@@ -815,7 +815,7 @@ class BlackBoxLoader {
     )
 
     // Producers reserve the first 58k for ordered evidence, before legacy class details.
-    // Whole lines only: session and v3 sections lead, so the shared 60k cap cannot cut them.
+    // Whole lines only: the notification model leads, followed by notification/presence evidence.
     private fun budgetPresenceSection(text: String): String {
         if (text.toByteArray(Charsets.UTF_8).size <= 58000) return text
         val out = StringBuilder()
@@ -867,7 +867,7 @@ class BlackBoxLoader {
     private val leaseContextClass = "L" + leaseContextName.replace('.', '/') + ";"
     private val leaseStringTargets = linkedSetOf("presence_surface", "host_lease", "operation_lease")
 
-    // 1.8.4: bounded static evidence only. Each lane has its own reservation;
+    // 1.8.5: bounded static evidence only. Each lane has its own reservation;
     // noise in one lane cannot evict posts, exact lease entries or release pairs.
     private class ProbeRows(private val lanes: List<String>, private val limit: Int = 24) {
         private val rows = lanes.associateWith { linkedMapOf<String, Int>() }
@@ -898,6 +898,12 @@ class BlackBoxLoader {
                 }
                 append("probe_lane ").append(lane).append(" retained=").append(rows.getValue(lane).size)
                     .append(" lines_omitted=").append(omitted).append('\n').append(body)
+            }
+        }
+        fun copyInto(target: ProbeRows) {
+            for (lane in lanes) {
+                for ((line, priority) in rows.getValue(lane)) target.add(lane, line, priority)
+                target.dropped[lane] = target.dropped.getValue(lane) + dropped.getValue(lane)
             }
         }
     }
@@ -977,6 +983,46 @@ class BlackBoxLoader {
         if (!target.contains("(Ljava/lang/String;")) return null
         if (!(method.startsWith("put") || method.startsWith("get") || method in setOf("hasExtra", "containsKey", "remove", "removeExtra"))) return null
         return args.getOrNull(1)?.let { literals[it] }?.takeIf { notificationKey(it) }
+    }
+
+    // 1.8.5: DEX metadata and reverse invokes only; never load or construct the model.
+    private val notificationModelClass = "LX/6hh;"
+    private fun notificationModelTarget(owner: String, name: String): String? = when {
+        owner == notificationModelClass && name == "<init>" -> "construct"
+        owner == "LX/6he;" && name in setOf("A00", "A01", "A05") -> name
+        else -> null
+    }
+
+    private fun notificationModelKeyLane(key: String): String? {
+        val words = key.replace(Regex("([a-z])([A-Z])"), "$1_$2").lowercase().split('_', '.')
+        return when {
+            "session" in words -> "session"
+            words.any { it in setOf("chat", "conversation", "thread") } -> "chat"
+            "target" in words -> "target"
+            else -> null
+        }
+    }
+
+    private class NotificationModelScan {
+        // Independent reservations: model bodies cannot evict signatures, callers
+        // or operand keys. All code is scanned even after the detail lanes fill.
+        val metadata = ProbeRows(listOf("field", "signature", "body"), 256)
+        val callers = ProbeRows(listOf("construct", "A00", "A01", "A05"), 256)
+        val extras = ProbeRows(listOf("session", "chat", "target"), 256)
+        var observed = false
+        var fields = 0L
+        var methods = 0L
+        var codeMethods = 0L
+        var callSites = 0L
+        var callerMethods = 0L
+        fun report(deadlineHit: Boolean, complete: Boolean): String =
+            "method_dump notif_model_v1 found=${fields + methods + callSites} owner=LX/6hh;" +
+                " read_only=1 values=0 content=0 guest_invocation=0 static_evidence=1" +
+                " scan_complete=${if (complete) 1 else 0} deadline_hit=${if (deadlineHit) 1 else 0}\n" +
+                "notif_model_control observed=${if (observed) 1 else 0} fields=$fields methods=$methods" +
+                " code_methods=$codeMethods call_sites=$callSites caller_methods=$callerMethods" +
+                " counts=observations zero_hits=not_proof_of_absence\n" +
+                metadata.report(3000) + callers.report(4800) + extras.report(3000)
     }
 
     private fun guestProbeOwner(owner: String): Boolean =
@@ -1248,6 +1294,7 @@ class BlackBoxLoader {
     private class CallerXrefScan(leaseTargets: Set<String>) {
         val notificationPost = NotificationPostScan()
         val notificationDump = NotificationDumpScan()
+        val notificationModel = NotificationModelScan()
         val presenceProbe = PresenceProbeScan()
         val sessionLink = SessionLinkScan()
         val leaseCallers = LeaseMethodRefs()
@@ -2192,6 +2239,8 @@ class BlackBoxLoader {
                 .append(pOmitted).append("\n")
         }
         return Triple(sb.toString(),
+            callerXrefs.notificationModel.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
+                skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
             callerXrefs.notificationPost.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
                 skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
             callerXrefs.sessionLink.report(!methodDeadlineHit && errors == 0 && skippedEntries == 0L &&
@@ -2454,6 +2503,7 @@ class BlackBoxLoader {
         val stateConstructorRefs = HashSet<Long>()
         val presenceMethodRefs = HashSet<Long>()
         val leaseMethodRefs = HashSet<Long>()
+        val notificationModelRefs = HashMap<Long, String>()
         var i = 0L
         var truncated = false
         while (i < methodIdsSize) {
@@ -2470,6 +2520,7 @@ class BlackBoxLoader {
                 val protoIdx = u16(off + 2).toLong()
                 val nameIdx = u32(off + 4)
                 val name = stringAt(nameIdx)
+                notificationModelTarget(typeAt(classIdx), name)?.let { notificationModelRefs[i] = it }
                 if (typeAt(classIdx) == presenceDumpClass) presenceMethodRefs.add(i)
                 if (typeAt(classIdx) == leaseDumpClass && name == "A00") leaseMethodRefs.add(i)
                 if (name == "<init>" && typeAt(classIdx) in lifecycleEventClasses) {
@@ -2671,6 +2722,9 @@ class BlackBoxLoader {
                     val dataOff = u32(base + 24).toInt()
                     val classDesc = typeAt(classIdx)
                     require(classDesc.startsWith("L"))
+                    val model = callerXrefs.notificationModel
+                    val modelClass = classDesc == notificationModelClass
+                    if (modelClass) model.observed = true
                     val notificationClass = if (classDesc in notificationDumpClasses)
                         callerXrefs.notificationDump.classes.getOrPut(classDesc) { NotificationDumpClass() } else null
                     val probeClass = PresenceProbeClass()
@@ -2710,18 +2764,32 @@ class BlackBoxLoader {
                     if (dataOff == 0 || (!guestProbeOwner(classDesc) && targetIdx.isEmpty() && leaseTargetIdx.isEmpty() && sessionTargetIdx.isEmpty() && !dumpClass && !namedProbe &&
                             lifecycleConstructors.isEmpty() && engineA0ARefs.isEmpty() &&
                             stateConstructorRefs.isEmpty() && stateFieldRefs.isEmpty() &&
-                            presenceMethodRefs.isEmpty() && leaseMethodRefs.isEmpty())) return@classEntry
+                            presenceMethodRefs.isEmpty() && leaseMethodRefs.isEmpty() && notificationModelRefs.isEmpty())) return@classEntry
                     require(dataOff >= 112 && dataOff < b.size)
                     var off = dataOff
                     val (staticFields, o1) = uleb(off); off = o1
                     val (instanceFields, o2) = uleb(off); off = o2
                     val (directMethods, o3) = uleb(off); off = o3
                     val (virtualMethods, o4) = uleb(off); off = o4
-                    var f = 0L
-                    while (f < staticFields + instanceFields) {
-                        val (_, n1) = uleb(off); off = n1
-                        val (_, n2) = uleb(off); off = n2
-                        f++
+                    for ((fieldGroup, count) in longArrayOf(staticFields, instanceFields).withIndex()) {
+                        var fieldIdx = 0L
+                        for (f in 0 until count) {
+                            if (f % 256L == 0L && System.currentTimeMillis() >= deadline) return i to true
+                            val (diff, n1) = uleb(off); off = n1
+                            val (access, n2) = uleb(off); off = n2
+                            fieldIdx += diff
+                            if (modelClass) {
+                                require(fieldIdx in 0 until fieldIdsSize)
+                                readDexEntry(metadata, invalidFields, fieldIdx.toInt()) {
+                                    val fieldBase = fieldIdsOff + (fieldIdx * 8).toInt()
+                                    require(typeAt(u16(fieldBase).toLong()) == classDesc)
+                                    val signature = classDesc + "." + stringAt(u32(fieldBase + 4)) +
+                                        ":" + typeAt(u16(fieldBase + 2).toLong())
+                                    model.fields++
+                                    model.metadata.add("field", "notif_model_field $signature access=$access static=${if (fieldGroup == 0) 1 else 0}")
+                                }
+                            }
+                        }
                     }
                     for (group in longArrayOf(
                             directMethods, virtualMethods)) {
@@ -2745,8 +2813,15 @@ class BlackBoxLoader {
                             readDexEntry(metadata, invalidMethods, methodIdx.toInt()) methodEntry@{
                                 validateMethod(methodIdx)
                                 val staticCaller = classDesc + "." + methodSignature(methodIdx)
+                                if (modelClass) {
+                                    require(typeAt(u16(methodIdsOff + (methodIdx * 8).toInt()).toLong()) == classDesc)
+                                    model.methods++
+                                    model.metadata.add("signature", "notif_model_signature $staticCaller access=$access code=${if (codeOff != 0L) 1 else 0}",
+                                        if (methodSignature(methodIdx).startsWith("<init>(")) 2 else 1)
+                                }
                                 notificationClass?.method(staticCaller, access.toInt(), codeOff != 0L)
                                 val staticGuest = guestProbeOwner(classDesc)
+                                val modelCaller = notificationModelRefs.isNotEmpty() && !classDesc.startsWith("Ltop/niunaijun/")
                                 val probeSignature = if (collectProbe) classDesc + "." + methodSignature(methodIdx) else null
                                 val probeInvokes = ArrayList<String>()
                                 val probeInvokePcs = ArrayList<Int>()
@@ -2775,6 +2850,9 @@ class BlackBoxLoader {
                                         gatewaySignature(methodIdx, access)
                                     } else null
                                 if (staticGuest) callerXrefs.notificationPost.codeMethods++
+                                if (modelCaller) model.codeMethods++
+                                val modelTargets = linkedMapOf<String, Pair<String, Int>>()
+                                val modelExtras = ProbeRows(listOf("session", "chat", "target"), 64)
                                 val literalRegisters = HashMap<Int, String>()
                                 val numberRegisters = HashMap<Int, Int>()
                                 val leaseTargets = linkedSetOf<String>()
@@ -2848,6 +2926,8 @@ class BlackBoxLoader {
                                             val fieldBase = fieldIdsOff + fieldIdx * 8
                                             val field = typeAt(u16(fieldBase).toLong()) + "." + stringAt(u32(fieldBase + 4)) +
                                                 ":" + typeAt(u16(fieldBase + 2).toLong())
+                                            if (modelClass) model.metadata.add("body",
+                                                "notif_model_field_access caller=$staticCaller pc=${(p - code - 16) / 2} opcode=$op field=$field")
                                             if (probeFields.size < 24 && field.length <= 512)
                                                 probeFields.add(ProbeField(field, op in 0x59..0x5f || op in 0x67..0x6d,
                                                     (p - code - 16) / 2))
@@ -2886,7 +2966,7 @@ class BlackBoxLoader {
                                                 u16(rBase).toLong())
                                             val rName = stringAt(
                                                 u32(rBase + 4))
-                                            if (staticGuest) {
+                                            if (staticGuest || modelCaller) {
                                                 val target = rClass + "." + methodSignature(refIdx)
                                                 val pc = (p - code - 16) / 2
                                                 val args = if (op in 0x74..0x78) {
@@ -2897,13 +2977,31 @@ class BlackBoxLoader {
                                                     val count = unit ushr 12
                                                     if (count <= 5) List(count) { if (it == 4) (unit ushr 8) and 15 else (packed ushr (it * 4)) and 15 } else emptyList()
                                                 } else emptyList()
-                                                notificationCall(callerXrefs.notificationPost, staticCaller, target, pc, args, literalRegisters, numberRegisters)
+                                                val extraKey = notificationExtraKey(target, args, literalRegisters)
+                                                if (modelClass) model.metadata.add("body",
+                                                    "notif_model_invoke caller=$staticCaller pc=$pc opcode=$op target=$target")
+                                                if (modelCaller) {
+                                                    notificationModelRefs[refIdx]?.let { lane ->
+                                                        // A constructor reference qualifies only at invoke-direct[/range].
+                                                        if (lane != "construct" || op == 0x70 || op == 0x76) {
+                                                            model.callSites++
+                                                            if (target !in modelTargets) {
+                                                                if (modelTargets.size < 256) modelTargets[target] = lane to pc
+                                                                else model.callers.add(lane, "notif_model_caller caller=$staticCaller access=$access pc=$pc target=$target")
+                                                            }
+                                                        }
+                                                    }
+                                                    if (extraKey != null) notificationModelKeyLane(extraKey)?.let { lane ->
+                                                        modelExtras.add(lane, "notif_model_extra_key caller=$staticCaller target=$target key=$extraKey relation=operand caller_relation=same_method_candidate")
+                                                    }
+                                                }
+                                                if (staticGuest) notificationCall(callerXrefs.notificationPost, staticCaller, target, pc, args, literalRegisters, numberRegisters)
                                                 notificationClass?.call(staticCaller, target, pc, op,
                                                     notificationExtraKey(target, args, literalRegisters))
-                                                leaseEntryCall(callerXrefs.presenceProbe.leaseEntry, staticCaller, target, pc)
-                                                if (rClass == "LX/6fe;" && rName in setOf("A00", "A01", "A02") && leaseTargets.size < 12)
+                                                if (staticGuest) leaseEntryCall(callerXrefs.presenceProbe.leaseEntry, staticCaller, target, pc)
+                                                if (staticGuest && rClass == "LX/6fe;" && rName in setOf("A00", "A01", "A02") && leaseTargets.size < 12)
                                                     leaseTargets.add(target)
-                                                if (probeCallKind(target) == "release" && releaseTargets.size < 12) releaseTargets.add(target)
+                                                if (staticGuest && probeCallKind(target) == "release" && releaseTargets.size < 12) releaseTargets.add(target)
                                             }
                                             // getStringExtra's key argument must be the immediately preceding
                                             // const-string register. Mere co-occurrence never establishes a route.
@@ -3012,12 +3110,12 @@ class BlackBoxLoader {
                                     }
                                     // Conservative straight-line operand tracking. Clear at control flow,
                                     // unknown writes and calls; never infer a key from mere adjacency.
-                                    if (staticGuest) {
+                                    if (staticGuest || modelCaller) {
                                         if (sIdx in 0 until stringIdsSize) {
-                                            callerXrefs.notificationPost.strings++
+                                            if (staticGuest) callerXrefs.notificationPost.strings++
                                             val value = stringAt(sIdx)
                                             val scheme = Regex("^(hatch|aura)(?:://|$)", RegexOption.IGNORE_CASE).find(value)?.groupValues?.get(1)?.lowercase()
-                                            if (scheme != null) callerXrefs.notificationPost.rows.add("deep_link",
+                                            if (staticGuest && scheme != null) callerXrefs.notificationPost.rows.add("deep_link",
                                                 "notification_deep_link caller=$staticCaller pc=${(p - code - 16) / 2} scheme=$scheme relation=literal_xref", 3)
                                             val reg = unit ushr 8
                                             numberRegisters.remove(reg)
@@ -3054,6 +3152,12 @@ class BlackBoxLoader {
                                     p += opcodeLen(op) * 2
                                 }
                                 recordProbeMethod()
+                                if (modelTargets.isNotEmpty()) {
+                                    model.callerMethods++
+                                    for ((target, site) in modelTargets) model.callers.add(site.first,
+                                        "notif_model_caller caller=$staticCaller access=$access pc=${site.second} target=$target")
+                                    modelExtras.copyInto(model.extras)
+                                }
                                 if (leaseTargets.isNotEmpty()) {
                                     for (entry in leaseTargets) for (release in releaseTargets)
                                         callerXrefs.presenceProbe.leaseEntry.rows.add("release",

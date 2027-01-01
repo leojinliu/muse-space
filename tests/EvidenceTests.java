@@ -164,6 +164,30 @@ public final class EvidenceTests {
         }
         assertCandidateRetention(withDump, withDump.replace("found=1 targets=5", "found=1 targets=5 deadline_hit=1"),
                 withDump.replace("found=1 targets=5", "found=1 targets=5 deadline_hit=1"));
+        String model = "method_dump notif_model_v1 found=3 read_only=1 values=0 content=0 guest_invocation=0\n"
+                + "notif_model_control observed=1 fields=1 methods=1 call_sites=1\n"
+                + "notif_model_field LX/6hh;.A00:Ljava/lang/String; access=1 static=0\n"
+                + "notif_model_signature LX/6hh;.<init>()V access=1 code=1\n"
+                + "notif_model_caller caller=LX/Caller;.call()V access=1 pc=0 target=LX/6he;.A05()V\n"
+                + "notif_model_extra_key caller=LX/Caller;.call()V target=Landroid/content/Intent;.getStringExtra(Ljava/lang/String;)Ljava/lang/String; key=target_id relation=operand caller_relation=same_method_candidate\n"
+                + "notif_model_invoke caller=LX/6hh;.<init>()V pc=0 opcode=112 target=Ljava/lang/Object;.<init>()V\n"
+                + "notif_model_field_access caller=LX/6hh;.<init>()V pc=3 opcode=91 field=LX/6hh;.A00:Ljava/lang/String;\n";
+        String withModel = withDump + model;
+        assertCandidateRetention(withDump, withModel, withModel);
+        assertCandidateRetention(withModel, withDump, withModel);
+        assertCandidateRetention(model, nextEmpty, model);
+        for (String prefix : new String[]{"notif_model_field ", "notif_model_signature ", "notif_model_caller ",
+                "notif_model_extra_key ", "notif_model_invoke ", "notif_model_field_access "}) {
+            String partial = model.lines().filter(line -> !line.startsWith(prefix))
+                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
+            assertCandidateRetention(withModel, withDump + partial, withModel);
+            // Each evidence type is protected independently, without metadata/post/lease hits.
+            String only = model.lines().filter(line -> line.startsWith(prefix))
+                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
+            assertCandidateRetention(only, nextEmpty, only);
+        }
+        String partialModel = withModel.replace("notif_model_v1 found=3", "notif_model_v1 found=3 deadline_hit=1");
+        assertCandidateRetention(withModel, partialModel, partialModel);
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);
@@ -658,7 +682,7 @@ public final class EvidenceTests {
         NotificationChecks.probeMcsConnection(new android.content.Intent("com.google.android.gcm.intent.SERVICE_STATE"));
         NotificationChecks.WRITER.submit(() -> {}).get();
         assert NotificationChecks.checkinProbeCounters(context).equals(mcs);
-        System.out.println("PASS 1.8.4 notification/lease evidence retention and passive MCS state positive controls");
+        System.out.println("PASS 1.8.5 notification/lease evidence retention and passive MCS state positive controls");
         System.out.println("PASS source hints, unknown/ambiguous, socket accounting, bounded rings, reset, registration windows");
     }
 }

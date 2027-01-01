@@ -31,7 +31,7 @@ def dex_fixture(with_strings=True):
                      fields, literals, bodies)
 
 
-def build_dex(methods, fields, literals, make_bodies):
+def build_dex(methods, fields, literals, make_bodies, field_groups=None, defined_owners=None):
     obj = 'Ljava/lang/Object;'
     types = sorted({owner for owner, _, _, _ in methods} | {obj} |
                    {result for _, _, result, _ in methods} |
@@ -44,6 +44,8 @@ def build_dex(methods, fields, literals, make_bodies):
     si = {s: i for i, s in enumerate(strings)}
     ti = {t: i for i, t in enumerate(types)}
     classes = list(dict.fromkeys(owner for owner, _, _, _ in methods))
+    if defined_owners is not None:
+        classes = [owner for owner in classes if owner in defined_owners]
     data = bytearray(112)
     data[:8] = b'dex\n035\0'
 
@@ -111,7 +113,13 @@ def build_dex(methods, fields, literals, make_bodies):
     for i, owner in enumerate(classes):
         defined = [j for j, method in enumerate(methods) if method[0] == owner]
         offset = len(data)
-        data.extend(b'\0\0' + uleb(len(defined)) + b'\0')
+        static, instance = (field_groups or {}).get(owner, ([], []))
+        data.extend(uleb(len(static)) + uleb(len(instance)) + uleb(len(defined)) + b'\0')
+        for group, access in ((static, 9), (instance, 1)):
+            previous = 0
+            for j in group:
+                data.extend(uleb(j - previous) + uleb(access))
+                previous = j
         previous = 0
         for j in defined:
             data.extend(uleb(j - previous) + uleb(1) + uleb(code_offsets.get(j, 0)))
@@ -205,7 +213,7 @@ def routing_and_presence_fixture():
     return build_dex(methods, fields, literals, bodies)
 
 
-def notification_v184_fixture():
+def notification_v185_fixture():
     post = 'Lcom/facebook/aura/notifications/MessagePoster;'
     route = 'Lcom/facebook/aura/DeepLinkActivity;'
     intent, string = 'Landroid/content/Intent;', 'Ljava/lang/String;'
@@ -309,6 +317,77 @@ def notification_dump_fixture():
             17: c('conversation_id', 1) + [0x0038, 2] + call(11, [0, 1, 2]),
         }
     return build_dex(methods, [], literals, bodies)
+
+
+def notification_model_fixture(callers_only=False):
+    model, helper = 'LX/6hh;', 'LX/6he;'
+    caller = 'LX/ModelCaller;'
+    string, intent, bundle = 'Ljava/lang/String;', 'Landroid/content/Intent;', 'Landroid/os/Bundle;'
+    methods = [
+        (model, '<init>', 'V', ()),                              # 0
+        (model, '<init>', 'V', (string, 'Z')),                    # 1
+        (model, 'getTarget', string, ()),                        # 2
+        (model, 'getTarget', 'Ljava/lang/Object;', ()),           # 3 no-code overload
+        (helper, 'A00', 'V', (model,)),                          # 4
+        (helper, 'A01', string, (intent,)),                      # 5
+        (helper, 'A05', 'V', ()),                               # 6
+        (helper, 'A05', string, ()),                            # 7 return-only overload
+        (helper, 'A02', 'V', ()),                               # 8 wrong name
+        ('LX/6heLookalike;', 'A00', 'V', ()),                    # 9 wrong owner
+        ('LX/6hhLookalike;', '<init>', 'V', ()),                 # 10 wrong owner
+        (intent, 'putExtra', intent, (string, string)),          # 11
+        (bundle, 'getString', string, (string,)),                # 12
+        ('Landroid/os/BaseBundle;', 'containsKey', 'Z', (string,)), # 13
+        ('Ljava/util/Objects;', 'requireNonNull', 'Ljava/lang/Object;', ('Ljava/lang/Object;',)), # 14
+        (caller, 'create', 'V', ()),                             # 15
+        (caller, 'late', 'V', ()),                               # 16
+        (caller, 'wrongOwner', 'V', ()),                         # 17
+        (caller, 'typeOnly', 'V', ()),                           # 18
+        (caller, 'wrongOpcode', 'V', ()),                        # 19
+        (caller, 'invalidKeys', 'V', ()),                        # 20
+        ('Landroidx/ModelBridge;', 'call', 'V', ()),              # 21
+        ('Ltop/niunaijun/Host;', 'call', 'V', ()),                # 22
+    ]
+    fields = [(model, 'A00', string), ('LX/Other;', 'A00', 'Z'), (model, 'A01', helper), (model, 'A02', '[I')]
+    keys = ['session_id', 'chat_id', 'targetId', 'thread_id', 'session_token', 'target_secret',
+            'PRIVATE_MESSAGE', 'PRIVATE_VALUE', 'hatch://session/PRIVATE_ID', 'session_12345']
+    for n in range(270):
+        methods.append(('LX/Noise;', 'create' + str(n), 'V', ()))
+
+    def bodies(invoke, const, ti):
+        def c(value, reg, jumbo=False):
+            data = const(value, jumbo); data[0] |= reg << 8; return data
+        def call(index, regs, opcode=0x6e):
+            return [opcode | len(regs) << 12, index, sum(r << (i * 4) for i, r in enumerate(regs))]
+        result = {
+            0: invoke(14, 0x70), 1: [0x5b, 0] + invoke(14), 2: [0x54, 2] + invoke(14),
+            # Keys precede construction and follow it; values/URI literals never leave the scanner.
+            15: c('session_id', 1) + c('PRIVATE_VALUE', 2) + call(11, [0, 1, 2])
+                + [0x22, ti[model]] + invoke(0, 0x70) + invoke(1, 0x76)
+                + c('chat_id', 5, True) + [0x0374, 11, 4]
+                + c('targetId', 1) + [0x1207] + call(12, [0, 2]),
+            # Late target calls remain visible after unrelated invoke-detail saturation.
+            16: invoke(14) * 320 + invoke(4) + invoke(5, 0x77) + invoke(6) + invoke(7, 0x77)
+                + c('thread_id', 1) + call(13, [0, 1]),
+            17: invoke(8) + invoke(9) + invoke(10, 0x70) + c('session_id', 1) + call(12, [0, 1]),
+            18: [0x22, ti[model]], 19: invoke(0),
+            20: invoke(6) + c('session_id', 2) + call(12, [0, 1])
+                + c('chat_id', 1) + [0x1112] + call(12, [0, 1])
+                + c('targetId', 1) + [0x0038, 2] + call(12, [0, 1])
+                + c('session_id', 1) + invoke(14) + call(12, [0, 1])
+                + c('session_token', 1) + call(12, [0, 1])
+                + c('target_secret', 1) + call(12, [0, 1])
+                + c('PRIVATE_MESSAGE', 1) + call(12, [0, 1])
+                + c('hatch://session/PRIVATE_ID', 1) + call(12, [0, 1])
+                + c('session_12345', 1) + call(12, [0, 1]),
+            21: c('targetId', 1) + call(12, [0, 1]) + invoke(6),
+            22: invoke(6) + c('session_id', 1) + call(12, [0, 1]),
+        }
+        for index in range(23, len(methods)):
+            result[index] = invoke(0, 0x70) * 3
+        return result
+    return build_dex(methods, fields, keys, bodies, {model: ([0], [2, 3])},
+                     {caller, 'LX/Noise;', 'Landroidx/ModelBridge;', 'Ltop/niunaijun/Host;'} if callers_only else None)
 
 
 def prepare(source, work):
@@ -550,7 +629,7 @@ def prepare(source, work):
         check(fullRoutes.report(true).contains("session_link_selected=none"))
 
         val notifications = CallerXrefScan(leaseStringTargets)
-        val notificationBytes = java.io.File(java.io.File(args[0]).parentFile, "notification-v184.dex").readBytes()
+        val notificationBytes = java.io.File(java.io.File(args[0]).parentFile, "notification-v185.dex").readBytes()
         val notificationMetadata = DexSourceMetadata()
         parseDexBytes(notificationBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
             LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), notifications, notificationMetadata)
@@ -627,6 +706,56 @@ def prepare(source, work):
         val exported = budgetPresenceSection(post + leases + dump + "legacy detail\n".repeat(10000))
         check(exported.startsWith(post + leases + dump) && exported.toByteArray().size <= 58000)
 
+        val modelScan = CallerXrefScan(leaseStringTargets)
+        val modelFiles = listOf("notif-model-callers.dex", "notif-model.dex")
+        for ((index, file) in modelFiles.withIndex()) {
+            val modelMeta = DexSourceMetadata()
+            val modelBytes = java.io.File(java.io.File(args[0]).parentFile, file).readBytes()
+            val result = parseDexBytes(modelBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), modelScan, modelMeta)
+            check(!result.second && modelMeta.skippedEntries == 0L)
+            if (index == 0) {
+                check(!modelScan.notificationModel.observed)
+                check(modelScan.notificationModel.callerMethods == 274L)
+            }
+        }
+        val modelReport = modelScan.notificationModel.report(false, true)
+        check(modelReport.contains("notif_model_v1 found="))
+        check(modelReport.contains("read_only=1 values=0 content=0 guest_invocation=0"))
+        check(modelReport.contains("scan_complete=1 deadline_hit=0"))
+        check(modelReport.contains("observed=1 fields=3 methods=4"))
+        check(modelReport.contains("notif_model_field LX/6hh;.A00:Ljava/lang/String; access=9 static=1"))
+        check(modelReport.contains("notif_model_field LX/6hh;.A01:LX/6he; access=1 static=0"))
+        check(modelReport.contains("notif_model_field LX/6hh;.A02:[I access=1 static=0"))
+        for (signature in listOf("<init>()V", "<init>(Ljava/lang/String;Z)V", "getTarget()Ljava/lang/String;", "getTarget()Ljava/lang/Object;"))
+            check(modelReport.contains("notif_model_signature LX/6hh;.$signature access=1 code="))
+        check(modelReport.contains("getTarget()Ljava/lang/Object; access=1 code=0"))
+        check(modelReport.contains("notif_model_field_access caller=LX/6hh;"))
+        check(modelReport.contains("notif_model_invoke caller=LX/6hh;"))
+        for (target in listOf("LX/6hh;.<init>()V", "LX/6hh;.<init>(Ljava/lang/String;Z)V",
+                "LX/6he;.A00(LX/6hh;)V", "LX/6he;.A01(Landroid/content/Intent;)Ljava/lang/String;",
+                "LX/6he;.A05()V", "LX/6he;.A05()Ljava/lang/String;")) check(modelReport.contains("target=$target"))
+        for (key in listOf("session_id", "chat_id", "targetId", "thread_id")) check(modelReport.contains("key=$key relation=operand"))
+        check(modelReport.contains("notif_model_caller caller=Landroidx/ModelBridge;.call()V"))
+        check(modelReport.lines().any { it.startsWith("notif_model_extra_key caller=Landroidx/ModelBridge;.call()V") })
+        for (bad in listOf("wrongOwner", "typeOnly", "wrongOpcode", "Lookalike", "Ltop/niunaijun/", "PRIVATE", "token", "secret", "://", "12345"))
+            check(!modelReport.contains(bad)) { bad }
+        check(modelReport.lines().none { it.startsWith("notif_model_extra_key ") && it.contains("invalidKeys") })
+        check(Regex("probe_lane construct retained=256 lines_omitted=[1-9]").containsMatchIn(modelReport))
+        check(modelReport.toByteArray().size <= 11500)
+        val modelMissing = expired.notificationModel.report(true, false)
+        check(modelMissing.contains("found=0") && modelMissing.contains("scan_complete=0 deadline_hit=1"))
+        val modelExport = budgetPresenceSection(modelReport + post + leases + dump + "legacy detail\n".repeat(10000))
+        check(modelExport.startsWith(modelReport + post + leases + dump) && modelExport.toByteArray().size <= 58000)
+        // Saturation of unrelated targets never hides the other caller/key lanes.
+        check(modelReport.contains("probe_lane A00 retained=1"))
+        check(modelReport.contains("probe_lane A01 retained=1"))
+        check(modelReport.contains("probe_lane A05 retained=4"))
+        val beforeSites = modelScan.notificationModel.callSites
+        parseDexBytes(notificationBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+            LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), modelScan, DexSourceMetadata())
+        check(modelScan.notificationModel.callSites == beforeSites) // IDs never leak between DEX files.
+
         // Loading metadata must not initialize a guest. This fixture's static
         // initializer and methods throw if any probe accidentally invokes them.
         val description = describeXrefClasses(PresenceEntryTests::class.java.classLoader, emptyList(), null, 20000)
@@ -644,7 +773,7 @@ def prepare(source, work):
         val missing = describeGatewayMethods(emptyMap(), true)
         check(missing.contains("method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1"))
         check(missing.startsWith("method_dump lease_entry_v1 targets=1 found=0 deadline_hit=1"))
-        println("PASS 1.8.4 actual Kotlin notification/lease/entry dumps, full descriptors, operand keys, privacy, late calls, caps and no initialization")
+        println("PASS 1.8.5 actual Kotlin notification/lease/entry dumps, full descriptors, operand keys, privacy, late calls, caps and no initialization")
     }
 '''
     test = work / 'PresenceEntryTests.kt'
@@ -682,6 +811,8 @@ class `5sf` {
     probe = work / 'presence-v2.dex'
     probe.write_bytes(presence_v2_fixture())
     dexes.append(probe)
-    (work / 'notification-v184.dex').write_bytes(notification_v184_fixture())
+    (work / 'notification-v185.dex').write_bytes(notification_v185_fixture())
     (work / 'notification-dump.dex').write_bytes(notification_dump_fixture())
+    (work / 'notif-model.dex').write_bytes(notification_model_fixture())
+    (work / 'notif-model-callers.dex').write_bytes(notification_model_fixture(callers_only=True))
     return [test, guest], dexes
