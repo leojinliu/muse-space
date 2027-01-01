@@ -313,7 +313,7 @@ object OfflinePollTests {
         }
         val poll = counts.report()
         check(poll.length <= 1024 && !poll.contains("=-"))
-        val heading = "Presence candidates (1.8.8 budgeted; fixture)\n"
+        val heading = "Presence candidates (1.8.9 budgeted; fixture)\n"
         val presence = heading + "p".repeat(61024 - heading.length)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence + "\nMuse source\n" + "界".repeat(40000)
         val inventory = "g".repeat(16000); val offline = "d".repeat(15000)

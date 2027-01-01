@@ -267,6 +267,32 @@ public final class EvidenceTests {
         assertCandidateRetention(withBuilder, partialBuilder, partialBuilder);
         String emptyBuilder = "method_dump notif_builder_v1 found=0 targets=2\nnotif_builder_control owner=LX/6gB; observed=0\n";
         assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + emptyBuilder, storedFields);
+        String flow = "method_dump notif_flow_v1 found=8 targets=4 read_only=1 values=0 content=0 guest_invocation=0\n"
+                + "notif_flow_control owner=LX/29F; observed=1 fields=1 constructors=1 emits=1 invokes=1 call_sites=1\n"
+                + "notif_flow_field LX/29F;.A00:LX/4sB; access=1 static=0\n"
+                + "notif_flow_signature LX/29F;.<init>(LX/4sB;)V access=1 code=1 kind=constructor\n"
+                + "notif_flow_signature LX/29F;.emit(Ljava/lang/Object;)V access=1 code=1 kind=emit\n"
+                + "notif_flow_field LX/4sB;.A00:I access=1 static=0\n"
+                + "notif_flow_signature LX/73x;.<init>(LX/6gJ;)V access=1 code=1 kind=constructor\n"
+                + "notif_flow_signature LX/6gJ;.<init>()V access=1 code=1 kind=constructor\n"
+                + "notif_flow_invoke caller=LX/29F;.emit(Ljava/lang/Object;)V pc=0 opcode=110 target=LX/6gB;.A00()V\n"
+                + "notif_flow_caller caller=LX/Caller;.call()V access=1 pc=0 opcode=110 target=LX/29F;.emit(Ljava/lang/Object;)V\n";
+        String withFlow = withBuilder + flow;
+        assertCandidateRetention(withBuilder, withFlow, withFlow);
+        assertCandidateRetention(withFlow, withBuilder, withFlow);
+        assertCandidateRetention(flow, nextEmpty, flow);
+        for (String line : flow.split("\\n")) {
+            if (!line.matches("notif_flow_(field|signature|invoke|caller) .*")) continue;
+            assertCandidateRetention(withFlow, withFlow.replace(line + "\n", ""), withFlow);
+            assertCandidateRetention(line + "\n", nextEmpty, line + "\n");
+        }
+        String partialFlow = withFlow.replace("notif_flow_v1 found=8", "notif_flow_v1 found=8 deadline_hit=1");
+        assertCandidateRetention(withFlow, partialFlow, partialFlow);
+        String emptyFlow = "method_dump notif_flow_v1 found=0 targets=4\nnotif_flow_control owner=LX/29F; observed=0\n";
+        assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + emptyFlow, storedFields);
+        // New flow evidence cannot erase an existing presence or builder result.
+        assertCandidateRetention(withBuilder, flow, withBuilder);
+        assertCandidateRetention(withFlow, flow, withFlow);
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);

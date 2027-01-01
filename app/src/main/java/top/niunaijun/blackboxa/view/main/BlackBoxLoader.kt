@@ -815,7 +815,7 @@ class BlackBoxLoader {
     )
 
     // Producers reserve the first 58k for ordered evidence, before legacy class details.
-    // Whole lines only: builder/FCM evidence leads, with presence reserved before legacy dumps.
+    // Whole lines only: flow evidence leads, with presence reserved before legacy dumps.
     private fun budgetPresenceSection(text: String): String {
         if (text.toByteArray(Charsets.UTF_8).size <= 58000) return text
         val out = StringBuilder()
@@ -1280,6 +1280,69 @@ class BlackBoxLoader {
         }
     }
 
+    // 1.8.9: exact flow/model DEX metadata only; never load, initialize or invoke guests.
+    private val notificationFlowClasses get() = NotificationFlowScan.owners
+
+    private class NotificationFlowClass(val flow: Boolean) {
+        // Emit bodies, reverse calls and each model have independent reservations.
+        val rows = ProbeRows(if (flow) listOf("field", "constructor", "emit", "invoke", "caller")
+            else listOf("field", "constructor"), 256)
+        private val targets = linkedSetOf<String>()
+        private val callers = linkedSetOf<String>()
+        var observed = false
+        var fields = 0L
+        var constructors = 0L
+        var emits = 0L
+        var invokes = 0L
+        var callSites = 0L
+        fun method(signature: String, name: String, access: Long, code: Boolean) {
+            val lane = when {
+                name == "<init>" -> { constructors++; "constructor" }
+                flow && name == "emit" -> { emits++; "emit" }
+                else -> return
+            }
+            rows.add(lane, "notif_flow_signature $signature access=$access code=${if (code) 1 else 0} kind=$lane")
+        }
+        fun call(caller: String, target: String, pc: Int, opcode: Int) {
+            invokes++
+            // Preserve late distinct targets even after repeated invoke sites fill a lane.
+            val priority = if (target.length <= 1024 && target !in targets && targets.size < 256) {
+                targets.add(target); 2
+            } else 1
+            rows.add("invoke", "notif_flow_invoke caller=$caller pc=$pc opcode=$opcode target=$target", priority)
+        }
+        fun caller(caller: String, target: String, access: Long, pc: Int, opcode: Int) {
+            callSites++
+            val identity = "$caller->$target"
+            if (identity in callers) return
+            if (identity.length <= 2048 && callers.size < 256) callers.add(identity)
+            rows.add("caller", "notif_flow_caller caller=$caller access=$access pc=$pc opcode=$opcode target=$target")
+        }
+    }
+
+    private class NotificationFlowScan {
+        companion object {
+            const val flowOwner = "LX/29F;"
+            val owners = linkedSetOf(flowOwner, "LX/4sB;", "LX/73x;", "LX/6gJ;")
+        }
+        val classes = linkedMapOf<String, NotificationFlowClass>()
+        fun entry(owner: String) = classes.getOrPut(owner) { NotificationFlowClass(owner == flowOwner) }
+        fun report(deadlineHit: Boolean, complete: Boolean): String = buildString {
+            val found = classes.values.sumOf { it.fields + it.constructors + it.emits + it.callSites }
+            append("method_dump notif_flow_v1 found=$found targets=4 read_only=1 values=0 content=0 guest_invocation=0 static_evidence=1")
+            append(" scan_complete=${if (complete) 1 else 0} deadline_hit=${if (deadlineHit) 1 else 0}\n")
+            for (owner in owners) {
+                val entry = classes[owner]
+                append("notif_flow_control owner=$owner observed=${if (entry?.observed == true) 1 else 0}")
+                append(" fields=${entry?.fields ?: 0} constructors=${entry?.constructors ?: 0} emits=${entry?.emits ?: 0}")
+                append(" invokes=${entry?.invokes ?: 0} call_sites=${entry?.callSites ?: 0}\n")
+                // Leave the existing builder, FCM and presence reservations inside 58k.
+                if (entry != null) append(entry.rows.report(if (owner == flowOwner) 8500 else 2000))
+            }
+            append("notif_flow_v1 counts=observations zero_hits=not_proof_of_absence\n")
+        }
+    }
+
     private fun guestProbeOwner(owner: String): Boolean =
         !owner.startsWith("Ltop/niunaijun/") && !owner.startsWith("Landroid/") &&
             !owner.startsWith("Landroidx/") && !owner.startsWith("Ljava/") && !owner.startsWith("Lkotlin/")
@@ -1547,6 +1610,7 @@ class BlackBoxLoader {
     }
     // Separate from XrefCandidate: diagnostic callers must never enter tries.
     private class CallerXrefScan(leaseTargets: Set<String>) {
+        val notificationFlow = NotificationFlowScan()
         val notificationBuilder = NotificationBuilderScan()
         val fcmEntry = FcmEntryScan()
         val notificationPost = NotificationPostScan()
@@ -2497,6 +2561,8 @@ class BlackBoxLoader {
                 .append(pOmitted).append("\n")
         }
         return Triple(sb.toString(),
+            callerXrefs.notificationFlow.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
+                skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
             callerXrefs.notificationBuilder.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
                 skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
             callerXrefs.fcmEntry.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
@@ -2770,6 +2836,7 @@ class BlackBoxLoader {
         val notificationModelRefs = HashMap<Long, String>()
         val notificationCallerRefs = HashMap<Long, String>()
         val notificationBuilderRefs = HashMap<Long, String>()
+        val notificationFlowRefs = HashSet<Long>()
         var i = 0L
         var truncated = false
         while (i < methodIdsSize) {
@@ -2786,6 +2853,8 @@ class BlackBoxLoader {
                 val protoIdx = u16(off + 2).toLong()
                 val nameIdx = u32(off + 4)
                 val name = stringAt(nameIdx)
+                if (typeAt(classIdx) == NotificationFlowScan.flowOwner && name in setOf("<init>", "emit"))
+                    notificationFlowRefs.add(i)
                 if (typeAt(classIdx) in notificationBuilderClasses) notificationBuilderRefs[i] = typeAt(classIdx)
                 notificationModelTarget(typeAt(classIdx), name)?.let { notificationModelRefs[i] = it }
                 if (typeAt(classIdx) in notificationCallerClasses && name == "<init>")
@@ -2995,6 +3064,8 @@ class BlackBoxLoader {
                     val model = callerXrefs.notificationModel
                     val modelClass = classDesc == notificationModelClass
                     if (modelClass) model.observed = true
+                    val notificationFlowClass = if (classDesc in notificationFlowClasses)
+                        callerXrefs.notificationFlow.entry(classDesc).also { it.observed = true } else null
                     val notificationBuilderClass = if (classDesc in notificationBuilderClasses)
                         callerXrefs.notificationBuilder.entry(classDesc).also { it.observed = true } else null
                     val notificationCoroutine = if (classDesc in notificationCallerClasses)
@@ -3041,7 +3112,7 @@ class BlackBoxLoader {
                             lifecycleConstructors.isEmpty() && engineA0ARefs.isEmpty() &&
                             stateConstructorRefs.isEmpty() && stateFieldRefs.isEmpty() &&
                             presenceMethodRefs.isEmpty() && leaseMethodRefs.isEmpty() && notificationModelRefs.isEmpty() &&
-                            notificationCallerRefs.isEmpty() && notificationBuilderRefs.isEmpty())) return@classEntry
+                            notificationCallerRefs.isEmpty() && notificationBuilderRefs.isEmpty() && notificationFlowRefs.isEmpty())) return@classEntry
                     require(dataOff >= 112 && dataOff < b.size)
                     var off = dataOff
                     val (staticFields, o1) = uleb(off); off = o1
@@ -3055,13 +3126,17 @@ class BlackBoxLoader {
                             val (diff, n1) = uleb(off); off = n1
                             val (access, n2) = uleb(off); off = n2
                             fieldIdx += diff
-                            if (modelClass || notificationCoroutine != null || notificationBuilderClass != null) {
+                            if (modelClass || notificationCoroutine != null || notificationBuilderClass != null || notificationFlowClass != null) {
                                 require(fieldIdx in 0 until fieldIdsSize)
                                 readDexEntry(metadata, invalidFields, fieldIdx.toInt()) {
                                     val fieldBase = fieldIdsOff + (fieldIdx * 8).toInt()
                                     require(typeAt(u16(fieldBase).toLong()) == classDesc)
                                     val signature = classDesc + "." + stringAt(u32(fieldBase + 4)) +
                                         ":" + typeAt(u16(fieldBase + 2).toLong())
+                                    if (notificationFlowClass != null) {
+                                        notificationFlowClass.fields++
+                                        notificationFlowClass.rows.add("field", "notif_flow_field $signature access=$access static=${if (fieldGroup == 0) 1 else 0}")
+                                    }
                                     if (notificationBuilderClass != null) {
                                         notificationBuilderClass.fields++
                                         notificationBuilderClass.rows.add("field", "notif_builder_field $signature access=$access static=${if (fieldGroup == 0) 1 else 0}")
@@ -3101,6 +3176,9 @@ class BlackBoxLoader {
                                 validateMethod(methodIdx)
                                 val staticCaller = classDesc + "." + methodSignature(methodIdx)
                                 require(typeAt(u16(methodIdsOff + (methodIdx * 8).toInt()).toLong()) == classDesc)
+                                val flowMethodName = methodSignature(methodIdx).substringBefore('(')
+                                notificationFlowClass?.method(staticCaller, flowMethodName, access, codeOff != 0L)
+                                val flowEmit = notificationFlowClass?.flow == true && flowMethodName == "emit"
                                 if (notificationBuilderClass != null) {
                                     notificationBuilderClass.methods++
                                     notificationBuilderClass.rows.add("signature", "notif_builder_signature $staticCaller access=$access code=${if (codeOff != 0L) 1 else 0}")
@@ -3126,6 +3204,7 @@ class BlackBoxLoader {
                                 val modelCaller = notificationModelRefs.isNotEmpty() && !classDesc.startsWith("Ltop/niunaijun/")
                                 val coroutineCaller = notificationCallerRefs.isNotEmpty() && !classDesc.startsWith("Ltop/niunaijun/")
                                 val builderCaller = notificationBuilderRefs.isNotEmpty() && !classDesc.startsWith("Ltop/niunaijun/")
+                                val flowCaller = notificationFlowRefs.isNotEmpty() && !classDesc.startsWith("Ltop/niunaijun/")
                                 val probeSignature = if (collectProbe) classDesc + "." + methodSignature(methodIdx) else null
                                 val probeInvokes = ArrayList<String>()
                                 val probeInvokePcs = ArrayList<Int>()
@@ -3282,6 +3361,11 @@ class BlackBoxLoader {
                                                     if (count <= 5) List(count) { if (it == 4) (unit ushr 8) and 15 else (packed ushr (it * 4)) and 15 } else emptyList()
                                                 } else emptyList()
                                                 val extraKey = notificationExtraKey(target, args, literalRegisters)
+                                                if (flowEmit) notificationFlowClass!!.call(staticCaller, target, pc, op)
+                                                if (flowCaller && refIdx in notificationFlowRefs && op in 0x6e..0x78 &&
+                                                    (rName != "<init>" || op == 0x70 || op == 0x76))
+                                                    callerXrefs.notificationFlow.entry(NotificationFlowScan.flowOwner)
+                                                        .caller(staticCaller, target, access, pc, op)
                                                 notificationBuilderClass?.call(staticCaller, target, pc, op,
                                                     notificationBuilderKey(target, args, literalRegisters), notificationBuilder(target))
                                                 if (builderCaller && op in 0x6e..0x78) {

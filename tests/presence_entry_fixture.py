@@ -583,6 +583,59 @@ def notification_builder_fixture(callers_only=False):
                      {'LX/BuilderCaller;', 'Landroidx/BuilderBridge;', 'Ltop/niunaijun/Host;'} if callers_only else None)
 
 
+def notification_flow_fixture(callers_only=False):
+    flow = 'LX/29F;'
+    models = ['LX/4sB;', 'LX/73x;', 'LX/6gJ;']
+    obj, string = 'Ljava/lang/Object;', 'Ljava/lang/String;'
+    continuation = 'Lkotlin/coroutines/Continuation;'
+    methods = [(flow, '<init>', 'V', ()),                         # 0
+               (flow, '<init>', 'V', (models[0],)),             # 1
+               (flow, 'emit', obj, (obj, continuation)),        # 2
+               (flow, 'emit', 'V', (models[1],)),               # 3
+               (flow, 'emit', obj, (models[1],)),               # 4 no code
+               (flow, 'emitOther', 'V', ()),                    # 5 excluded body
+               (flow, '<clinit>', 'V', ()),                     # 6 excluded metadata
+               ('Ljava/util/Objects;', 'requireNonNull', obj, (obj,)), # 7
+               ('LX/6gB;', 'A00', 'V', (models[2],)),            # 8 late guest
+               ('Landroid/app/Notification$Builder;', 'build', 'Landroid/app/Notification;', ()), # 9
+               ('Lkotlin/Helper;', 'suspendCall', obj, ()),      # 10
+               ('LX/FlowCaller;', 'create', 'V', ()),            # 11
+               ('LX/FlowCaller;', 'late', 'V', ()),              # 12
+               ('Landroidx/FlowBridge;', 'call', 'V', ()),        # 13
+               ('LX/FlowCaller;', 'typeOnly', 'V', ()),          # 14
+               ('LX/FlowCaller;', 'wrongOpcode', 'V', ()),       # 15
+               ('LX/FlowCaller;', 'wrongOwner', 'V', ()),        # 16
+               ('LX/29FLookalike;', 'emit', 'V', ()),            # 17
+               ('Ltop/niunaijun/Host;', 'call', 'V', ()),         # 18
+               ('LX/ExcludedBody;', 'call', 'V', ())]           # 19
+    fields, groups = [], {}
+    for owner in [flow, *models]:
+        first = len(fields)
+        fields += [(owner, 'A00', obj), (owner, 'A01', 'I'), (owner, 'A02', '[Ljava/lang/String;')]
+        groups[owner] = ([first], [first + 1, first + 2])
+    for owner in models:
+        methods += [(owner, '<init>', 'V', ()), (owner, '<init>', 'V', (string, 'I')),
+                    (owner, 'otherMethod', 'V', ())]
+    literals = ['PRIVATE_MESSAGE_BODY', 'token=PRIVATE_TOKEN', 'hatch://thread/PRIVATE_ID',
+                'hatch_notif_PRIVATE_VALUE']
+
+    def bodies(invoke, const, ti):
+        code = sum((const(value, i % 2 == 0) for i, value in enumerate(literals)), [])
+        code += invoke(7) * 320 + invoke(8, 0x77) + invoke(9) + invoke(10)
+        result = {0: invoke(19), 1: invoke(19), 2: code, 3: invoke(10),
+                  5: invoke(19), 6: invoke(19),
+                  11: invoke(0, 0x70) * 320 + invoke(1, 0x76) + invoke(2, 0x72),
+                  12: invoke(7) * 320 + invoke(3, 0x78), 13: invoke(4, 0x74),
+                  14: [0x22, ti[flow]], 15: invoke(0) + invoke(1, 0x74),
+                  16: invoke(17), 17: invoke(19), 18: invoke(2)}
+        for index in range(20, len(methods)):
+            result[index] = invoke(19)
+        return result
+    return build_dex(methods, fields, literals, bodies, groups,
+                     {'LX/FlowCaller;', 'Landroidx/FlowBridge;', 'Ltop/niunaijun/Host;'} if callers_only else None,
+                     virtual_methods={2, 3, 4})
+
+
 def prepare(source, work):
     def section(start, end):
         return start + source.split(start, 1)[1].split(end, 1)[0]
@@ -1053,7 +1106,7 @@ def prepare(source, work):
         check(crowdedReport.contains("lines_omitted=") && !crowdedReport.contains("lines_omitted=0\nfcm_hatch_notif"))
         check(budgetPresenceSection(fcmReport + "tail\n".repeat(20000)).startsWith(fcmReport))
         check(budgetPresenceSection(fcmReport + "tail\n".repeat(20000)).toByteArray(Charsets.UTF_8).size <= 58000)
-        println("PASS 1.8.8 actual Kotlin FCM cross-DEX inheritance, exact overrides, late getters, xrefs, channel operands, privacy, cycles and caps")
+        println("PASS 1.8.9 actual Kotlin FCM cross-DEX inheritance, exact overrides, late getters, xrefs, channel operands, privacy, cycles and caps")
 
         val builderScan = CallerXrefScan(leaseStringTargets)
         val builderXrefs = ArrayList<XrefCandidate>()
@@ -1102,7 +1155,87 @@ def prepare(source, work):
         val protectedBuilders = builderReport + fcmReport + leases
         val exportBuilders = budgetPresenceSection(protectedBuilders + "tail\n".repeat(20000))
         check(exportBuilders.startsWith(protectedBuilders) && exportBuilders.toByteArray().size <= 58000)
-        println("PASS 1.8.8 actual Kotlin exact builder fields/methods, full operand keys, late builder/PendingIntent targets, reverse callers, privacy and caps")
+        println("PASS 1.8.9 actual Kotlin exact builder fields/methods, full operand keys, late builder/PendingIntent targets, reverse callers, privacy and caps")
+
+        val flowScan = CallerXrefScan(leaseStringTargets)
+        val flowXrefs = ArrayList<XrefCandidate>()
+        for ((index, file) in listOf("notif-flow-callers.dex", "notif-flow.dex").withIndex()) {
+            val bytes = java.io.File(java.io.File(args[0]).parentFile, file).readBytes()
+            val meta = DexSourceMetadata()
+            val parsed = parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                LinkedHashSet(), LongArray(3), flowXrefs, LinkedHashMap(), flowScan, meta)
+            check(!parsed.second && meta.skippedEntries == 0L)
+            if (index == 0) {
+                val partial = flowScan.notificationFlow.report(false, false)
+                check(partial.contains("owner=LX/29F; observed=0"))
+                check(partial.contains("notif_flow_caller caller=LX/FlowCaller;"))
+            }
+        }
+        check(flowXrefs.isEmpty())
+        val flowReport = flowScan.notificationFlow.report(false, true)
+        check(flowReport.startsWith("method_dump notif_flow_v1 found="))
+        check(flowReport.contains("read_only=1 values=0 content=0 guest_invocation=0"))
+        check(flowReport.contains("scan_complete=1 deadline_hit=0"))
+        for (owner in notificationFlowClasses) {
+            check(flowReport.contains("notif_flow_control owner=$owner observed=1 fields=3 constructors=2 emits=" +
+                if (owner == NotificationFlowScan.flowOwner) "3" else "0"))
+            check(flowReport.contains("notif_flow_field $owner.A00:Ljava/lang/Object; access=9 static=1"))
+            check(flowReport.contains("notif_flow_field $owner.A01:I access=1 static=0"))
+            check(flowReport.contains("notif_flow_field $owner.A02:[Ljava/lang/String; access=1 static=0"))
+            check(flowReport.contains("notif_flow_signature $owner.<init>()V access=1 code=1 kind=constructor"))
+            if (owner != NotificationFlowScan.flowOwner)
+                check(flowReport.contains("notif_flow_signature $owner.<init>(Ljava/lang/String;I)V access=1 code=1 kind=constructor"))
+        }
+        for (signature in listOf("<init>(LX/4sB;)V", "emit(Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                "emit(LX/73x;)V", "emit(LX/73x;)Ljava/lang/Object;"))
+            check(flowReport.contains("notif_flow_signature LX/29F;.$signature access=1 code="))
+        check(flowReport.contains("emit(LX/73x;)Ljava/lang/Object; access=1 code=0 kind=emit"))
+        for (target in listOf("Ljava/util/Objects;.requireNonNull(Ljava/lang/Object;)Ljava/lang/Object;",
+                "LX/6gB;.A00(LX/6gJ;)V", "Landroid/app/Notification\$Builder;.build()Landroid/app/Notification;",
+                "Lkotlin/Helper;.suspendCall()Ljava/lang/Object;"))
+            check(flowReport.lines().any { it.startsWith("notif_flow_invoke caller=LX/29F;.emit(") && it.endsWith("target=$target") })
+        for (caller in listOf("LX/FlowCaller;.create()V", "LX/FlowCaller;.late()V", "Landroidx/FlowBridge;.call()V"))
+            check(flowReport.contains("notif_flow_caller caller=$caller"))
+        check(flowReport.lines().count { it.startsWith("notif_flow_caller ") } == 5)
+        for (bad in listOf("PRIVATE_", "token=", "hatch://", "wrongOwner", "wrongOpcode", "typeOnly", "Lookalike",
+                "ExcludedBody", "Ltop/niunaijun/", "otherMethod", "emitOther", "<clinit>"))
+            check(!flowReport.contains(bad)) { bad }
+        check(flowReport.toByteArray().size <= 15500)
+        check(Regex("probe_lane invoke retained=256 lines_omitted=[1-9]").containsMatchIn(flowReport))
+        val emptyFlow = expired.notificationFlow.report(true, false)
+        check(emptyFlow.contains("found=0") && emptyFlow.contains("scan_complete=0 deadline_hit=1"))
+        for (owner in notificationFlowClasses) check(emptyFlow.contains("owner=$owner observed=0"))
+        val protectedFlow = flowReport + builderReport + fcmReport + leases
+        val exportFlow = budgetPresenceSection(protectedFlow + "tail\n".repeat(20000))
+        check(exportFlow.startsWith(protectedFlow) && exportFlow.toByteArray().size <= 58000)
+        // Saturate every lane/owner to check aggregate reservations, not only small fixtures.
+        val saturatedFlow = NotificationFlowScan()
+        for (owner in notificationFlowClasses) {
+            val entry = saturatedFlow.entry(owner)
+            for (i in 0..300) {
+                val longName = "A" + "a".repeat(100) + i
+                entry.rows.add("field", "notif_flow_field $owner.$longName:I access=1 static=0")
+                entry.method("$owner.<init>(L${longName};)V", "<init>", 1, true)
+                if (entry.flow) {
+                    entry.method("$owner.emit(L${longName};)V", "emit", 1, true)
+                    entry.call("$owner.emit()V", "LX/$longName;.call()V", i, 110)
+                    entry.caller("LX/$longName;.call()V", "$owner.emit()V", 1, i, 110)
+                }
+            }
+        }
+        val saturatedReport = saturatedFlow.report(false, true)
+        check(saturatedReport.toByteArray().size <= 15500)
+        val reserved = saturatedReport + builderReport + fcmReport + leases
+        check(budgetPresenceSection(reserved + "tail\n".repeat(20000)).startsWith(reserved))
+        fun reserve(section: String, bytes: Int): String {
+            val room = bytes - section.toByteArray().size
+            check(room >= 0)
+            return section + "\n".repeat(room)
+        }
+        val fullReservations = reserve(saturatedReport, 15500) + reserve(builderReport, 14000) +
+            reserve(fcmReport, 9000) + reserve(leases, 18000)
+        check(budgetPresenceSection(fullReservations + "tail\n".repeat(20000)).startsWith(fullReservations))
+        println("PASS 1.8.9 static flow/model fields, constructors, emit overloads/invokes, cross-DEX callers, privacy, caps and priority")
 
         val description = describeXrefClasses(PresenceEntryTests::class.java.classLoader, emptyList(), null, 20000)
         check(description.contains("class X.7Ub super=Object"))
@@ -1119,7 +1252,7 @@ def prepare(source, work):
         val missing = describeGatewayMethods(emptyMap(), true)
         check(missing.contains("method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1"))
         check(missing.startsWith("method_dump lease_entry_v1 targets=1 found=0 deadline_hit=1"))
-        println("PASS 1.8.8 actual Kotlin notification caller/model/lease/entry dumps, full descriptors, operand keys, private categories, late calls, caps and no initialization")
+        println("PASS 1.8.9 actual Kotlin notification caller/model/lease/entry dumps, full descriptors, operand keys, private categories, late calls, caps and no initialization")
     }
 '''
     test = work / 'PresenceEntryTests.kt'
@@ -1167,4 +1300,6 @@ class `5sf` {
     (work / 'fcm-parent.dex').write_bytes(fcm_entry_fixture(parents_only=True))
     (work / 'notif-builder.dex').write_bytes(notification_builder_fixture())
     (work / 'notif-builder-callers.dex').write_bytes(notification_builder_fixture(callers_only=True))
+    (work / 'notif-flow.dex').write_bytes(notification_flow_fixture())
+    (work / 'notif-flow-callers.dex').write_bytes(notification_flow_fixture(callers_only=True))
     return [test, guest], dexes
