@@ -225,6 +225,31 @@ public final class EvidenceTests {
         String emptyPush = "method_dump push_handler_v1 found=0 targets=1\npush_handler_control observed=0\n";
         assertCandidateRetention(withSource, nextEmpty + emptyPush, withSource);
         assertCandidateRetention(push, withSource + emptyPush, push);
+        String upstream = "method_dump push_upstream_v1 found=5 targets=1 read_only=1 values=0 content=0 guest_invocation=0\n"
+                + "push_upstream_control owner=LX/7UA; observed=1\n"
+                + "push_upstream_field LX/7UA;.A00:I access=1 static=0\n"
+                + "push_upstream_signature LX/7UA;.<init>()V access=1 code=1 kind=constructor\n"
+                + "push_upstream_invoke caller=LX/7UA;.<init>()V pc=0 opcode=112 target=Ljava/lang/Object;.<init>()V\n"
+                + "push_upstream_caller caller=LX/Caller;.call()V access=1 pc=0 opcode=112 target=LX/7UA;.<init>()V\n"
+                + "push_upstream_string caller=LX/7UA;.handle()V pc=3 opcode=26 category=message\n";
+        String withUpstream = upstream + withPush;
+        // Upstream evidence gets first priority even over complete, larger 1.9.2 reports.
+        assertCandidateRetention(withPush, withUpstream, withUpstream);
+        for (String older : new String[]{withPush, withFlow, storedFields, source, flow})
+            assertCandidateRetention(older, upstream, upstream);
+        assertCandidateRetention(withUpstream, withPush, withUpstream);
+        assertCandidateRetention(upstream, nextEmpty, upstream);
+        for (String line : upstream.split("\\n")) {
+            if (!line.matches("push_upstream_(field|signature|invoke|caller|string) .*")) continue;
+            assertCandidateRetention(withUpstream, withUpstream.replace(line + "\n", ""), withUpstream);
+            assertCandidateRetention(line + "\n", nextEmpty, line + "\n");
+            assertCandidateRetention(withPush, line + "\n", line + "\n");
+        }
+        String partialUpstream = upstream.replace("push_upstream_v1 found=5", "push_upstream_v1 found=5 deadline_hit=1");
+        assertCandidateRetention(upstream, partialUpstream, partialUpstream);
+        String emptyUpstream = "method_dump push_upstream_v1 found=0 targets=1\npush_upstream_control observed=0\n";
+        assertCandidateRetention(withPush, nextEmpty + emptyUpstream, withPush);
+        assertCandidateRetention(upstream, withPush + emptyUpstream, upstream);
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);
@@ -719,7 +744,7 @@ public final class EvidenceTests {
         NotificationChecks.probeMcsConnection(new android.content.Intent("com.google.android.gcm.intent.SERVICE_STATE"));
         NotificationChecks.WRITER.submit(() -> {}).get();
         assert NotificationChecks.checkinProbeCounters(context).equals(mcs);
-        System.out.println("PASS 1.9.2 push handler priority/retention, source/flow retention, retired-probe migration and passive MCS state positive controls");
+        System.out.println("PASS 1.9.3 upstream push priority/retention, push handler retention, source/flow retention, retired-probe migration and passive MCS state positive controls");
         System.out.println("PASS source hints, unknown/ambiguous, socket accounting, bounded rings, reset, registration windows");
     }
 }

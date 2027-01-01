@@ -682,8 +682,8 @@ def notification_source_fixture(callers_only=False):
                      virtual_methods={2, 3, 6, 7})
 
 
-def push_handler_fixture(callers_only=False, malformed=False):
-    handler = 'Lcom/facebook/aura/notifications/push/AuraPushHandler;'
+def push_handler_fixture(callers_only=False, malformed=False,
+                         handler="Lcom/facebook/aura/notifications/push/AuraPushHandler;"):
     obj, string = 'Ljava/lang/Object;', 'Ljava/lang/String;'
     methods = [(handler, '<init>', 'V', ()), (handler, '<init>', 'V', (string,)),
                (handler, '<clinit>', 'V', ()), (handler, 'handle', 'V', (string,)),
@@ -693,7 +693,7 @@ def push_handler_fixture(callers_only=False, malformed=False):
                ('LX/PushCaller;', 'create', 'V', ()), ('LX/PushCaller;', 'call', 'V', ()),
                ('LX/PushCaller;', 'wrongOpcode', 'V', ()), ('LX/PushCaller;', 'typeOnly', 'V', ()),
                ('LX/PushCaller;', 'wrongOwner', 'V', ()),
-               ('Lcom/facebook/aura/notifications/push/AuraPushHandlerLookalike;', 'handle', 'V', (string,)),
+               (handler[:-1] + 'Lookalike;', 'handle', 'V', (string,)),
                ('Ltop/niunaijun/Host;', 'call', 'V', ()), ('Landroidx/PushBridge;', 'call', 'V', ())]
     fields = [(handler, 'A00', obj), (handler, 'A01', 'I'), (handler, 'A02', '[' + string)]
     literals = ['token=PRIVATE_TOKEN', '', 'hatch://thread/PRIVATE_ID', 'a@private.example',
@@ -1260,18 +1260,20 @@ def prepare(source, work):
         }
         check(defaultScan.notificationFlow.report(false, true).contains("notif_flow_invoke caller="))
         // Exercise production assembly, including acquisition and the shared deadline.
-        val scanSources = listOf("push-handler-callers.dex", "push-handler.dex", "notif-source-callers.dex", "notif-source.dex", "notif-flow-callers.dex", "notif-builder.dex", "fcm-entry.dex", "presence-v2.dex",
+        val scanSources = listOf("push-upstream-callers.dex", "push-upstream.dex", "push-handler-callers.dex", "push-handler.dex", "notif-source-callers.dex", "notif-source.dex", "notif-flow-callers.dex", "notif-builder.dex", "fcm-entry.dex", "presence-v2.dex",
             "notif-callers.dex", "notif-model.dex", "notification-v185.dex", "notification-dump.dex", "notif-flow.dex")
             .map { DexScanSource(File(File(args[0]).parentFile, it).path, DexSourceKind.sourceDir) }
         val (methodReport, productionReport, _) = scanDexMethods(scanSources, ArrayList(), LinkedHashMap())
-        check(productionReport.startsWith("method_dump push_handler_v1 found="))
+        check(productionReport.startsWith("method_dump push_upstream_v1 found="))
+        check(productionReport.indexOf("push_upstream_string caller=") < productionReport.indexOf("method_dump push_handler_v1"))
+        check(productionReport.contains("push_upstream_caller caller=Landroidx/PushBridge;"))
         check(productionReport.indexOf("push_handler_string caller=") < productionReport.indexOf("method_dump notif_source_v1"))
         check(productionReport.contains("notif_source_invoke caller="))
         check(productionReport.contains("notif_source_caller caller=Landroidx/SourceBridge;"))
         check(productionReport.contains("scan_complete=1 deadline_hit=0"))
         check(productionReport.contains("notif_flow_invoke caller="))
         check(productionReport.contains("notif_flow_caller caller=Landroidx/FlowBridge;"))
-        check(methodReport.contains("sources=13/13 dex_parsed=13"))
+        check(methodReport.contains("sources=${scanSources.size}/${scanSources.size} dex_parsed=${scanSources.size}"))
         for (retired in listOf("notif_builder_v1", "fcm_entry_v1", "presence_probe_v4", "notif_caller_v1",
                 "notif_model_v1", "notification_post_v1", "notification_dump_v1")) {
             check(!productionReport.contains("method_dump " + retired)) { retired }
@@ -1280,7 +1282,7 @@ def prepare(source, work):
             check(!productionReport.contains(secret)) { secret }
         val flowSection = productionReport.substringBefore("session_link_v1")
         check(budgetPresenceSection(productionReport + "tail\n".repeat(20000)).startsWith(flowSection))
-        println("PASS 1.9.2 production scan leaves retired collectors uninitialized and reports push handler, source, then flow with reserved budgets")
+        println("PASS 1.9.3 production scan leaves retired collectors uninitialized and reports upstream push, handler, source, then flow with reserved budgets")
 
         val flowScan = CallerXrefScan(leaseStringTargets)
         val flowXrefs = ArrayList<XrefCandidate>()
@@ -1325,7 +1327,7 @@ def prepare(source, work):
         for (bad in listOf("PRIVATE_", "token=", "hatch://", "wrongOwner", "wrongOpcode", "typeOnly", "Lookalike",
                 "ExcludedBody", "Ltop/niunaijun/", "otherMethod", "emitOther", "<clinit>"))
             check(!flowReport.contains(bad)) { bad }
-        check(flowReport.toByteArray().size <= 15500)
+        check(flowReport.toByteArray().size <= 11500)
         check(Regex("probe_lane invoke retained=256 lines_omitted=[1-9]").containsMatchIn(flowReport))
         val emptyFlow = expired.notificationFlow.report(true, false)
         check(emptyFlow.contains("found=0") && emptyFlow.contains("scan_complete=0 deadline_hit=1"))
@@ -1349,7 +1351,7 @@ def prepare(source, work):
             }
         }
         val saturatedReport = saturatedFlow.report(false, true)
-        check(saturatedReport.toByteArray().size <= 15500)
+        check(saturatedReport.toByteArray().size <= 11500)
         val reserved = saturatedReport
         check(budgetPresenceSection(reserved + "tail\n".repeat(20000)).startsWith(reserved))
         fun reserve(section: String, bytes: Int): String {
@@ -1357,7 +1359,7 @@ def prepare(source, work):
             check(room >= 0)
             return section + "\n".repeat(room)
         }
-        val fullReservations = reserve(saturatedReport, 15500)
+        val fullReservations = reserve(saturatedReport, 11500)
         check(budgetPresenceSection(fullReservations + "tail\n".repeat(20000)).startsWith(fullReservations))
         println("PASS 1.9.0 static flow/model fields, constructors, emit overloads/invokes, cross-DEX callers, privacy, caps and priority")
 
@@ -1417,8 +1419,8 @@ def prepare(source, work):
             }
         }
         val saturatedSourceReport = saturatedSource.report(false, true)
-        check(saturatedSourceReport.toByteArray().size <= 22000)
-        val sourceReservations = reserve(saturatedSourceReport, 22000) + fullReservations
+        check(saturatedSourceReport.toByteArray().size <= 16500)
+        val sourceReservations = reserve(saturatedSourceReport, 16500) + fullReservations
         check(budgetPresenceSection(sourceReservations + "tail\n".repeat(20000)).startsWith(sourceReservations))
         println("PASS 1.9.1 source fields/constructors/invokes/callers, exact model constructors, cross-DEX, payloads, privacy, caps and first reservation")
 
@@ -1496,6 +1498,82 @@ def prepare(source, work):
         check(budgetPresenceSection(pushReservations + "tail\n".repeat(20000)).startsWith(pushReservations))
         println("PASS 1.9.2 exact push handler fields/methods/invokes, cross-DEX callers, string categories, payloads, malformed recovery, deadlines, privacy and first reservation")
 
+        run {
+            val upstreamScan = CallerXrefScan(leaseStringTargets)
+            val upstreamXrefs = ArrayList<XrefCandidate>()
+            val upstreamOwner = PushUpstreamScan.owner
+            for ((index, file) in listOf("push-upstream-callers.dex", "push-upstream.dex").withIndex()) {
+                val bytes = File(File(args[0]).parentFile, file).readBytes()
+                val meta = DexSourceMetadata()
+                val result = parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                    LinkedHashSet(), LongArray(3), upstreamXrefs, LinkedHashMap(), upstreamScan, meta)
+                check(!result.second && meta.skippedEntries == 0L)
+                if (index == 0) {
+                    val partial = upstreamScan.pushUpstream.report(false, false)
+                    check(partial.contains("owner=$upstreamOwner observed=0"))
+                    check(partial.contains("push_upstream_caller caller=LX/PushCaller;"))
+                }
+            }
+            check(upstreamXrefs.isEmpty())
+            val upstreamReport = upstreamScan.pushUpstream.report(false, true)
+            check(upstreamReport.startsWith("method_dump push_upstream_v1 found="))
+            check(upstreamReport.contains("read_only=1 values=0 content=0 guest_invocation=0"))
+            check(upstreamReport.contains("scan_complete=1 deadline_hit=0"))
+            check(upstreamReport.contains("owner=$upstreamOwner observed=1 fields=3 constructors=2 methods=5"))
+            for ((field, type, access, static) in listOf(listOf("A00", "Ljava/lang/Object;", "9", "1"),
+                    listOf("A01", "I", "1", "0"), listOf("A02", "[Ljava/lang/String;", "1", "0")))
+                check(upstreamReport.contains("push_upstream_field $upstreamOwner.$field:$type access=$access static=$static"))
+            for (signature in listOf("<init>()V", "<init>(Ljava/lang/String;)V", "<clinit>()V",
+                    "handle(Ljava/lang/String;)V", "handle(Ljava/lang/String;)Ljava/lang/Object;", "abstractCall()V", "payloadOnly()V"))
+                check(upstreamReport.contains("push_upstream_signature $upstreamOwner.$signature ")) { signature }
+            check(upstreamReport.contains("abstractCall()V access=1025 code=0 kind=method"))
+            for (target in listOf("Lkotlin/Helper;.late()Ljava/lang/Object;", "dynamic_call_site:0", "dynamic_call_site:1"))
+                check(upstreamReport.lines().any { it.startsWith("push_upstream_invoke ") && it.endsWith("target=$target") })
+            check(upstreamScan.pushUpstream.invokes == 329L)
+            check(upstreamScan.pushUpstream.strings == 329L)
+            check(upstreamScan.pushUpstream.callSites == 669L)
+            check(upstreamReport.lines().count { it.startsWith("push_upstream_caller ") } == 7)
+            check(upstreamReport.contains("push_upstream_caller caller=Landroidx/PushBridge;"))
+            val upstreamCategories = setOf("empty", "credential", "uri", "address", "notification", "push", "message", "conversation", "other")
+            check(upstreamReport.lines().filter { it.startsWith("push_upstream_string ") }
+                .map { it.substringAfter(" category=") }.toSet() == upstreamCategories)
+            check(PushUpstreamScan.stringCategory("message".repeat(1000)) == "other")
+            for (bad in listOf("PRIVATE", "private.example", "token=", "hatch://", "Lookalike",
+                    "wrongOwner", "wrongOpcode", "typeOnly", "Ltop/niunaijun/")) check(!upstreamReport.contains(bad)) { bad }
+            check(upstreamReport.lines().none { (it.startsWith("push_upstream_invoke ") || it.startsWith("push_upstream_string ")) && "payloadOnly" in it })
+            check(Regex("probe_lane invoke retained=256 lines_omitted=[1-9]").containsMatchIn(upstreamReport))
+            check(Regex("probe_lane string retained=256 lines_omitted=[1-9]").containsMatchIn(upstreamReport))
+            val damagedUpstream = CallerXrefScan(leaseStringTargets)
+            val damagedUpstreamMeta = DexSourceMetadata()
+            val damagedUpstreamBytes = File(File(args[0]).parentFile, "push-upstream-malformed.dex").readBytes()
+            val damagedUpstreamResult = parseDexBytes(damagedUpstreamBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), damagedUpstream, damagedUpstreamMeta)
+            check(!damagedUpstreamResult.second && damagedUpstreamMeta.skippedEntries > 0L)
+            check(damagedUpstream.pushUpstream.report(false, false).contains("handle(Ljava/lang/String;)Ljava/lang/Object;"))
+            check(damagedUpstream.pushUpstream.strings == 0L)
+            val expiredUpstream = CallerXrefScan(leaseStringTargets)
+            check(parseDexBytes(damagedUpstreamBytes, LinkedHashMap(), 0L, LinkedHashSet(), LongArray(3),
+                ArrayList(), LinkedHashMap(), expiredUpstream, DexSourceMetadata()).second)
+            val emptyUpstream = expiredUpstream.pushUpstream.report(true, false)
+            check(emptyUpstream.contains("found=0") && emptyUpstream.contains("scan_complete=0 deadline_hit=1"))
+            check(emptyUpstream.contains("owner=$upstreamOwner observed=0"))
+            val saturatedUpstream = PushUpstreamScan()
+            for (i in 0..300) {
+                val name = "A" + "a".repeat(100) + i
+                saturatedUpstream.rows.add("field", "push_upstream_field $upstreamOwner.$name:I access=1 static=0")
+                saturatedUpstream.method("$upstreamOwner.<init>(L$name;)V", "<init>", 1, true)
+                saturatedUpstream.method("$upstreamOwner.$name()V", name, 1, true)
+                saturatedUpstream.call("$upstreamOwner.handle()V", "LX/$name;.call()V", i, 110)
+                saturatedUpstream.caller("LX/$name;.call()V", "$upstreamOwner.handle()V", 1, i, 110)
+                saturatedUpstream.constant("$upstreamOwner.handle()V", "PRIVATE_MESSAGE_BODY", i, 26)
+            }
+            val saturatedUpstreamReport = saturatedUpstream.report(false, true)
+            check(saturatedUpstreamReport.toByteArray().size <= 12000)
+            val upstreamReservations = reserve(saturatedUpstreamReport, 12000) + pushReservations
+            check(budgetPresenceSection(upstreamReservations + "tail\n".repeat(20000)).startsWith(upstreamReservations))
+            println("PASS 1.9.3 exact upstream push fields/methods/invokes, cross-DEX callers, string categories, payloads, malformed recovery, deadlines, privacy and first reservation")
+        }
+
         val description = describeXrefClasses(PresenceEntryTests::class.java.classLoader, emptyList(), null, 20000)
         check(description.contains("class X.7Ub super=Object"))
         check(description.contains("field A00:String static=false"))
@@ -1566,4 +1644,7 @@ class `5sf` {
     (work / 'push-handler.dex').write_bytes(push_handler_fixture())
     (work / 'push-handler-callers.dex').write_bytes(push_handler_fixture(callers_only=True))
     (work / 'push-handler-malformed.dex').write_bytes(push_handler_fixture(malformed=True))
+    (work / 'push-upstream.dex').write_bytes(push_handler_fixture(handler='LX/7UA;'))
+    (work / 'push-upstream-callers.dex').write_bytes(push_handler_fixture(callers_only=True, handler='LX/7UA;'))
+    (work / 'push-upstream-malformed.dex').write_bytes(push_handler_fixture(malformed=True, handler='LX/7UA;'))
     return [test, guest], dexes

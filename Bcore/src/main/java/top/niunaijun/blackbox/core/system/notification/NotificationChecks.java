@@ -1875,6 +1875,21 @@ public final class NotificationChecks {
         return match.find() && match.group(1).length() <= 80 ? match.group(1) : null;
     }
 
+    private static boolean pushUpstreamHasEvidence(String report) {
+        return report != null && java.util.regex.Pattern.compile(
+                "(?m)^push_upstream_(?:field|signature|invoke|caller|string) ").matcher(report).find();
+    }
+
+    private static boolean preservesPushUpstream(String existing, String next) {
+        if (!pushUpstreamHasEvidence(existing)) return true;
+        java.util.Set<String> lines = new java.util.HashSet<>(java.util.Arrays.asList(next.split("\\r?\\n")));
+        for (String line : existing.split("\\r?\\n")) {
+            if (line.startsWith("push_upstream_") && !line.startsWith("push_upstream_control ")
+                    && !line.startsWith("push_upstream_v1 ") && !lines.contains(line)) return false;
+        }
+        return true;
+    }
+
     private static boolean pushHandlerHasEvidence(String report) {
         return report != null && java.util.regex.Pattern.compile(
                 "(?m)^push_handler_(?:field|signature|invoke|caller|string) ").matcher(report).find();
@@ -1957,17 +1972,22 @@ public final class NotificationChecks {
                         if (lock == null) return;
                         String existing = readPresenceCandidates(ctx);
                         if (text.equals(existing)) return;
-                        if (!preservesPushHandler(existing, text)) return;
+                        if (!preservesPushUpstream(existing, text)) return;
+                        // Positive upstream evidence upgrades 1.9.2 even when its
+                        // first pass exhausts the deadline or older report budgets.
+                        boolean pushUpstreamUpgrade = pushUpstreamHasEvidence(text)
+                                && !pushUpstreamHasEvidence(existing);
+                        if (!pushUpstreamUpgrade && !preservesPushHandler(existing, text)) return;
                         // Positive handler evidence upgrades 1.9.1 even when its
                         // first pass leaves older probes incomplete or omitted.
                         boolean pushHandlerUpgrade = pushHandlerHasEvidence(text)
                                 && !pushHandlerHasEvidence(existing);
-                        if (!pushHandlerUpgrade && !preservesNotificationSource(existing, text)) return;
+                        if (!pushUpstreamUpgrade && !pushHandlerUpgrade && !preservesNotificationSource(existing, text)) return;
                         // Positive source evidence upgrades 1.9.0 even if the
                         // first pass consumed the deadline before older probes.
                         boolean notificationSourceUpgrade = notificationSourceHasEvidence(text)
                                 && !notificationSourceHasEvidence(existing);
-                        if (!pushHandlerUpgrade && !notificationSourceUpgrade && !preservesNotificationFlow(existing, text)) return;
+                        if (!pushUpstreamUpgrade && !pushHandlerUpgrade && !notificationSourceUpgrade && !preservesNotificationFlow(existing, text)) return;
                         // A budgeted (1.5.0+) report replaces
                         // an older unbudgeted one even when
                         // its scan was partial: the old
@@ -1985,7 +2005,7 @@ public final class NotificationChecks {
                         // by another empty scan with newer failure categories.
                         // 1.6.2: source metadata may refresh empty storage, but
                         // header/entry counts alone never constitute DEX evidence.
-                        if (!pushHandlerUpgrade && !notificationSourceUpgrade && existing != null && presenceScanHasEvidence(existing)) {
+                        if (!pushUpstreamUpgrade && !pushHandlerUpgrade && !notificationSourceUpgrade && existing != null && presenceScanHasEvidence(existing)) {
                             if (!presenceScanHasEvidence(text)) return;
                             // 1.7.0: unrelated method evidence must not erase
                             // field readers after an empty/failed/deadline scan.
@@ -3145,7 +3165,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.9.2 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.9.3 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);
