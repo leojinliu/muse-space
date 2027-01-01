@@ -522,6 +522,67 @@ def fcm_entry_fixture(parents_only=False):
                      virtual_methods={0, 1, 2, 3, 4, 5, 17, 19, 20}, method_access={5: 9, 6: 2})
 
 
+def notification_builder_fixture(callers_only=False):
+    owners = ['LX/6gB;', 'LX/1S3;']
+    obj, string = 'Ljava/lang/Object;', 'Ljava/lang/String;'
+    intent, context = 'Landroid/content/Intent;', 'Landroid/content/Context;'
+    builder, pending = 'Landroid/app/Notification$Builder;', 'Landroid/app/PendingIntent;'
+    methods = []
+    for owner in owners:
+        methods += [(owner, '<init>', 'V', ()), (owner, 'A00', 'V', ()),
+                    (owner, 'A00', obj, ()), (owner, 'invalidKeys', 'V', ())]
+    methods += [(builder, 'setContentTitle', builder, ('Ljava/lang/CharSequence;',)), # 8
+                ('Landroidx/core/app/NotificationCompat$Builder;', 'build', 'Landroid/app/Notification;', ()), # 9
+                ('Landroid/os/Bundle;', 'putString', 'V', (string, string)), # 10
+                (intent, 'getStringExtra', string, (string,)), # 11
+                ('Ljava/util/Map;', 'get', obj, (obj,)), # 12
+                ('Lorg/json/JSONObject;', 'optString', string, (string,)), # 13
+                (pending, 'getActivity', pending, (context, 'I', intent, 'I')), # 14
+                (pending, 'getBroadcast', pending, (context, 'I', intent, 'I')), # 15
+                ('Ljava/util/Objects;', 'requireNonNull', obj, (obj,)), # 16
+                ('LX/BuilderCaller;', 'create', 'V', ()), # 17
+                ('LX/BuilderCaller;', 'late', 'V', ()), # 18
+                ('LX/BuilderCaller;', 'wrongOpcode', 'V', ()), # 19
+                ('LX/BuilderCaller;', 'typeOnly', 'V', ()), # 20
+                ('LX/BuilderCaller;', 'wrongOwner', 'V', ()), # 21
+                ('LX/6gBLookalike;', 'A00', 'V', ()), # 22
+                ('Landroidx/BuilderBridge;', 'call', 'V', ()), # 23
+                ('Ltop/niunaijun/Host;', 'call', 'V', ())] # 24
+    fields = [(owners[0], 'A00', string), ('LX/Other;', 'A00', 'Z'),
+              (owners[0], 'A01', 'I'), (owners[1], 'A00', obj), (owners[1], 'A01', intent)]
+    literals = ['hatch_notif_type', 'hatch_notif_session_id', 'session_id', 'targetId',
+                'PRIVATE_BODY', 'PRIVATE_VALUE', 'hatch_notif_PRIVATE_LITERAL',
+                'hatch_notif_secret', 'hatch_notif_12345', 'hatch_notif private message',
+                'hatch://thread/PRIVATE_ID']
+
+    def bodies(invoke, const, ti):
+        def c(value, reg=0, jumbo=False):
+            units = const(value, jumbo); units[0] |= reg << 8; return units
+        def call(index, regs, opcode=0x6e):
+            return [opcode | len(regs) << 12, index, sum(r << (i * 4) for i, r in enumerate(regs))]
+        code = invoke(16) * 320 + (c('PRIVATE_BODY', 1) + call(8, [0, 1])) * 300 + invoke(9)
+        code += c('hatch_notif_type', 1) + c('PRIVATE_VALUE', 2) + call(10, [0, 1, 2])
+        code += c('hatch_notif_session_id', 5, True) + [0x0274, 12, 4]
+        code += c('session_id', 1) + [0x1207] + call(11, [0, 2])
+        code += c('targetId', 1) + call(11, [0, 1])
+        code += invoke(14) * 300 + invoke(15, 0x77)
+        code += c('hatch_notif_PRIVATE_LITERAL') + c('hatch://thread/PRIVATE_ID')
+        invalid = c('hatch_notif_type', 2) + call(11, [0, 1])
+        invalid += c('hatch_notif_type', 1) + [0x1112] + call(11, [0, 1])
+        invalid += c('hatch_notif_type', 1) + [0x0038, 2] + call(12, [0, 1])
+        invalid += c('hatch_notif_type', 1) + invoke(16) + call(13, [0, 1])
+        for value in literals[8:]:
+            invalid += c(value, 1) + call(11, [0, 1])
+        return {0: invoke(16), 1: code, 3: invalid,
+                4: invoke(16), 5: code, 7: invalid,
+                17: invoke(0, 0x70) * 320 + invoke(1) + invoke(4, 0x76),
+                18: invoke(16) * 320 + invoke(5, 0x77),
+                19: invoke(0) + invoke(4, 0x6e), 20: [0x22, ti[owners[0]]],
+                21: invoke(22), 22: code, 23: invoke(2), 24: invoke(1)}
+    return build_dex(methods, fields, literals, bodies, {owners[0]: ([0], [2]), owners[1]: ([], [3, 4])},
+                     {'LX/BuilderCaller;', 'Landroidx/BuilderBridge;', 'Ltop/niunaijun/Host;'} if callers_only else None)
+
+
 def prepare(source, work):
     def section(start, end):
         return start + source.split(start, 1)[1].split(end, 1)[0]
@@ -992,7 +1053,56 @@ def prepare(source, work):
         check(crowdedReport.contains("lines_omitted=") && !crowdedReport.contains("lines_omitted=0\nfcm_hatch_notif"))
         check(budgetPresenceSection(fcmReport + "tail\n".repeat(20000)).startsWith(fcmReport))
         check(budgetPresenceSection(fcmReport + "tail\n".repeat(20000)).toByteArray(Charsets.UTF_8).size <= 58000)
-        println("PASS 1.8.7 actual Kotlin FCM cross-DEX inheritance, exact overrides, late getters, xrefs, channel operands, privacy, cycles and caps")
+        println("PASS 1.8.8 actual Kotlin FCM cross-DEX inheritance, exact overrides, late getters, xrefs, channel operands, privacy, cycles and caps")
+
+        val builderScan = CallerXrefScan(leaseStringTargets)
+        val builderXrefs = ArrayList<XrefCandidate>()
+        for ((index, file) in listOf("notif-builder-callers.dex", "notif-builder.dex").withIndex()) {
+            val bytes = java.io.File(java.io.File(args[0]).parentFile, file).readBytes()
+            val meta = DexSourceMetadata()
+            val parsed = parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                LinkedHashSet(), LongArray(3), builderXrefs, LinkedHashMap(), builderScan, meta)
+            check(!parsed.second && meta.skippedEntries == 0L)
+            if (index == 0) {
+                val partial = builderScan.notificationBuilder.report(false, false)
+                check(partial.contains("owner=LX/6gB; observed=0"))
+                check(partial.contains("notif_builder_caller caller=LX/BuilderCaller;"))
+            }
+        }
+        check(builderXrefs.isEmpty())
+        val builderReport = builderScan.notificationBuilder.report(false, true)
+        check(builderReport.startsWith("method_dump notif_builder_v1 found="))
+        check(builderReport.contains("read_only=1 values=0 content=0 guest_invocation=0"))
+        for (owner in notificationBuilderClasses) {
+            check(builderReport.contains("notif_builder_control owner=$owner observed=1 fields=2 methods=4"))
+            for (field in listOf("A00", "A01")) check(builderReport.contains("notif_builder_field $owner.$field:"))
+            for (method in listOf("<init>()V", "A00()V", "A00()Ljava/lang/Object;", "invalidKeys()V"))
+                check(builderReport.contains("notif_builder_signature $owner.$method access=1 code="))
+            check(builderReport.contains("A00()Ljava/lang/Object; access=1 code=0"))
+            for (key in listOf("hatch_notif_type", "hatch_notif_session_id"))
+                check(builderReport.lines().any { it.startsWith("notif_builder_hatch_notif caller=$owner.A00()V ") && it.contains("key=$key relation=operand") })
+            for (key in listOf("session_id", "targetId"))
+                check(builderReport.lines().any { it.startsWith("notif_builder_extra_key caller=$owner.A00()V ") && it.contains("key=$key relation=operand") })
+            for (method in listOf("setContentTitle", "build"))
+                check(builderReport.lines().any { it.startsWith("notif_builder_builder caller=$owner.") && it.contains(";.$method(") })
+            for (method in listOf("getActivity", "getBroadcast"))
+                check(builderReport.lines().any { it.startsWith("notif_builder_pending_intent caller=$owner.") && it.contains("Landroid/app/PendingIntent;.$method(") })
+            check(builderReport.contains("notif_builder_invoke caller=$owner.<init>()V"))
+        }
+        for (caller in listOf("LX/BuilderCaller;.create()V", "LX/BuilderCaller;.late()V", "Landroidx/BuilderBridge;.call()V"))
+            check(builderReport.contains("notif_builder_caller caller=$caller"))
+        check(builderReport.lines().none { it.contains("invalidKeys()V ") && it.contains("key=") })
+        for (bad in listOf("PRIVATE_", "hatch_notif_secret", "hatch_notif_12345", "private message", "hatch://",
+                "wrongOpcode", "typeOnly", "wrongOwner", "Lookalike", "Ltop/niunaijun/")) check(!builderReport.contains(bad)) { bad }
+        check(builderReport.toByteArray().size <= 14000)
+        check(Regex("probe_lane pending_intent retained=256 lines_omitted=[1-9]").containsMatchIn(builderReport))
+        val emptyBuilder = expired.notificationBuilder.report(true, false)
+        check(emptyBuilder.contains("found=0") && emptyBuilder.contains("scan_complete=0 deadline_hit=1"))
+        for (owner in notificationBuilderClasses) check(emptyBuilder.contains("owner=$owner observed=0"))
+        val protectedBuilders = builderReport + fcmReport + leases
+        val exportBuilders = budgetPresenceSection(protectedBuilders + "tail\n".repeat(20000))
+        check(exportBuilders.startsWith(protectedBuilders) && exportBuilders.toByteArray().size <= 58000)
+        println("PASS 1.8.8 actual Kotlin exact builder fields/methods, full operand keys, late builder/PendingIntent targets, reverse callers, privacy and caps")
 
         val description = describeXrefClasses(PresenceEntryTests::class.java.classLoader, emptyList(), null, 20000)
         check(description.contains("class X.7Ub super=Object"))
@@ -1009,7 +1119,7 @@ def prepare(source, work):
         val missing = describeGatewayMethods(emptyMap(), true)
         check(missing.contains("method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1"))
         check(missing.startsWith("method_dump lease_entry_v1 targets=1 found=0 deadline_hit=1"))
-        println("PASS 1.8.7 actual Kotlin notification caller/model/lease/entry dumps, full descriptors, operand keys, private categories, late calls, caps and no initialization")
+        println("PASS 1.8.8 actual Kotlin notification caller/model/lease/entry dumps, full descriptors, operand keys, private categories, late calls, caps and no initialization")
     }
 '''
     test = work / 'PresenceEntryTests.kt'
@@ -1055,4 +1165,6 @@ class `5sf` {
     (work / 'notif-callers-only.dex').write_bytes(notification_caller_fixture(callers_only=True))
     (work / 'fcm-entry.dex').write_bytes(fcm_entry_fixture())
     (work / 'fcm-parent.dex').write_bytes(fcm_entry_fixture(parents_only=True))
+    (work / 'notif-builder.dex').write_bytes(notification_builder_fixture())
+    (work / 'notif-builder-callers.dex').write_bytes(notification_builder_fixture(callers_only=True))
     return [test, guest], dexes

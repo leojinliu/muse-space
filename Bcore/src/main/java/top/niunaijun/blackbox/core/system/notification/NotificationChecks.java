@@ -1961,6 +1961,21 @@ public final class NotificationChecks {
         return true;
     }
 
+    private static boolean notificationBuilderHasEvidence(String report) {
+        return report != null && java.util.regex.Pattern.compile(
+                "(?m)^notif_builder_(?:field|signature|builder|pending_intent|extra_key|hatch_notif|caller|invoke) ").matcher(report).find();
+    }
+
+    private static boolean preservesNotificationBuilder(String existing, String next) {
+        if (!notificationBuilderHasEvidence(existing)) return true;
+        java.util.Set<String> lines = new java.util.HashSet<>(java.util.Arrays.asList(next.split("\\r?\\n")));
+        for (String line : existing.split("\\r?\\n")) {
+            if (line.startsWith("notif_builder_") && !line.startsWith("notif_builder_control ")
+                    && !line.startsWith("notif_builder_v1 ") && !lines.contains(line)) return false;
+        }
+        return true;
+    }
+
     private static boolean fcmEntryHasEvidence(String report) {
         return report != null && java.util.regex.Pattern.compile(
                 "(?m)^fcm_(?:subclass|override|entry_invoke|getter|hatch_notif|channel) ").matcher(report).find();
@@ -2017,6 +2032,7 @@ public final class NotificationChecks {
                         if (!preservesNotificationModel(existing, text)) return;
                         if (!preservesNotificationCaller(existing, text)) return;
                         if (!preservesFcmEntry(existing, text)) return;
+                        if (!preservesNotificationBuilder(existing, text)) return;
                         // A budgeted (1.5.0+) report replaces
                         // an older unbudgeted one even when
                         // its scan was partial: the old
@@ -2104,6 +2120,7 @@ public final class NotificationChecks {
                             boolean notificationModelUpgrade = notificationModelHasEvidence(text) && !notificationModelHasEvidence(existing);
                             boolean notificationCallerUpgrade = notificationCallerHasEvidence(text) && !notificationCallerHasEvidence(existing);
                             boolean fcmEntryUpgrade = fcmEntryHasEvidence(text) && !fcmEntryHasEvidence(existing);
+                            boolean notificationBuilderUpgrade = notificationBuilderHasEvidence(text) && !notificationBuilderHasEvidence(existing);
                             boolean sessionLinkUpgrade = text.contains("session_link_v1") && !existing.contains("session_link_v1");
                             // 1.7.1: compact, filtered readers replace the v1 report;
                             // positive readers also replace an earlier zero-hit probe.
@@ -2143,6 +2160,7 @@ public final class NotificationChecks {
                                     || notificationModelUpgrade
                                     || notificationCallerUpgrade
                                     || fcmEntryUpgrade
+                                    || notificationBuilderUpgrade
                                     || fieldReadsUpgrade;
                             // A complete string scan is not
                             // replaced by a deadline-truncated
@@ -2168,6 +2186,7 @@ public final class NotificationChecks {
                                     && !notificationModelUpgrade
                                     && !notificationCallerUpgrade
                                     && !fcmEntryUpgrade
+                                    && !notificationBuilderUpgrade
                                     && !fieldReadsUpgrade
                                     && existing.contains("xref_scan")
                                     && text.contains("string_scan")
@@ -3212,7 +3231,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.8.7 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.8.8 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);

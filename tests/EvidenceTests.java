@@ -239,6 +239,34 @@ public final class EvidenceTests {
         assertCandidateRetention(withFcm, partialFcm, partialFcm);
         String emptyFcm = "method_dump fcm_entry_v1 found=0\nfcm_control subclasses=0 overrides=0\n";
         assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + emptyFcm, storedFields);
+        String builder = "method_dump notif_builder_v1 found=8 targets=2 read_only=1 values=0 content=0 guest_invocation=0\n"
+                + "notif_builder_control owner=LX/6gB; observed=1 fields=1 methods=1 invokes=3 extras=2 call_sites=1\n"
+                + "notif_builder_field LX/6gB;.A00:Ljava/lang/String; access=1 static=0\n"
+                + "notif_builder_signature LX/6gB;.A00()V access=1 code=1\n"
+                + "notif_builder_builder caller=LX/6gB;.A00()V pc=0 target=Landroid/app/Notification$Builder;.build()Landroid/app/Notification;\n"
+                + "notif_builder_pending_intent caller=LX/1S3;.A00()V pc=3 target=Landroid/app/PendingIntent;.getActivity(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;\n"
+                + "notif_builder_extra_key caller=LX/6gB;.A00()V pc=6 key=session_id relation=operand\n"
+                + "notif_builder_hatch_notif caller=LX/1S3;.A00()V pc=9 key=hatch_notif_session_id relation=operand\n"
+                + "notif_builder_caller caller=LX/Caller;.create()V pc=0 target=LX/6gB;.A00()V\n"
+                + "notif_builder_invoke caller=LX/6gB;.<init>()V pc=0 target=Ljava/lang/Object;.<init>()V\n";
+        String withBuilder = withFcm + builder;
+        assertCandidateRetention(withFcm, withBuilder, withBuilder);
+        assertCandidateRetention(withBuilder, withFcm, withBuilder);
+        assertCandidateRetention(builder, nextEmpty, builder);
+        for (String prefix : new String[]{"notif_builder_field ", "notif_builder_signature ", "notif_builder_builder ",
+                "notif_builder_pending_intent ", "notif_builder_extra_key ", "notif_builder_hatch_notif ",
+                "notif_builder_caller ", "notif_builder_invoke "}) {
+            String partial = builder.lines().filter(line -> !line.startsWith(prefix))
+                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
+            assertCandidateRetention(withBuilder, withFcm + partial, withBuilder);
+            String only = builder.lines().filter(line -> line.startsWith(prefix))
+                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
+            assertCandidateRetention(only, nextEmpty, only);
+        }
+        String partialBuilder = withBuilder.replace("notif_builder_v1 found=8", "notif_builder_v1 found=8 deadline_hit=1");
+        assertCandidateRetention(withBuilder, partialBuilder, partialBuilder);
+        String emptyBuilder = "method_dump notif_builder_v1 found=0 targets=2\nnotif_builder_control owner=LX/6gB; observed=0\n";
+        assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + emptyBuilder, storedFields);
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);
