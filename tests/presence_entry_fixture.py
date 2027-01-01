@@ -31,9 +31,10 @@ def dex_fixture(with_strings=True):
                      fields, literals, bodies)
 
 
-def build_dex(methods, fields, literals, make_bodies, field_groups=None, defined_owners=None):
+def build_dex(methods, fields, literals, make_bodies, field_groups=None, defined_owners=None,
+              parents=None, virtual_methods=None, method_access=None):
     obj = 'Ljava/lang/Object;'
-    types = sorted({owner for owner, _, _, _ in methods} | {obj} |
+    types = sorted({owner for owner, _, _, _ in methods} | {obj} | set((parents or {}).values()) |
                    {result for _, _, result, _ in methods} |
                    {param for _, _, _, params in methods for param in params} |
                    {value for owner, _, result in fields for value in (owner, result)})
@@ -114,18 +115,21 @@ def build_dex(methods, fields, literals, make_bodies, field_groups=None, defined
         defined = [j for j, method in enumerate(methods) if method[0] == owner]
         offset = len(data)
         static, instance = (field_groups or {}).get(owner, ([], []))
-        data.extend(uleb(len(static)) + uleb(len(instance)) + uleb(len(defined)) + b'\0')
+        virtual = [j for j in defined if j in (virtual_methods or set())]
+        direct = [j for j in defined if j not in virtual]
+        data.extend(uleb(len(static)) + uleb(len(instance)) + uleb(len(direct)) + uleb(len(virtual)))
         for group, access in ((static, 9), (instance, 1)):
             previous = 0
             for j in group:
                 data.extend(uleb(j - previous) + uleb(access))
                 previous = j
-        previous = 0
-        for j in defined:
-            data.extend(uleb(j - previous) + uleb(1) + uleb(code_offsets.get(j, 0)))
-            previous = j
+        for group in (direct, virtual):
+            previous = 0
+            for j in group:
+                data.extend(uleb(j - previous) + uleb((method_access or {}).get(j, 1)) + uleb(code_offsets.get(j, 0)))
+                previous = j
         struct.pack_into('<IIIIIIII', data, class_table + i * 32,
-                         ti[owner], 1, ti[obj], 0, 0xffffffff, 0, offset, 0)
+                         ti[owner], 1, ti[(parents or {}).get(owner, obj)], 0, 0xffffffff, 0, offset, 0)
     u32(32, len(data))
     u32(36, 112)
     u32(40, 0x12345678)
@@ -449,6 +453,73 @@ def notification_caller_fixture(callers_only=False):
                 21: invoke(15, 0x70), 22: invoke(6, 0x70), 23: invoke(0, 0x70)}
     return build_dex(methods, fields, literals, bodies, {owners[0]: ([0], [2]), owners[1]: ([], [3, 4])},
                      {'LX/Construct;', 'Landroidx/CoroutineBridge;', 'Ltop/niunaijun/Host;'} if callers_only else None)
+
+
+def fcm_entry_fixture(parents_only=False):
+    service = 'Lcom/google/firebase/messaging/FirebaseMessagingService;'
+    remote = 'Lcom/google/firebase/messaging/RemoteMessage;'
+    notice = 'Lcom/google/firebase/messaging/RemoteMessage$Notification;'
+    string, obj = 'Ljava/lang/String;', 'Ljava/lang/Object;'
+    child, parent = 'LX/FcmChild;', 'Landroidx/FcmBase;'
+    if parents_only:
+        return build_dex([(parent, 'onNewToken', 'V', (string,))], [], [], lambda *args: {},
+                         parents={parent: service}, virtual_methods={0})
+    builder = 'Landroid/app/Notification$Builder;'
+    channel = 'Landroid/app/NotificationChannel;'
+    methods = [(child, 'onMessageReceived', 'V', (remote,)), # 0
+               (child, 'onNewToken', 'V', (string,)),        # 1
+               (child, 'onMessageReceived', 'V', (obj,)),   # 2 wrong parameter
+               (child, 'onNewToken', obj, (string,)),       # 3 wrong return
+               ('LX/Unrelated;', 'onMessageReceived', 'V', (remote,)), # 4 no ancestry
+               ('LX/Static;', 'onNewToken', 'V', (string,)), # 5 static
+               ('LX/Private;', 'onNewToken', 'V', (string,)), # 6 private/direct
+               ('LX/Direct;', 'onNewToken', 'V', (string,)), # 7 direct, never an override
+               (remote, 'getData', 'Ljava/util/Map;', ()),   # 8
+               (remote, 'getFrom', string, ()),             # 9
+               (notice, 'getTitle', string, ()),            # 10
+               ('LX/RemoteMessage;', 'getData', obj, ()),   # 11 lookalike
+               (remote, 'getData', obj, (string,)),         # 12 not a getter
+               (builder, 'setChannelId', builder, (string,)), # 13
+               (channel, '<init>', 'V', (string, 'Ljava/lang/CharSequence;', 'I')), # 14
+               (builder, '<init>', 'V', ('Landroid/content/Context;', string)), # 15
+               ('LX/Unrelated;', 'scan', 'V', ()),          # 16
+               ('Ltop/niunaijun/Host;', 'onMessageReceived', 'V', (remote,)), # 17 excluded
+               ('LX/Unrelated;', 'invalidOperands', 'V', ()), # 18
+               ('LX/Unresolved;', 'onNewToken', 'V', (string,)), # 19 missing parent
+               ('LX/CycleA;', 'onNewToken', 'V', (string,)), # 20 cyclic hierarchy
+               ('LX/CycleB;', 'placeholder', 'V', ())]      # 21
+    literals = ['hatch_notif', 'hatch_notif_PRIVATE_MESSAGE', 'hatch_notif_unused',
+                'prefix_hatch_notif', 'HATCH_NOTIF', 'fcm_alerts', 'fcm_updates',
+                'PRIVATE_MESSAGE', 'token=PRIVATE_TOKEN', 'hatch://PRIVATE_URI', 'secret_channel']
+
+    def bodies(invoke, const, ti):
+        def c(value, reg=0, jumbo=False):
+            units = const(value, jumbo); units[0] |= reg << 8; return units
+        def call(index, regs, opcode=0x6e):
+            return [opcode | len(regs) << 12, index, sum(r << (i * 4) for i, r in enumerate(regs))]
+        return {
+            0: invoke(11) * 80 + call(8, [0]) + [0x0174, 9, 0] + call(10, [0])
+               + c('hatch_notif') + c('hatch_notif_PRIVATE_MESSAGE', jumbo=True)
+               + c('PRIVATE_MESSAGE') + c('token=PRIVATE_TOKEN') + c('hatch://PRIVATE_URI'),
+            1: c('token=PRIVATE_TOKEN') + invoke(11),
+            2: invoke(12), 3: invoke(11), 4: invoke(11), 5: invoke(11), 6: invoke(11), 7: invoke(11),
+            16: c('fcm_alerts', 1) + call(13, [0, 1])
+                + c('fcm_updates', 5, True) + [0x0476, 14, 4]
+                + c('fcm_alerts', 1) + [0x1207] + call(15, [0, 3, 2], 0x70)
+                + c('prefix_hatch_notif') + c('HATCH_NOTIF'),
+            17: call(8, [0]) + c('hatch_notif') + c('fcm_alerts', 1) + call(13, [0, 1]),
+            18: c('PRIVATE_MESSAGE', 2) + call(13, [0, 1])
+                + c('fcm_alerts', 1) + [0x1112] + call(13, [0, 1])
+                + c('fcm_alerts', 1) + [0x0038, 2] + call(13, [0, 1])
+                + c('fcm_alerts', 1) + invoke(11) + call(13, [0, 1])
+                + c('secret_channel', 1) + call(13, [0, 1])
+                + c('token=PRIVATE_TOKEN', 1) + call(13, [0, 1]),
+        }
+    parents = {child: parent, 'LX/Static;': service, 'LX/Private;': service, 'LX/Direct;': service,
+               'Ltop/niunaijun/Host;': service, 'LX/Unresolved;': 'LX/Missing;',
+               'LX/CycleA;': 'LX/CycleB;', 'LX/CycleB;': 'LX/CycleA;'}
+    return build_dex(methods, [], literals, bodies, parents=parents,
+                     virtual_methods={0, 1, 2, 3, 4, 5, 17, 19, 20}, method_access={5: 9, 6: 2})
 
 
 def prepare(source, work):
@@ -867,6 +938,62 @@ def prepare(source, work):
 
         // Loading metadata must not initialize a guest. This fixture's static
         // initializer and methods throw if any probe accidentally invokes them.
+        val fcmScan = CallerXrefScan(leaseStringTargets)
+        val fcmXrefs = ArrayList<XrefCandidate>()
+        for ((index, file) in listOf("fcm-entry.dex", "fcm-parent.dex").withIndex()) {
+            val bytes = java.io.File(java.io.File(args[0]).parentFile, file).readBytes()
+            val meta = DexSourceMetadata()
+            val parsed = parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                LinkedHashSet(), LongArray(3), fcmXrefs, LinkedHashMap(), fcmScan, meta)
+            check(!parsed.second && meta.skippedEntries == 0L)
+            if (index == 0) check(!fcmScan.fcmEntry.report(false, false).contains("fcm_override caller=LX/FcmChild;"))
+        }
+        val fcmReport = fcmScan.fcmEntry.report(false, true)
+        check(fcmReport.startsWith("method_dump fcm_entry_v1 found="))
+        check(fcmReport.contains("read_only=1 values=0 content=0 tokens=0 guest_invocation=0"))
+        check(fcmReport.contains("subclasses=5 overrides=3 getters=3 hatch_notif_xrefs=2 channel_calls=9"))
+        check(fcmReport.contains("hierarchy_unresolved=2"))
+        check(fcmReport.contains("scan_complete=0 deadline_hit=0"))
+        check(fcmReport.contains("fcm_subclass owner=LX/FcmChild; super=Landroidx/FcmBase;"))
+        check(fcmReport.contains("fcm_subclass owner=Landroidx/FcmBase; super=" + FcmEntryScan.service))
+        check(fcmReport.contains("fcm_override caller=LX/FcmChild;.onMessageReceived(" + FcmEntryScan.remote + ")V access=1 code=1"))
+        check(fcmReport.contains("fcm_override caller=LX/FcmChild;.onNewToken(Ljava/lang/String;)V access=1 code=1"))
+        check(fcmReport.contains("fcm_override caller=Landroidx/FcmBase;.onNewToken(Ljava/lang/String;)V access=1 code=0"))
+        for (owner in listOf("Unrelated", "Static", "Private", "Direct", "Unresolved", "CycleA"))
+            check(!fcmReport.contains("fcm_override caller=LX/$owner;"))
+        for (method in listOf("getData()Ljava/util/Map;", "getFrom()Ljava/lang/String;", "getTitle()Ljava/lang/String;")) {
+            check(fcmReport.lines().any { it.startsWith("fcm_getter ") && it.contains(method) })
+            check(fcmReport.lines().any { it.startsWith("fcm_entry_invoke ") && it.contains(method) })
+        }
+        check(fcmReport.lines().any { it.startsWith("fcm_getter ") && it.contains("opcode=116") })
+        check(fcmReport.lines().count { it.startsWith("fcm_hatch_notif ") } == 2)
+        check(fcmReport.contains("key=hatch_notif match=exact") && fcmReport.contains("key=hatch_notif match=prefix"))
+        for (id in listOf("fcm_alerts", "fcm_updates")) check(fcmReport.contains("channel_id=$id relation=operand"))
+        check(fcmReport.lines().filter { it.startsWith("fcm_channel ") && it.contains(".invalidOperands(") }.all { it.contains("channel_id=unknown") })
+        for (privateValue in listOf("PRIVATE_MESSAGE", "PRIVATE_TOKEN", "PRIVATE_URI", "secret_channel", "hatch_notif_unused", "prefix_hatch_notif", "HATCH_NOTIF", "Ltop/niunaijun/Host;"))
+            check(!fcmReport.contains(privateValue))
+        check(fcmXrefs.isEmpty()) // FCM evidence must never feed guest invocation candidates.
+        check(fcmReport.toByteArray(Charsets.UTF_8).size <= 9000)
+        val emptyFcm = expired.fcmEntry.report(true, false)
+        check(emptyFcm.startsWith("method_dump fcm_entry_v1 found=0"))
+        check(emptyFcm.contains("scan_complete=0 deadline_hit=1"))
+        check(emptyFcm.contains("zero_hits=not_proof_of_absence"))
+        val crowded = FcmEntryScan()
+        repeat(300) { index ->
+            val owner = "LX/Service$index;"
+            crowded.parent(owner, FcmEntryScan.service)
+            crowded.entry(owner, "onNewToken(Ljava/lang/String;)V", 1, false, true)
+            crowded.hatch(owner + ".read()V", index, true)
+        }
+        check(crowded.entriesDropped == 44L)
+        val crowdedReport = crowded.report(false, true)
+        check(crowdedReport.contains("entries_dropped=44") && crowdedReport.contains("scan_complete=0"))
+        check(crowdedReport.toByteArray(Charsets.UTF_8).size <= 9000)
+        check(crowdedReport.contains("lines_omitted=") && !crowdedReport.contains("lines_omitted=0\nfcm_hatch_notif"))
+        check(budgetPresenceSection(fcmReport + "tail\n".repeat(20000)).startsWith(fcmReport))
+        check(budgetPresenceSection(fcmReport + "tail\n".repeat(20000)).toByteArray(Charsets.UTF_8).size <= 58000)
+        println("PASS 1.8.7 actual Kotlin FCM cross-DEX inheritance, exact overrides, late getters, xrefs, channel operands, privacy, cycles and caps")
+
         val description = describeXrefClasses(PresenceEntryTests::class.java.classLoader, emptyList(), null, 20000)
         check(description.contains("class X.7Ub super=Object"))
         check(description.contains("field A00:String static=false"))
@@ -882,7 +1009,7 @@ def prepare(source, work):
         val missing = describeGatewayMethods(emptyMap(), true)
         check(missing.contains("method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1"))
         check(missing.startsWith("method_dump lease_entry_v1 targets=1 found=0 deadline_hit=1"))
-        println("PASS 1.8.6 actual Kotlin notification caller/model/lease/entry dumps, full descriptors, operand keys, private categories, late calls, caps and no initialization")
+        println("PASS 1.8.7 actual Kotlin notification caller/model/lease/entry dumps, full descriptors, operand keys, private categories, late calls, caps and no initialization")
     }
 '''
     test = work / 'PresenceEntryTests.kt'
@@ -926,4 +1053,6 @@ class `5sf` {
     (work / 'notif-model-callers.dex').write_bytes(notification_model_fixture(callers_only=True))
     (work / 'notif-callers.dex').write_bytes(notification_caller_fixture())
     (work / 'notif-callers-only.dex').write_bytes(notification_caller_fixture(callers_only=True))
+    (work / 'fcm-entry.dex').write_bytes(fcm_entry_fixture())
+    (work / 'fcm-parent.dex').write_bytes(fcm_entry_fixture(parents_only=True))
     return [test, guest], dexes

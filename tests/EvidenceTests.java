@@ -214,6 +214,31 @@ public final class EvidenceTests {
         assertCandidateRetention(withCoroutine, partialCoroutine, partialCoroutine);
         String emptyCoroutine = "method_dump notif_caller_v1 found=0 targets=2\nnotif_caller_control owner=LX/7UH; observed=0\n";
         assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + emptyCoroutine, storedFields);
+        String fcm = "method_dump fcm_entry_v1 found=6 read_only=1 values=0 content=0 tokens=0 guest_invocation=0\n"
+                + "fcm_control subclasses=1 overrides=1 getters=1 hatch_notif_xrefs=1 channel_calls=1\n"
+                + "fcm_subclass owner=LX/Fcm; super=Lcom/google/firebase/messaging/FirebaseMessagingService;\n"
+                + "fcm_override caller=LX/Fcm;.onNewToken(Ljava/lang/String;)V access=1 code=1\n"
+                + "fcm_entry_invoke caller=LX/Fcm;.onNewToken(Ljava/lang/String;)V pc=0 target=LX/Handler;.accept(Ljava/lang/String;)V\n"
+                + "fcm_getter caller=LX/Fcm;.read()V pc=0 target=Lcom/google/firebase/messaging/RemoteMessage;.getData()Ljava/util/Map;\n"
+                + "fcm_hatch_notif caller=LX/Fcm;.read()V pc=3 key=hatch_notif match=exact\n"
+                + "fcm_channel caller=LX/Fcm;.read()V pc=5 channel_id=alerts relation=operand\n";
+        String withFcm = withCoroutine + fcm;
+        assertCandidateRetention(withCoroutine, withFcm, withFcm);
+        assertCandidateRetention(withFcm, withCoroutine, withFcm);
+        assertCandidateRetention(fcm, nextEmpty, fcm);
+        for (String prefix : new String[]{"fcm_subclass ", "fcm_override ", "fcm_entry_invoke ",
+                "fcm_getter ", "fcm_hatch_notif ", "fcm_channel "}) {
+            String partial = fcm.lines().filter(line -> !line.startsWith(prefix))
+                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
+            assertCandidateRetention(withFcm, withCoroutine + partial, withFcm);
+            String only = fcm.lines().filter(line -> line.startsWith(prefix))
+                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
+            assertCandidateRetention(only, nextEmpty, only);
+        }
+        String partialFcm = withFcm.replace("fcm_entry_v1 found=6", "fcm_entry_v1 found=6 deadline_hit=1");
+        assertCandidateRetention(withFcm, partialFcm, partialFcm);
+        String emptyFcm = "method_dump fcm_entry_v1 found=0\nfcm_control subclasses=0 overrides=0\n";
+        assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + emptyFcm, storedFields);
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);

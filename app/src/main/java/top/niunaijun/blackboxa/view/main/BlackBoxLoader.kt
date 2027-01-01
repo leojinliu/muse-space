@@ -815,7 +815,7 @@ class BlackBoxLoader {
     )
 
     // Producers reserve the first 58k for ordered evidence, before legacy class details.
-    // Whole lines only: notification coroutine callers lead, followed by model/presence evidence.
+    // Whole lines only: FCM entries lead, followed by notification/presence evidence.
     private fun budgetPresenceSection(text: String): String {
         if (text.toByteArray(Charsets.UTF_8).size <= 58000) return text
         val out = StringBuilder()
@@ -1095,6 +1095,113 @@ class BlackBoxLoader {
         }
     }
 
+    // 1.8.7: DEX-only FCM entry evidence. Resolve inheritance after all sources,
+    // so a subclass may precede its parent in another classes*.dex or split.
+    private class FcmEntryScan {
+        companion object {
+            const val service = "Lcom/google/firebase/messaging/FirebaseMessagingService;"
+            const val remote = "Lcom/google/firebase/messaging/RemoteMessage;"
+            val callbacks = setOf("onMessageReceived(" + remote + ")V", "onNewToken(Ljava/lang/String;)V")
+        }
+        private val parents = linkedMapOf<String, String>()
+        private val entries = linkedMapOf<String, Pair<String, ProbeRows>>()
+        private val rows = ProbeRows(listOf("getter", "hatch_notif", "channel"), 128)
+        var classesDropped = 0L
+        var entriesDropped = 0L
+        var getters = 0L
+        var strings = 0L
+        var channels = 0L
+        fun parent(owner: String, parent: String) {
+            if (owner.length > 512 || parent.length > 512 || parents.size >= 131072 && owner !in parents) {
+                classesDropped++; return
+            }
+            parents[owner] = parent
+        }
+        fun entry(owner: String, signature: String, access: Long, code: Boolean, virtual: Boolean): ProbeRows? {
+            if (!virtual || access and 10L != 0L || signature !in callbacks || owner == service) return null
+            val caller = "$owner.$signature"
+            entries[caller]?.let { return it.second }
+            if (entries.size >= 256 || caller.length > 1024) { entriesDropped++; return null }
+            val body = ProbeRows(listOf("entry_invoke"), 32)
+            entries[caller] = "fcm_override caller=$caller access=$access code=${if (code) 1 else 0}" to body
+            return body
+        }
+        fun call(caller: String, target: String, pc: Int, opcode: Int, body: ProbeRows?, getter: Boolean, important: Boolean) {
+            if (getter) {
+                getters++
+                rows.add("getter", "fcm_getter caller=$caller pc=$pc opcode=$opcode target=$target")
+            }
+            body?.add("entry_invoke", "fcm_entry_invoke caller=$caller pc=$pc opcode=$opcode target=$target",
+                if (getter || important) 3 else 1)
+        }
+        fun hatch(caller: String, pc: Int, exact: Boolean) {
+            strings++
+            // Do not export suffixes: a prefix match can contain arbitrary content.
+            rows.add("hatch_notif", "fcm_hatch_notif caller=$caller pc=$pc key=hatch_notif match=${if (exact) "exact" else "prefix"}")
+        }
+        fun channel(caller: String, target: String, pc: Int, id: String?) {
+            channels++
+            rows.add("channel", "fcm_channel caller=$caller pc=$pc target=$target channel_id=${id ?: "unknown"} relation=operand",
+                if (id == null) 1 else 3)
+        }
+        fun report(deadlineHit: Boolean, complete: Boolean): String {
+            val resolved = hashMapOf(service to true, "Ljava/lang/Object;" to false)
+            fun subclass(owner: String): Boolean? {
+                val path = linkedSetOf<String>()
+                var current = owner
+                while (current !in resolved) {
+                    if (!path.add(current) || path.size > 128) return null
+                    current = parents[current] ?: return null
+                }
+                val result = resolved.getValue(current)
+                for (item in path) resolved[item] = result
+                return result
+            }
+            val metadata = ProbeRows(listOf("subclass", "on_message", "on_token"), 128)
+            val invokes = ProbeRows(listOf("entry_invoke"), 128)
+            var subclasses = 0L
+            var overrides = 0L
+            var unresolved = 0L
+            for ((owner, parent) in parents) if (owner != service && subclass(owner) == true) {
+                subclasses++
+                metadata.add("subclass", "fcm_subclass owner=$owner super=$parent base=$service")
+            }
+            for ((caller, entry) in entries) {
+                val owner = caller.substringBefore(';') + ";"
+                when (subclass(owner)) {
+                    true -> {
+                        overrides++
+                        metadata.add(if (caller.substringAfter(";.").startsWith("onMessageReceived(")) "on_message" else "on_token", entry.first)
+                        entry.second.copyInto(invokes)
+                    }
+                    null -> unresolved++
+                    false -> Unit
+                }
+            }
+            return "method_dump fcm_entry_v1 found=${subclasses + overrides + getters + strings + channels}" +
+                " read_only=1 values=0 content=0 tokens=0 guest_invocation=0 static_evidence=1" +
+                " scan_complete=${if (complete && classesDropped == 0L && entriesDropped == 0L && unresolved == 0L) 1 else 0} deadline_hit=${if (deadlineHit) 1 else 0}\n" +
+                "fcm_control classes=${parents.size} subclasses=$subclasses overrides=$overrides getters=$getters" +
+                " hatch_notif_xrefs=$strings channel_calls=$channels classes_dropped=$classesDropped entries_dropped=$entriesDropped" +
+                " hierarchy_unresolved=$unresolved counts=observations zero_hits=not_proof_of_absence\n" +
+                metadata.report(3000) + rows.report(3600) + invokes.report(1400)
+        }
+    }
+
+    private fun fcmGetter(target: String): Boolean {
+        val owner = target.substringBefore(';') + ";"
+        val signature = target.substringAfter(";.")
+        return owner in setOf(FcmEntryScan.remote, "Lcom/google/firebase/messaging/RemoteMessage\$Notification;") &&
+            signature.startsWith("get") && signature.contains("()") && !signature.endsWith("()V")
+    }
+
+    private fun fcmChannelArgument(target: String): Int? = when {
+        target == "Landroid/app/NotificationChannel;.<init>(Ljava/lang/String;Ljava/lang/CharSequence;I)V" -> 1
+        notificationBuilder(target) && target.substringAfter(";.").startsWith("setChannelId(Ljava/lang/String;)") -> 1
+        notificationBuilder(target) && target.substringAfter(";.") == "<init>(Landroid/content/Context;Ljava/lang/String;)V" -> 2
+        else -> null
+    }
+
     private fun guestProbeOwner(owner: String): Boolean =
         !owner.startsWith("Ltop/niunaijun/") && !owner.startsWith("Landroid/") &&
             !owner.startsWith("Landroidx/") && !owner.startsWith("Ljava/") && !owner.startsWith("Lkotlin/")
@@ -1362,6 +1469,7 @@ class BlackBoxLoader {
     }
     // Separate from XrefCandidate: diagnostic callers must never enter tries.
     private class CallerXrefScan(leaseTargets: Set<String>) {
+        val fcmEntry = FcmEntryScan()
         val notificationPost = NotificationPostScan()
         val notificationDump = NotificationDumpScan()
         val notificationModel = NotificationModelScan()
@@ -2310,6 +2418,8 @@ class BlackBoxLoader {
                 .append(pOmitted).append("\n")
         }
         return Triple(sb.toString(),
+            callerXrefs.fcmEntry.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
+                skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
             callerXrefs.notificationCaller.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
                 skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
             callerXrefs.notificationModel.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
@@ -2798,6 +2908,7 @@ class BlackBoxLoader {
                     val dataOff = u32(base + 24).toInt()
                     val classDesc = typeAt(classIdx)
                     require(classDesc.startsWith("L"))
+                    val fcmGuest = !classDesc.startsWith("Ltop/niunaijun/")
                     val model = callerXrefs.notificationModel
                     val modelClass = classDesc == notificationModelClass
                     if (modelClass) model.observed = true
@@ -2818,6 +2929,8 @@ class BlackBoxLoader {
                         val value = u32(base + offset)
                         require(value == 0L || value >= 112L && value < b.size.toLong())
                     }
+                    if (fcmGuest && superIdx != 0xffffffffL)
+                        callerXrefs.fcmEntry.parent(classDesc, typeAt(superIdx))
                     if (packageClasses.size < 200) {
                         val desc = typeAt(classIdx)
                         // 1.5.7: gateway Json/serializer classes
@@ -2839,7 +2952,7 @@ class BlackBoxLoader {
                         typeAt(classIdx) == lifecycleStateClass
                     // Invoke callers must be found even without xref strings
                     // and outside the targeted dump classes.
-                    if (dataOff == 0 || (!guestProbeOwner(classDesc) && targetIdx.isEmpty() && leaseTargetIdx.isEmpty() && sessionTargetIdx.isEmpty() && !dumpClass && !namedProbe &&
+                    if (dataOff == 0 || (!fcmGuest && !guestProbeOwner(classDesc) && targetIdx.isEmpty() && leaseTargetIdx.isEmpty() && sessionTargetIdx.isEmpty() && !dumpClass && !namedProbe &&
                             lifecycleConstructors.isEmpty() && engineA0ARefs.isEmpty() &&
                             stateConstructorRefs.isEmpty() && stateFieldRefs.isEmpty() &&
                             presenceMethodRefs.isEmpty() && leaseMethodRefs.isEmpty() && notificationModelRefs.isEmpty() &&
@@ -2876,8 +2989,8 @@ class BlackBoxLoader {
                             }
                         }
                     }
-                    for (group in longArrayOf(
-                            directMethods, virtualMethods)) {
+                    for ((methodGroup, group) in longArrayOf(
+                            directMethods, virtualMethods).withIndex()) {
                         var methodIdx = 0L
                         var g = 0L
                         while (g < group) {
@@ -2898,6 +3011,9 @@ class BlackBoxLoader {
                             readDexEntry(metadata, invalidMethods, methodIdx.toInt()) methodEntry@{
                                 validateMethod(methodIdx)
                                 val staticCaller = classDesc + "." + methodSignature(methodIdx)
+                                require(typeAt(u16(methodIdsOff + (methodIdx * 8).toInt()).toLong()) == classDesc)
+                                val fcmBody = if (fcmGuest) callerXrefs.fcmEntry.entry(
+                                    classDesc, methodSignature(methodIdx), access, codeOff != 0L, methodGroup == 1) else null
                                 val coroutineMethod = notificationCoroutine != null &&
                                     (methodSignature(methodIdx).startsWith("<init>(") || methodSignature(methodIdx).startsWith("invokeSuspend("))
                                 if (coroutineMethod) {
@@ -3060,7 +3176,7 @@ class BlackBoxLoader {
                                                 u16(rBase).toLong())
                                             val rName = stringAt(
                                                 u32(rBase + 4))
-                                            if (staticGuest || modelCaller || coroutineCaller) {
+                                            if (fcmGuest || staticGuest || modelCaller || coroutineCaller) {
                                                 val target = rClass + "." + methodSignature(refIdx)
                                                 val pc = (p - code - 16) / 2
                                                 val args = if (op in 0x74..0x78) {
@@ -3072,6 +3188,14 @@ class BlackBoxLoader {
                                                     if (count <= 5) List(count) { if (it == 4) (unit ushr 8) and 15 else (packed ushr (it * 4)) and 15 } else emptyList()
                                                 } else emptyList()
                                                 val extraKey = notificationExtraKey(target, args, literalRegisters)
+                                                if (fcmGuest) {
+                                                    callerXrefs.fcmEntry.call(staticCaller, target, pc, op, fcmBody,
+                                                        fcmGetter(target), notificationBuilder(target))
+                                                    fcmChannelArgument(target)?.let { index ->
+                                                        val id = args.getOrNull(index)?.let { literalRegisters[it] }?.takeIf { notificationKey(it) }
+                                                        callerXrefs.fcmEntry.channel(staticCaller, target, pc, id)
+                                                    }
+                                                }
                                                 if (coroutineMethod) notificationCoroutine!!.call(staticCaller, target, pc, op, extraKey, notificationBuilder(target))
                                                 if (coroutineCaller && (op == 0x70 || op == 0x76)) {
                                                     notificationCallerRefs[refIdx]?.let { owner ->
@@ -3211,10 +3335,12 @@ class BlackBoxLoader {
                                     }
                                     // Conservative straight-line operand tracking. Clear at control flow,
                                     // unknown writes and calls; never infer a key from mere adjacency.
-                                    if (staticGuest || modelCaller || coroutineCaller) {
+                                    if (fcmGuest || staticGuest || modelCaller || coroutineCaller) {
                                         if (sIdx in 0 until stringIdsSize) {
                                             if (staticGuest) callerXrefs.notificationPost.strings++
                                             val value = stringAt(sIdx)
+                                            if (fcmGuest && value.startsWith("hatch_notif"))
+                                                callerXrefs.fcmEntry.hatch(staticCaller, (p - code - 16) / 2, value == "hatch_notif")
                                             if (coroutineMethod) {
                                                 notificationCoroutine!!.strings++
                                                 val category = notificationStringCategory(value)
