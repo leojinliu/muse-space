@@ -53,6 +53,31 @@ internal object DiagnosticSync {
         return text.substring(0, end)
     }
 
+    // Preserve complete rows from the current process first. Labels restart
+    // between blocks, and the reset filter must run before this reorder.
+    private fun recentShortcuts(history: String): String {
+        val separator = "Current process\n"
+        if (!history.contains(separator)) return history
+        val current = history.substringAfter(separator)
+        val previous = history.substringBefore(separator).removePrefix("Earlier process\n")
+        return buildString {
+            var left = 6144
+            for ((name, rows) in listOf("Current process" to current, "Earlier process" to previous)) {
+                if (rows.isBlank()) continue
+                append(name).append('\n')
+                for (line in rows.lines().asReversed()) {
+                    if (line.isBlank()) continue
+                    left -= utf8Size(line) + 1
+                    if (left < 0) {
+                        append("[older shortcut rows omitted]")
+                        return@buildString
+                    }
+                    append(line).append('\n')
+                }
+            }
+        }.trimEnd()
+    }
+
     private fun fitReport(text: String, reserveBytes: Int = 0): String {
         val maxBytes = MAX_REPORT_BYTES - reserveBytes
         if (utf8Size(text) <= maxBytes) return text
@@ -80,7 +105,7 @@ internal object DiagnosticSync {
             2 * utf8Size(marker) - 2
         // The inventory has its own reservation; retain the report identity too.
         val suffixReserve = minOf(utf8Size(suffix), 16000,
-            maxOf(0, budget - minOf(utf8Size(prefix), 1024)))
+            maxOf(0, budget - minOf(utf8Size(prefix), 8192)))
         val prefixTaken = takeBytes(prefix,
             maxOf(0, budget - suffixReserve))
         val suffixTaken = takeBytes(suffix,
@@ -209,8 +234,10 @@ internal object DiagnosticSync {
             reset + "Destination ${destination(target(ctx))}\n" +
             "Previous file write ${stamp(marker(ctx).lastModified())}\n" +
             "Previous local check ${if (verified(ctx).exists()) "matched" else "unverified"} · cloud delivery unknown\n$problem\n" +
+            "Shortcuts · newest first · F profile · S icon · T attempt · reset per process\n" +
+            "Labels follow first use, not desktop order. Idle row and visible Home are hints only.\n" +
+            recentShortcuts(shortcuts) + "\n\n" +
             "Registration · per profile\n$registration\n\n" +
-            "Shortcuts · oldest first\nS icon · T attempt · elapsed from lookup · reset per process\n$shortcuts\n\n" +
             "Notifications · newest first\nP process · N request · labels reset on service restart\nSystem $enabled · Daemon setting $daemon\n" +
             "Host at export · background restricted $restricted · device idle $idle · power save mode $power · interactive $interactive · battery $battery · battery optimization exempt $exempt · data saver $data\n$notifications" +
             (if (share.isEmpty()) "" else "\n\nShare · oldest first · P process · A attempt\n$share"),

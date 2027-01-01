@@ -1486,6 +1486,7 @@ internal object DualLab {
             val pinned = MusePins.list(host)
             SpaceSessions.dismissHint()
             val route = MusePins.onTap(host,key,pinned,::ready)
+            SpaceSessions.pinLookup(key,user,route != null)
             // Legacy routes have their own cold service bootstrap and install
             // checks in dispatchOnce. A service that is not up yet cannot
             // prove absence. Only preflight a legacy route here if it would

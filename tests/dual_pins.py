@@ -461,7 +461,9 @@ stubs = {
  public static int dismissed;
  public void show(){errors++;}
 }""",
+"android.content.pm.PackageManager": "class PackageManager {}",
 "android.content.Context": """class Context {
+ public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();}
  public static final int BIND_AUTO_CREATE=1, BIND_IMPORTANT=64;
  public static int connects,closes;
  public static ServiceConnection connection;
@@ -547,6 +549,8 @@ stubs = {
  public ComponentName(String pkg,String cls){this(Object.class);}
 }""",
 "android.content.Intent": """class Intent {
+ public Intent addCategory(String name){return this;}
+ public ComponentName resolveActivity(android.content.pm.PackageManager pm){return new ComponentName(Object.class);}
  public static final int FLAG_ACTIVITY_RETAIN_IN_RECENTS=0x2000;
  public static final int FLAG_ACTIVITY_NEW_TASK=0x10000000, FLAG_ACTIVITY_MULTIPLE_TASK=0x8000000, FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS=0x800000,FLAG_ACTIVITY_NO_ANIMATION=0x10000,URI_INTENT_SCHEME=1;
  public static final String ACTION_MAIN="android.intent.action.MAIN",ACTION_VIEW="android.intent.action.VIEW";
@@ -909,6 +913,11 @@ stubs = {
  public android.content.ComponentName getComponentName(){return new android.content.ComponentName(getClass());}
 }""",
 "android.app.ActivityManager": """class ActivityManager {
+ public static class RunningTaskInfo {
+  public android.content.ComponentName topActivity=new android.content.ComponentName(Object.class);
+  public boolean isVisible(){return true;}
+ }
+ public java.util.List<RunningTaskInfo> getRunningTasks(int limit){assert limit==1;return java.util.List.of(new RunningTaskInfo());}
  public static class RunningAppProcessInfo {
   public int pid,uid=1;public String processName;
   public RunningAppProcessInfo(int p,String n){pid=p;processName=n;}
@@ -1808,6 +1817,21 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False,popup=False):
             subprocess.run(["java","-ea","-Dtest.popup="+str(popup).lower(),"-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        if os.environ.get("SPACE_DIAGNOSTICS_ONLY"):
+            for case in ("singleStripNormal","singleStripRefused","singleStripChanged","singleStripReversed",
+                         "singleStripNoMove","singleStripRepeated","singleStripSlow","singleStripCancel",
+                         "singleEdgeRepeat","singleEdgeTap","singleEdgeDrift","singleEdgeScroll"):
+                folder=t/case;folder.mkdir()
+                run_source(folder,case,"SourceChecks")
+            for case in ("extraDoorDiagOther","extraDoorDiagWindow"):
+                folder=t/case;folder.mkdir()
+                run_source(folder,"extraSeed","SourceChecks")
+                run_source(folder,case,"SourceChecks")
+            for cases in (("historyAliases","historyReadAliases"),("historyTimings","historyTimingsRead"),
+                          ("historySeed","historyRead","historyExpired","historyCorrupt")):
+                folder=t/cases[0];folder.mkdir()
+                for case in cases: run_source(folder,case,"SourceChecks")
+            raise SystemExit(0)
         guard_cases=tuple("rejoinFlipGuard"+f for f in ("Boot","BootLocal","Transient","Missing",
                            "MissingLocal","Corrupt","CorruptLocal","Stale","StaleOffline","Race"))
         if os.environ.get("GUARD_ONLY"):

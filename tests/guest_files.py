@@ -145,6 +145,21 @@ object GuestFilesTests {
         check(fitted.startsWith("Muse Space diagnostics\n"))
         check(fitted.contains(presence) && fitted.endsWith(capped))
         check(fitted.contains("diagnostics truncated to fit export limit"))
+        val old = "2026-12-31T23:59:59Z  F1 S1 root_ended T1"
+        val live = "2027-01-01T14:59:00Z  F1 S2 activity_stopped T88"
+        val history = "Earlier process\n" + "$old\n".repeat(64) + "Current process\n" +
+            "2027-01-01T14:58:00Z  F1 S2 resume_without_request T88 +1800ms\n".repeat(63) + live
+        val recent = recentShortcuts(history)
+        check(recent.startsWith("Current process\n$live\n"))
+        check(recent.contains("Earlier process\n") && recent.contains("[older shortcut rows omitted]"))
+        val full = "Muse Space diagnostics\nShortcuts · newest first\n$recent\nRegistration\n" +
+            "register\n".repeat(8000) + "\n" + presence + "\nMuse source\n" + "event\n".repeat(12000)
+        for (reserve in listOf(0,16000,40000)) {
+            val result = fitReport(full,reserve)
+            check(utf8Size(result) + reserve <= MAX_REPORT_BYTES)
+            check(result.contains(recent) && result.contains(presence))
+        }
+        println("PASS newest complete shortcut rows, process separation and reserved probes under saturation")
         val small = "Muse Space diagnostics\nsmall"
         check(fitReport(small, utf8Size(capped) + 2) == small)
         val noPresence = fitReport("界".repeat(60000), utf8Size(capped) + 2) + "\n\n" + capped

@@ -885,6 +885,43 @@ final class TabProbe {
             return inspect(a,decor,current) == Result.SAME;
         }
 
+        // Diagnostic only. Same focused document, window and complete ordered
+        // strip. All-idle can also mean loading, never assert a Chat landing.
+        String visibleRow(Activity a, BooleanSupplier live) throws Exception {
+            View decor = a.getWindow().getDecorView();
+            BooleanSupplier valid = () -> live.getAsBoolean() && token != null &&
+                    token == decor.getWindowToken() && decor.isAttachedToWindow() &&
+                    a.getWindow().getDecorView() == decor && a.hasWindowFocus() && decor.hasWindowFocus() &&
+                    !a.isDestroyed() && !a.isFinishing() && !a.isChangingConfigurations() &&
+                    !a.isInPictureInPictureMode() && !a.isInMultiWindowMode() && a.isTaskRoot();
+            if (!valid.getAsBoolean()) return "row_unknown";
+            long end = SystemClock.elapsedRealtime() + 32L;
+            AccessibilityNodeInfo root = decor.createAccessibilityNodeInfo();
+            if (root.getWindowId() != window) return "row_unknown";
+            TabProbe p = new TabProbe(valid, end, window);
+            p.chat = p.strict = true;
+            p.crossKey = new SecretKeySpec(secret,"HmacSHA256");
+            root.setQueryFromAppProcessEnabled(decor,true);
+            try { p.walk(root,0); }
+            finally { root.setQueryFromAppProcessEnabled(decor,false); }
+            // Chat mode intentionally never reads names. Compare the complete
+            // ordered tag fingerprints, as in inspect(), without requiring names.
+            if (p.checkMarks(new Bundle(),2,true,order.length == 1) != 1 ||
+                    p.items.size() != order.length || !valid.getAsBoolean() ||
+                    SystemClock.elapsedRealtime() >= end) return "row_unknown";
+            int chosen = -1;
+            for (int i=0; i<order.length; i++) {
+                Item item = p.items.get(i);
+                if (!MessageDigest.isEqual(order[i],item.local)) return "row_unknown";
+                int role = item.flags & 29;
+                if (role == 17) chosen = i;
+                else if (role != 28) return "row_unknown";
+            }
+            if (chosen < 0 && p.pages == 0) return "row_idle";
+            if (p.pages != 1) return "row_unknown";
+            return chosen == position ? "row_same_space" : "row_other_space";
+        }
+
         enum Result { SAME, LOADING, MISMATCH }
         Result inspect(Activity a, View decor, BooleanSupplier current) throws Exception {
             return inspect(a, decor, current, true);

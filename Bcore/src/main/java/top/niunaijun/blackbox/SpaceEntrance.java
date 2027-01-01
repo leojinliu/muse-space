@@ -33,7 +33,16 @@ final class SpaceEntrance {
     private OnBackInvokedDispatcher dispatcher;
     private TabProbe.Landing landing;
     private final long started = android.os.SystemClock.elapsedRealtime();
+    // Optional, in-process and observation-only. Never give the host a Landing.
+    java.util.function.BiConsumer<String, TabProbe.Landing> diagnostic;
+    void observe(String phase, TabProbe.Landing proof) {
+        try {
+            if (diagnostic != null) diagnostic.accept(phase, proof);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+
     private void mark(String phase) {
+        observe(phase, landing);
         DualWatch.coldTime(phase, android.os.SystemClock.elapsedRealtime() - started);
     }
     private boolean closed;
@@ -170,10 +179,14 @@ final class SpaceEntrance {
                     if (back == this) {
                         cancelBackRetry();
                         NotificationChecks.client(Client.back_system_started);
+                        observe("back_system_started", null);
                     }
                 }
                 @Override public void onBackCancelled() {
-                    if (back == this) NotificationChecks.client(Client.back_system_cancelled);
+                    if (back == this) {
+                        NotificationChecks.client(Client.back_system_cancelled);
+                        observe("back_system_cancelled", null);
+                    }
                 }
                 @Override public void onBackInvoked() {
                     if (back == this) park(true);
@@ -205,6 +218,7 @@ final class SpaceEntrance {
         dispatcher = null;
         if (old != null) {
             mark("back_disarmed");
+            observe(reason.name(), null);
             NotificationChecks.client(reason);
             try { old.unregisterOnBackInvokedCallback(prior); }
             catch (RuntimeException | LinkageError ignored) {
@@ -296,6 +310,7 @@ final class SpaceEntrance {
                 }
             }
         } catch (Exception | LinkageError ignored) { }
+        observe("back_tap_mismatch", proof);
         NotificationChecks.client(Client.back_tap_mismatch);
         close(Client.back_drop_tap);
         leave.accept(null);
@@ -353,6 +368,7 @@ final class SpaceEntrance {
     private boolean park(boolean systemBack, boolean retrying) {
         if (!armed()) return false;
         if (!retrying) NotificationChecks.client(systemBack ? Client.back_system_invoked : Client.back_edge_attempt);
+        observe(retrying ? "back_retry" : systemBack ? "back_system_invoked" : "back_edge_attempt", null);
         TabProbe.Landing proof = landing;
         boolean parked = false;
         Client outcome = Client.back_changed;

@@ -138,6 +138,7 @@ host+"SpaceSessions":"""public class SpaceSessions {
  public String reportForHelp(){return events;}
 }""",
 "top.niunaijun.blackbox.core.system.notification.NotificationChecks":"""public class NotificationChecks {
+ public static String checkinProbeCounters(Context c){return "";}
  public static class Registration {public static String report(Context c,long since){return since>0?"reset_ok":"initial";}}
  public static String diagnostics(Context c){return "resume_bound\\nLast app request (any profile) 2026-01-01T00:00:00.000Z\\n2026-01-01T00:00:00Z  old_push";}
 }""",
@@ -190,8 +191,8 @@ host+"TestSync":"""public class TestSync {
    assert cr.output.toString().contains("UTC · scheduled");
    assert !cr.output.toString().contains("Previous file write unknown");
    System.out.println("PASS cancelled tick, provider error then successful overwrite");
-   SpaceSessions.INSTANCE.events="界".repeat(28000);
-   assert sync.updateNow(ctx) && cr.writes==3 && cr.output.size()<=80*1024;
+   SpaceSessions.INSTANCE.events="界".repeat(41000);
+   assert sync.updateNow(ctx) && cr.writes==3 && cr.output.size()<=112*1024;
    assert cr.output.toString().contains("diagnostics truncated to fit export limit");
    assert !sync.report(ctx).contains("too_large");
    SpaceSessions.INSTANCE.events="page_check"+"x".repeat(32000);
@@ -308,6 +309,10 @@ host+"TestSync":"""public class TestSync {
  }
 }"""
 }
+# Isolate the unrelated Android disk/DB probes. Their payloads are fixtures here.
+for cls in ("GuestFilesInventory", "OfflineDatabaseProbe", "OfflineMessagePoller", "CheckinProbe"):
+    fixtures[host+cls]=("public class "+cls+" { public static final "+cls+
+        " INSTANCE=new "+cls+"(); public String report(){return getClass().getSimpleName();} }")
 with tempfile.TemporaryDirectory() as tmp:
     paths=[]
     for name,body in fixtures.items():

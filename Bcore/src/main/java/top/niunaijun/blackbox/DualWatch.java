@@ -12,6 +12,7 @@ import android.os.Messenger;
 import android.util.Log;
 import java.lang.ref.WeakReference;
 import java.util.HashMap;
+import java.util.function.BooleanSupplier;
 import top.niunaijun.blackbox.app.BActivityThread;
 
 /** Diagnostic only. Main-thread callbacks; tab queries require a separate, single-use request. */
@@ -268,6 +269,7 @@ public final class DualWatch {
                         disarm(Client.back_drop_completed);
                         interrupt();
                     });
+            entrance.diagnostic = DualWatch.this::spaceEvent;
             entrance.showUntil(originalStart + SpaceEntrance.COVER_MS);
         }
 
@@ -419,6 +421,7 @@ public final class DualWatch {
         }
         @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
             if (entrance != null && e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                observation++;
                 entrance.beforeDown();
                 if (dismissGesture) disarm(Client.back_drop_cover); // missing UP or CANCEL
                 if (entrance.covered()) {
@@ -452,9 +455,13 @@ public final class DualWatch {
                 entrance.reveal();
                 if (entrance.armed()) {
                     boolean keep = scroll.keep(owner.get(),e);
-                    if (scroll.outcome() != null) NotificationChecks.client(scroll.outcome());
+                    if (scroll.outcome() != null) {
+                        NotificationChecks.client(scroll.outcome());
+                        entrance.observe(scroll.outcome().name(), entrance.snapshot());
+                    }
                     if (!keep) {
                         NotificationChecks.client(Client.back_yielded);
+                        entrance.observe("back_yielded", null);
                         // Direction changes are forwarded, never treated as Back. Recheck
                         // the same root after UP just as for an article tap.
                         boolean recheck = scroll.outcome() == Client.back_yield_tap ||
@@ -653,6 +660,7 @@ public final class DualWatch {
                     close();
                 }
             });
+            door.diagnostic = DualWatch.this::spaceEvent;
         }
         boolean current() {
             return backOnly == this && generation == epoch && resumed && (passive || !interrupted) &&
@@ -728,6 +736,9 @@ public final class DualWatch {
                     } else {
                         TabProbe.Landing.Result result = old.parkedResume.inspect(
                                 activity,old.initialDecor,this::current,true,saved);
+                        door.observe(result == TabProbe.Landing.Result.SAME ? "resume_same_space" :
+                                result == TabProbe.Landing.Result.LOADING ? "resume_loading" :
+                                "resume_mismatch", old.parkedResume);
                         reason = result == TabProbe.Landing.Result.LOADING ? Client.back_resume_loading :
                                 result == TabProbe.Landing.Result.SAME ? Client.back_resume_install :
                                 Client.back_resume_changed;
@@ -1651,6 +1662,61 @@ public final class DualWatch {
             request.replyTo.send(reply);
         } catch (Exception ignored) { Log.i("MuseDual", "event=check_failed"); }
         return true;
+    }
+
+    // A separate message, consumed before DualState.accept. Only the owning Space
+    // observer receives it. A stale observer or failed send cannot affect navigation.
+    public static final int SPACE_DIAGNOSTIC = 24;
+    private long observation;
+
+    private void spaceEvent(String code, TabProbe.Landing proof) {
+        Activity a = owner == null ? null : owner.get();
+        if (a == null || !resumed || document == null || !document.startsWith("ms-space-")) return;
+        int task = a.getTaskId();
+        if (active.get(task) != this) return;
+        try {
+            Message m = message(task, SPACE_DIAGNOSTIC);
+            m.getData().putString("spaceEvent", code);
+            host.send(m);
+        } catch (Exception | LinkageError ignored) { }
+        if (proof == null) return;
+        switch (code) {
+            case "back_changed": case "back_refused": case "back_parked":
+            case "back_yield_direction": case "back_edge_kept": case "resume_mismatch":
+            case "back_tap_mismatch":
+                long now = android.os.SystemClock.elapsedRealtime();
+                sampleLanding(proof, task, epoch, ++observation, now, false);
+        }
+    }
+
+    // Sample only a previously verified strip. Never issue a grant, restore a
+    // handler, or carry the observation across a stop, new task or host handoff.
+    private void sampleLanding(TabProbe.Landing proof, int task, long generation,
+                               long serial, long start, boolean confirmIdle) {
+        Messenger observer = host;
+        probe.postDelayed(() -> {
+            Activity a = owner == null ? null : owner.get();
+            BooleanSupplier live = () -> a != null && active.get(task) == this &&
+                    resumed && epoch == generation && serial == observation && host == observer &&
+                    observer.getBinder().isBinderAlive() && SpaceTrace.shortcuts() &&
+                    android.os.SystemClock.elapsedRealtime() - start <= 1500L;
+            try {
+                if (!live.getAsBoolean()) return;
+                String result = proof.visibleRow(a, live);
+                if (!live.getAsBoolean()) return;
+                if ("row_idle".equals(result)) {
+                    if (!confirmIdle) {
+                        spaceEvent("row_idle", null);
+                        sampleLanding(proof, task, generation, serial, start, true);
+                        return;
+                    }
+                    result = "main_chat_hint";
+                }
+                spaceEvent(result, null);
+            } catch (Exception | LinkageError ignored) {
+                if (live.getAsBoolean()) spaceEvent("row_unknown", null);
+            }
+        }, confirmIdle ? 500L : 420L);
     }
 
     private Message message(int id, int phase) {

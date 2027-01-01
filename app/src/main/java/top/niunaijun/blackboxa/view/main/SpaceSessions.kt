@@ -88,6 +88,12 @@ internal object SpaceSessions {
     // Record entry before the task lookup, even if validation returns early.
     fun desktopEntry() { runCatching { ShortcutHistory.record("desktop_entry",null,-1,null) } }
 
+    fun pinLookup(source: String, user: Int, legacy: Boolean) {
+        runCatching {
+            ShortcutHistory.record(if (legacy) "legacy_route" else "space_lookup",source,user,null)
+        }
+    }
+
     private var previousHint: Toast? = null
     fun dismissHint() {
         previousHint?.cancel()
@@ -374,12 +380,55 @@ internal object SpaceSessions {
                 state.instance as IBinder,state.task,key,true,carry)
         }
 
+        // A destination hint is never a lifecycle event or proof of navigation.
+        private var lastBack = -1L
+        private var screenEpoch = 0L
+        private fun observeBack(m: Message) {
+            if (state.phase != Phase.VISIBLE || m.arg1 != state.task || m.arg2 != user ||
+                state.process == null || state.instance == null ||
+                m.data.getBinder("process") !== state.process ||
+                m.data.getBinder("instance") !== state.instance) return
+            val code = m.data.getString("spaceEvent") ?: return
+            if (!ShortcutHistory.guestEvent(code)) return
+            detail(code)
+            if (code in listOf("back_parked","back_changed","back_refused","back_yield_direction",
+                    "back_edge_kept")) lastBack = SystemClock.elapsedRealtime()
+        }
+
+        private fun observeScreen(event: String) {
+            val generation = ++screenEpoch
+            val back = lastBack
+            lastBack = -1L
+            when (event) {
+                "created" -> detail("activity_created")
+                "resumed" -> detail("activity_resumed")
+                "restored" -> detail("activity_restored")
+                "lost" -> detail("activity_lost")
+                "stopped" -> {
+                    detail("activity_stopped")
+                    if (back < 0L || SystemClock.elapsedRealtime()-back !in 0L..2500L ||
+                        Build.VERSION.SDK_INT < 34) return
+                    val attempt = trace
+                    ShortcutHistory.homeHint { code ->
+                        if (generation == screenEpoch && sessions[source] === this &&
+                            trace === attempt && state.phase == Phase.BACKGROUND) detail(code)
+                    }
+                }
+            }
+        }
+
         private var retainEndpoint = false
         var endedLink = false
         lateinit var key: String
         lateinit var proxy: ComponentName
         val state = DualState(user)
         val observer = Messenger(Handler(Looper.getMainLooper()) { message ->
+            // Always consume the diagnostics channel, including malformed or stale
+            // observations. It must never reach the state machine or cancel setup.
+            if (message.what == DualWatch.SPACE_DIAGNOSTIC) {
+                if (sessions[source] === this) runCatching { observeBack(message) }
+                return@Handler true
+            }
             if (sessions[source] === this) {
                 if (message.what == DualWatch.INTERRUPTED && state.phase == Phase.BACKGROUND &&
                     message.arg1 == state.task && message.arg2 == user &&
@@ -393,6 +442,7 @@ internal object SpaceSessions {
                 setupResume = null
                 val event = state.accept(message.what,message.arg1,message.arg2,
                     message.data.getBinder("process"),message.data.getBinder("instance"),null)
+                runCatching { observeScreen(event) }
                 if (event == "created" || event == "resumed" || event == "restored") watchRoot()
                 if (pending === this && Build.VERSION.SDK_INT >= 34) {
                     if (event == "resumed" || event == "restored") {
@@ -1083,7 +1133,7 @@ private class ShortcutTrace {
     private val start = SystemClock.elapsedRealtime()
     fun suffix(): String {
         val elapsed = SystemClock.elapsedRealtime() - start
-        return if (elapsed in 0L..120000L) " T$number +${elapsed}ms" else ""
+        return if (elapsed in 0L..120000L) " T$number +${elapsed}ms" else " T$number"
     }
     companion object { private val sequence = java.util.concurrent.atomic.AtomicInteger() }
 }
@@ -1101,7 +1151,21 @@ private object ShortcutHistory {
     private var prior: List<Pair<Long,String>>? = null
     private val current = java.util.ArrayDeque<Pair<Long,String>>()
     // Never pass arbitrary values from a guest to disk, Help or logcat.
+    private val guestEvents = setOf(
+        "entry_revealed", "back_restored", "back_selected", "back_disarmed",
+        "back_system_started", "back_system_cancelled", "back_system_invoked", "back_edge_attempt",
+        "back_parked", "back_refused", "back_changed", "back_yielded", "back_retry",
+        "back_yield_tap", "back_yield_direction", "back_yield_pointer", "back_yield_error",
+        "back_edge_unclaimed", "back_edge_kept", "back_edge_cancel", "back_tap_mismatch",
+        "back_drop_focus", "back_drop_yield", "back_drop_cover", "back_drop_lifecycle",
+        "back_drop_idle", "back_drop_row", "back_drop_install", "back_drop_replaced",
+        "resume_same_space", "resume_loading", "resume_mismatch",
+        "row_same_space", "row_other_space", "row_idle", "main_chat_hint", "row_unknown"
+    )
+    fun guestEvent(code: String) = code in guestEvents
     private val vocabulary = setOf(
+        "space_lookup", "legacy_route", "activity_created", "activity_resumed", "activity_restored",
+        "activity_stopped", "activity_lost", "home_visible_hint", "destination_unknown",
         "resume_relay_stale", "resume_record_mismatch", "resume_record_missing", "resume_binding_changed",
         "resume_grant_recheck", "resume_grant_refused",
         "desktop_entry", "resume_without_request", "cold_root", "cold_query", "cold_walk", "cold_compare", "cold_refresh_tag", "cold_refresh", "cold_validate",
@@ -1142,20 +1206,44 @@ private object ShortcutHistory {
         "task_unverified", "tracking_paused", "tracking_rechecked", "tracking_recheck_input", "tracking_rejected", "tracking_unverified",
         "verified", "wait_expired", "window_changed", "window_left", "window_not_ready"
     )
-    fun accepts(code: String) = code in vocabulary
+    fun accepts(code: String) = code in vocabulary || guestEvent(code)
+
+    // Android may hide tasks. Only a visible top task matching the resolved HOME
+    // component is a hint. Never retain a component, package or task identifier.
+    @Suppress("DEPRECATION")
+    fun homeHint(report: (String) -> Unit) {
+        val main = Handler(Looper.getMainLooper())
+        val start = SystemClock.elapsedRealtime()
+        writer.execute {
+            val home = runCatching {
+                val ctx = BlackBoxCore.getContext()
+                val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                    .resolveActivity(ctx.packageManager) ?: return@runCatching false
+                val top = ctx.getSystemService(ActivityManager::class.java)
+                    ?.getRunningTasks(1)?.firstOrNull()
+                top != null && top.isVisible && top.topActivity == launcher
+            }.getOrDefault(false)
+            runCatching {
+                main.postDelayed({
+                    report(if (home && SystemClock.elapsedRealtime()-start in 0L..1500L)
+                        "home_visible_hint" else "destination_unknown")
+                },0L)
+            }
+        }
+    }
     private fun file() = android.util.AtomicFile(java.io.File(
         BlackBoxCore.getContext().noBackupFilesDir,"space-checks-v1"))
 
     // Short labels are local to this host process. Never serialize the map.
+    private val profiles = mutableMapOf<Int,Int>()
     private val aliases = mutableMapOf<Pair<Int,String>,Int>()
     private val liveRows = java.util.ArrayDeque<Pair<Long,String>>()
-    private val timed = Regex(""" T[1-9][0-9]{0,5} [+][0-9]{1,6}ms$""")
+    private val timed = Regex(""" T[1-9][0-9]{0,5}(?: [+][0-9]{1,6}ms)?$""")
+    private val icon = Regex("""(?:F(?:[1-9]|[1-5][0-9]|6[0-4]) )?S(?:[1-9]|[1-5][0-9]|6[0-4])""")
     private fun allowedRow(raw: String): Boolean {
         val row = raw.replace(timed,"")
         if (accepts(row)) return true // 447 and non-icon events
-        val label = row.substringBefore(' ')
-        return label.matches(Regex("S([1-9]|[1-5][0-9]|6[0-4])")) &&
-            row.contains(' ') && accepts(row.substringAfter(' '))
+        return icon.matches(row.substringBeforeLast(' ')) && accepts(row.substringAfterLast(' '))
     }
     @Synchronized fun record(code: String, source: String?, user: Int, trace: ShortcutTrace?) {
         if (!accepts(code)) return
@@ -1164,7 +1252,11 @@ private object ShortcutHistory {
             val key = user to source
             aliases[key] ?: if (aliases.size >= 64) null else (aliases.size+1).also { aliases[key] = it }
         }
-        val row = System.currentTimeMillis() to ((if (tag == null) code else "S$tag $code") + trace?.suffix().orEmpty())
+        val prefix = if (tag == null) "" else {
+            val profile = profiles.getOrPut(user) { profiles.size+1 }
+            "F$profile S$tag "
+        }
+        val row = System.currentTimeMillis() to (prefix + code + trace?.suffix().orEmpty())
         if (liveRows.size >= KEEP) liveRows.removeFirst()
         liveRows.addLast(row)
         pending.addLast(row)

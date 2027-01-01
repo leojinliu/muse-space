@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.9.4-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.9.5-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='584' versionName='1.9.4'" in info
+assert "package: name='com.local.musespace' versionCode='585' versionName='1.9.5'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -108,7 +108,7 @@ assert b"guest_lifecycle" in dex
 print('PASS presence A/B markers in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','584'),('VERSION_NAME','"1.9.4"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','585'),('VERSION_NAME','"1.9.5"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -366,3 +366,10 @@ for marker in (b"method_dump push_origin_v1 found=", b"LX/5uf;",
                b"push_origin_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only"):
     assert marker in dex, marker
 print("PASS 1.9.4 first-priority push origin metadata, invokes, callers and category-only constants")
+
+for marker in (b"F profile", b"older shortcut rows omitted", b"spaceEvent", b"space_lookup",
+               b"home_visible_hint", b"destination_unknown", b"main_chat_hint", b"row_idle",
+               b"row_same_space", b"row_other_space", b"row_unknown", b"resume_same_space",
+               b"back_edge_attempt", b"back_parked", b"back_yielded", b"activity_stopped"):
+    assert marker in dex, marker
+print("PASS 1.9.5 Space diagnostic markers survived release shrinking")

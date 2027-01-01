@@ -816,6 +816,19 @@ public final class SourceChecks {
                     android.os.Handler.advance(140);
                     assert v.overlay.cover==null && v.layout==null && g.backs.pending!=null;
                     var originalBack=g.backs.pending;
+                    if (mode.startsWith("extraDoorDiag")) {
+                        var row=tabs(g,0,5);
+                        TabChecks.tree(v,MarkChecks.page(),row[0],row[1],row[2],row[3],row[4]);
+                        if (mode.endsWith("Window")) v.token=new android.os.Binder();
+                        originalBack.onBackInvoked();
+                        android.os.Handler.advance(480);
+                        String report=extra.reportForHelp();
+                        assert i!=0 && g.parked==0 && g.nativeBack==1 && nodes[i].clicks==1;
+                        assert report.contains("back_system_invoked") && report.contains("back_changed"):report;
+                        assert report.contains(mode.endsWith("Window")?"row_unknown":"row_other_space"):report;
+                        assert !report.contains("main_chat_hint") && !report.contains(tags[0]):report;
+                        System.out.println("PASS five tabs after system Back "+mode);return;
+                    }
                     if(mode.contains("DoorTrace")){
                         android.os.Handler.advance(9000);
                         if(mode.contains("Park")) originalBack.onBackInvoked();
@@ -2658,6 +2671,15 @@ public final class SourceChecks {
             System.out.println("PASS robot re-open "+mode);return;
         }
         if(mode.startsWith("singleStrip")){
+            if (mode.equals("singleStripNormal")) {
+                String before = extra.reportForHelp();
+                var stale = android.os.Message.obtain(null, DualWatch.SPACE_DIAGNOSTIC, g.task, 7);
+                stale.getData().putString("spaceEvent","main_chat_hint");
+                stale.getData().putBinder("process",new android.os.Binder());
+                stale.getData().putBinder("instance",new android.os.Binder());
+                new android.os.Messenger(BlackBoxCore.observer).send(stale);
+                assert before.equals(extra.reportForHelp()):extra.reportForHelp();
+            }
             android.view.WindowInsets.strip=28;
             var back=g.backs.pending;
             assert back!=null;
@@ -2694,6 +2716,25 @@ public final class SourceChecks {
             back.onBackInvoked();back.onBackInvoked();
             assert g.parked==((fallback||cancel||slow)?1:0) && g.nativeBack==0;
             assert card.removals==0 && Activity.launched.size()==1;
+            if (changed || edgeRefused || mode.endsWith("Normal")) {
+                String before = extra.reportForHelp();
+                assert before.contains("back_edge_attempt") && before.contains(changed ? "back_changed" :
+                    edgeRefused ? "back_refused" : "back_parked"):before;
+                if (mode.endsWith("Normal")) {
+                    DualWatch.event(g,3);
+                    Class<?> h=Class.forName("top.niunaijun.blackboxa.view.main.ShortcutHistory");
+                    Field worker=h.getDeclaredField("writer");worker.setAccessible(true);
+                    ((java.util.concurrent.ExecutorService)worker.get(null)).submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);
+                }
+                android.os.Handler.advance(450);
+                android.os.Handler.advance(510);
+                String report = extra.reportForHelp();
+                if (changed) assert report.contains("row_idle") && report.contains("main_chat_hint"):report;
+                if (edgeRefused) assert report.contains("row_same_space") && !report.contains("main_chat_hint"):report;
+                if (mode.endsWith("Normal")) assert report.contains("activity_stopped") && report.contains("home_visible_hint") &&
+                        !report.contains("row_same_space") && !report.contains("main_chat_hint"):report;
+                assert g.parked==(fallback?1:0) && g.nativeBack==0 && card.removals==0;
+            }
             System.out.println("PASS unflagged system gesture strip "+mode);return;
         }
         if(mode.startsWith("singleEdge")){
@@ -3398,7 +3439,10 @@ public final class SourceChecks {
             note.invoke(extra,"verified","hidden",7,t);
             note.invoke(extra,"local_session","hidden",7,ctor.newInstance());
             note.invoke(extra,"private","hidden",7,t);
+            android.os.SystemClock.now+=121000;
+            note.invoke(extra,"root_ended","hidden",7,t);
             String view=extra.reportForHelp();
+            assert view.contains("F1 S1 root_ended T1") && !view.contains("root_ended T1 +"):view;
             assert view.contains("S1 prepare_task T1 +0ms") && view.contains("S1 verified T1 +1234ms"):view;
             assert view.contains("S1 local_session T2 +0ms") && !view.contains("hidden") && !view.contains("private"):view;
             Class<?> h=Class.forName("top.niunaijun.blackboxa.view.main.ShortcutHistory");
@@ -3417,6 +3461,8 @@ public final class SourceChecks {
             note.invoke(extra,"resume","spaceSecret",28971);
             note.invoke(extra,"x\nSecret",secret,28971);
             String report=extra.reportForHelp();
+            assert report.contains("F1 S1 launch") && report.contains("F2 S2 task_missing") &&
+                report.contains("F1 S3 resume"):report;
             assert report.contains("S1 launch") && report.contains("S1 verified") &&
                 report.contains("S2 task_missing") && report.contains("S3 resume"):report;
             assert !report.contains("28971")&&!report.contains("50234")&&!report.contains("http")&&

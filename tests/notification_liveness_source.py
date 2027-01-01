@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 584' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.9.4"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 585' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.9.5"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.9.4'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.9.5'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -1351,8 +1351,8 @@ assert 'break' not in zip_loop.split('catch (t: Exception)', 1)[1]
 # Guard the candidate validator itself: release filename, badging, actual
 # BuildConfig and marker must all move together on the next release as well.
 candidate = (root / 'tests/check_candidate.py').read_text()
-for fragment in ('MuseSpace-1.9.4-UNSIGNED.apk', "versionCode='584' versionName='1.9.4'",
-                 "('VERSION_CODE','584')", "('VERSION_NAME','\"1.9.4\"')",
+for fragment in ('MuseSpace-1.9.5-UNSIGNED.apk', "versionCode='585' versionName='1.9.5'",
+                 "('VERSION_CODE','585')", "('VERSION_NAME','\"1.9.5\"')",
                  'checkin-trigger-v194-', 'skipped_entries='):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v162-' not in trigger + candidate
