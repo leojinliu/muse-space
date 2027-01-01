@@ -250,6 +250,31 @@ public final class EvidenceTests {
         String emptyUpstream = "method_dump push_upstream_v1 found=0 targets=1\npush_upstream_control observed=0\n";
         assertCandidateRetention(withPush, nextEmpty + emptyUpstream, withPush);
         assertCandidateRetention(upstream, withPush + emptyUpstream, upstream);
+        String origin = "method_dump push_origin_v1 found=5 targets=1 read_only=1 values=0 content=0 guest_invocation=0\n"
+                + "push_origin_control owner=LX/5uf; observed=1\n"
+                + "push_origin_field LX/5uf;.A00:I access=1 static=0\n"
+                + "push_origin_signature LX/5uf;.<init>()V access=1 code=1 kind=constructor\n"
+                + "push_origin_invoke caller=LX/5uf;.<init>()V pc=0 opcode=112 target=Ljava/lang/Object;.<init>()V\n"
+                + "push_origin_caller caller=LX/Caller;.call()V access=1 pc=0 opcode=112 target=LX/5uf;.<init>()V\n"
+                + "push_origin_string caller=LX/5uf;.handle()V pc=3 opcode=26 category=message\n";
+        String withOrigin = origin + withUpstream;
+        // Origin evidence gets first priority even over complete, larger 1.9.3 reports.
+        assertCandidateRetention(withUpstream, withOrigin, withOrigin);
+        for (String older : new String[]{withUpstream, withPush, withSource, withFlow, storedFields, upstream, source, flow})
+            assertCandidateRetention(older, origin, origin);
+        assertCandidateRetention(withOrigin, withUpstream, withOrigin);
+        assertCandidateRetention(origin, nextEmpty, origin);
+        for (String line : origin.split("\\n")) {
+            if (!line.matches("push_origin_(field|signature|invoke|caller|string) .*")) continue;
+            assertCandidateRetention(withOrigin, withOrigin.replace(line + "\n", ""), withOrigin);
+            assertCandidateRetention(line + "\n", nextEmpty, line + "\n");
+            assertCandidateRetention(withUpstream, line + "\n", line + "\n");
+        }
+        String partialOrigin = origin.replace("push_origin_v1 found=5", "push_origin_v1 found=5 deadline_hit=1");
+        assertCandidateRetention(origin, partialOrigin, partialOrigin);
+        String emptyOrigin = "method_dump push_origin_v1 found=0 targets=1\npush_origin_control observed=0\n";
+        assertCandidateRetention(withUpstream, nextEmpty + emptyOrigin, withUpstream);
+        assertCandidateRetention(origin, withUpstream + emptyOrigin, origin);
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);
@@ -744,7 +769,7 @@ public final class EvidenceTests {
         NotificationChecks.probeMcsConnection(new android.content.Intent("com.google.android.gcm.intent.SERVICE_STATE"));
         NotificationChecks.WRITER.submit(() -> {}).get();
         assert NotificationChecks.checkinProbeCounters(context).equals(mcs);
-        System.out.println("PASS 1.9.3 upstream push priority/retention, push handler retention, source/flow retention, retired-probe migration and passive MCS state positive controls");
+        System.out.println("PASS 1.9.4 push origin priority/retention, upstream push retention, push handler retention, source/flow retention, retired-probe migration and passive MCS state positive controls");
         System.out.println("PASS source hints, unknown/ambiguous, socket accounting, bounded rings, reset, registration windows");
     }
 }
