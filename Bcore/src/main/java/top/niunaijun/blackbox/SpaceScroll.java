@@ -17,7 +17,9 @@ final class SpaceScroll extends GestureDetector.SimpleOnGestureListener {
     private boolean vertical, rejected, leftEdge, rightward;
     private float travelX, travelY, netRight;
     private boolean inGestureStrip, complete;
-    private int threshold;
+    private int threshold, slop;
+    private boolean recovered;
+    boolean recoveredFlick() { return recovered; }
     private float originX, originY;
     private Client outcome;
 
@@ -33,7 +35,8 @@ final class SpaceScroll extends GestureDetector.SimpleOnGestureListener {
         WindowInsets insets = decor.getRootWindowInsets();
         if (insets == null || insets.isVisible(WindowInsets.Type.ime())) return false;
         android.graphics.Insets strip = insets.getInsets(WindowInsets.Type.systemGestures());
-        threshold = Math.max(6 * ViewConfiguration.get(a).getScaledTouchSlop(),
+        slop = ViewConfiguration.get(a).getScaledTouchSlop();
+        threshold = Math.max(6 * slop,
                 Math.round(64 * decor.getResources().getDisplayMetrics().density));
         return strip.left > 0 && down.getX() >= 0 && down.getX() < Math.min(strip.left, threshold / 2) &&
                 down.getY() > strip.top && down.getY() < decor.getHeight() - strip.bottom;
@@ -65,7 +68,7 @@ final class SpaceScroll extends GestureDetector.SimpleOnGestureListener {
     // Android cancels claimed gestures before dispatching Back. An UP can
     // qualify only for a completed, fast single-finger drag inside the system strip.
     boolean keep(Activity owner, MotionEvent e) {
-        complete = false;
+        complete = recovered = false;
         outcome = null;
         try {
             int action = e.getActionMasked();
@@ -98,11 +101,21 @@ final class SpaceScroll extends GestureDetector.SimpleOnGestureListener {
             boolean edge = !rejected && rightward && netRight >= 2 * travelY && netRight >= 0.8f * travelX;
             // A quick flick can deliver DOWN and UP without a MOVE. Check
             // the actual endpoint too, so a last-moment reversal cannot park.
-            if (inGestureStrip && !rejected && !vertical) {
+            if (inGestureStrip) {
                 float x = e.getX() - originX;
                 float y = Math.abs(e.getY() - originY);
-                edge = (edge || travelX == 0) && x > 0 && x >= 2 * y && x >= 0.8f * travelX;
+                edge = !rejected && !vertical && (edge || travelX == 0) &&
+                        x > 0 && x >= 2 * y && x >= 0.8f * travelX;
                 long duration = e.getEventTime() - e.getDownTime();
+                // The detector may lock onto a slightly diagonal first MOVE
+                // and omit the long final segment delivered only with UP.
+                // Include that segment when bounding reverse and vertical travel.
+                float reverse = (travelX - netRight) / 2f + Math.max(0f, netRight - x);
+                recovered = !edge && duration > 0 && duration <= 220L &&
+                        duration < ViewConfiguration.getLongPressTimeout() &&
+                        x >= threshold && x >= 3f * y && travelY <= 2f * slop &&
+                        reverse <= slop && x >= 3f * travelY;
+                edge |= recovered;
                 complete = edge && x >= threshold && duration > 0 &&
                         duration < ViewConfiguration.getLongPressTimeout();
             }

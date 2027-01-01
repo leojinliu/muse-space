@@ -444,6 +444,7 @@ public final class DualWatch {
                         NotificationChecks.client(scroll.outcome());
                     if (action == android.view.MotionEvent.ACTION_UP && scroll.completedEdge()) {
                         NotificationChecks.client(Client.back_edge_unclaimed);
+                        if (scroll.recoveredFlick()) entrance.observe("back_flick_recovered", null);
                         entrance.unclaimedEdge();
                     }
                 } else if (end) disarm(Client.back_drop_cover);
@@ -467,11 +468,12 @@ public final class DualWatch {
                         boolean recheck = scroll.outcome() == Client.back_yield_tap ||
                                 (scroll.outcome() == Client.back_yield_direction &&
                                  e.getActionMasked() == android.view.MotionEvent.ACTION_UP);
-                        if (!recheck || !entrance.suspendTap()) disarm(Client.back_drop_yield);
+                        if (!recheck || !entrance.suspendTap(scroll.outcome() == Client.back_yield_direction)) disarm(Client.back_drop_yield);
                     } else if (scroll.completedEdge()) {
                         // End all selection work before rechecking the root.
                         // Send UP to Muse only if the verified root did not claim it.
                         interrupt();
+                        if (scroll.recoveredFlick()) entrance.observe("back_flick_recovered", null);
                         if (entrance.unclaimedEdge()) {
                             android.view.MotionEvent cancel = android.view.MotionEvent.obtain(e);
                             try {
