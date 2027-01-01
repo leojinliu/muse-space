@@ -316,7 +316,7 @@ object OfflineDatabaseTests {
         check(capped.lines().count { it.startsWith("head_bytes_v1 profile=") } == 48)
 
         // Preserve presence, inventory, DB probe and identity even at all byte caps.
-        val presence = "Presence candidates (1.8.9 budgeted; fixture)\n" + "p".repeat(60000)
+        val presence = "Presence candidates (1.9.0 budgeted; fixture)\n" + "p".repeat(60000)
         val body = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence +
             "\nMuse source\n" + "界".repeat(40000)
         val inventory = "guest_files_v1\n" + "g".repeat(15985)

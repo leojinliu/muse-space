@@ -1609,15 +1609,17 @@ class BlackBoxLoader {
         }
     }
     // Separate from XrefCandidate: diagnostic callers must never enter tries.
-    private class CallerXrefScan(leaseTargets: Set<String>) {
+    // 1.9.0: retired probes are opt-in only for historical JVM fixtures.
+    // Production never enables them: flow gets the scan deadline and report budget first.
+    private class CallerXrefScan(leaseTargets: Set<String>, val legacyProbes: Boolean = false) {
         val notificationFlow = NotificationFlowScan()
-        val notificationBuilder = NotificationBuilderScan()
-        val fcmEntry = FcmEntryScan()
-        val notificationPost = NotificationPostScan()
-        val notificationDump = NotificationDumpScan()
-        val notificationModel = NotificationModelScan()
-        val notificationCaller = NotificationCallerScan()
-        val presenceProbe = PresenceProbeScan()
+        val notificationBuilder by lazy { NotificationBuilderScan() }
+        val fcmEntry by lazy { FcmEntryScan() }
+        val notificationPost by lazy { NotificationPostScan() }
+        val notificationDump by lazy { NotificationDumpScan() }
+        val notificationModel by lazy { NotificationModelScan() }
+        val notificationCaller by lazy { NotificationCallerScan() }
+        val presenceProbe by lazy { PresenceProbeScan() }
         val sessionLink = SessionLinkScan()
         val leaseCallers = LeaseMethodRefs()
         val leaseStrings = leaseTargets.associateWith { LeaseMethodRefs() }
@@ -2563,21 +2565,8 @@ class BlackBoxLoader {
         return Triple(sb.toString(),
             callerXrefs.notificationFlow.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
                 skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
-            callerXrefs.notificationBuilder.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
-                skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
-            callerXrefs.fcmEntry.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
-                skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
-            describePresenceProbe(callerXrefs.presenceProbe, methodDeadlineHit) +
-            callerXrefs.notificationCaller.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
-                skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
-            callerXrefs.notificationModel.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
-                skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
-            callerXrefs.notificationPost.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
-                skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
             callerXrefs.sessionLink.report(!methodDeadlineHit && errors == 0 && skippedEntries == 0L &&
                 sourcesOk == unique.size && dexParsed > 0) +
-                describeNotificationDump(callerXrefs.notificationDump, methodDeadlineHit,
-                    !methodDeadlineHit && errors == 0 && skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
                 describeFieldReads(callerXrefs.fieldReads, methodDeadlineHit) +
                 describeCallerXrefs(callerXrefs, methodDeadlineHit) +
                 ssb.toString() + xsb.toString() + psb.toString() +
@@ -2636,6 +2625,7 @@ class BlackBoxLoader {
         callerXrefs: CallerXrefScan,
         metadata: DexSourceMetadata
     ): Pair<Long, Boolean> {
+        val legacyProbes = callerXrefs.legacyProbes
         metadata.stage = DexFailureStage.dex_header
         require(b.size >= 112)
         require(b[0] == 'd'.code.toByte() &&
@@ -2855,9 +2845,9 @@ class BlackBoxLoader {
                 val name = stringAt(nameIdx)
                 if (typeAt(classIdx) == NotificationFlowScan.flowOwner && name in setOf("<init>", "emit"))
                     notificationFlowRefs.add(i)
-                if (typeAt(classIdx) in notificationBuilderClasses) notificationBuilderRefs[i] = typeAt(classIdx)
-                notificationModelTarget(typeAt(classIdx), name)?.let { notificationModelRefs[i] = it }
-                if (typeAt(classIdx) in notificationCallerClasses && name == "<init>")
+                if (legacyProbes && typeAt(classIdx) in notificationBuilderClasses) notificationBuilderRefs[i] = typeAt(classIdx)
+                if (legacyProbes) notificationModelTarget(typeAt(classIdx), name)?.let { notificationModelRefs[i] = it }
+                if (legacyProbes && typeAt(classIdx) in notificationCallerClasses && name == "<init>")
                     notificationCallerRefs[i] = typeAt(classIdx)
                 if (typeAt(classIdx) == presenceDumpClass) presenceMethodRefs.add(i)
                 if (typeAt(classIdx) == leaseDumpClass && name == "A00") leaseMethodRefs.add(i)
@@ -3060,21 +3050,21 @@ class BlackBoxLoader {
                     val dataOff = u32(base + 24).toInt()
                     val classDesc = typeAt(classIdx)
                     require(classDesc.startsWith("L"))
-                    val fcmGuest = !classDesc.startsWith("Ltop/niunaijun/")
-                    val model = callerXrefs.notificationModel
-                    val modelClass = classDesc == notificationModelClass
+                    val fcmGuest = legacyProbes && !classDesc.startsWith("Ltop/niunaijun/")
+                    val model by lazy { callerXrefs.notificationModel }
+                    val modelClass = legacyProbes && classDesc == notificationModelClass
                     if (modelClass) model.observed = true
                     val notificationFlowClass = if (classDesc in notificationFlowClasses)
                         callerXrefs.notificationFlow.entry(classDesc).also { it.observed = true } else null
-                    val notificationBuilderClass = if (classDesc in notificationBuilderClasses)
+                    val notificationBuilderClass = if (legacyProbes && classDesc in notificationBuilderClasses)
                         callerXrefs.notificationBuilder.entry(classDesc).also { it.observed = true } else null
-                    val notificationCoroutine = if (classDesc in notificationCallerClasses)
+                    val notificationCoroutine = if (legacyProbes && classDesc in notificationCallerClasses)
                         callerXrefs.notificationCaller.entry(classDesc).also { it.observed = true } else null
-                    val notificationClass = if (classDesc in notificationDumpClasses)
+                    val notificationClass = if (legacyProbes && classDesc in notificationDumpClasses)
                         callerXrefs.notificationDump.classes.getOrPut(classDesc) { NotificationDumpClass() } else null
                     val probeClass = PresenceProbeClass()
-                    val namedProbe = namedPresenceProbe(classDesc)
-                    val collectProbe = namedProbe || guestProbeOwner(classDesc)
+                    val namedProbe = legacyProbes && namedPresenceProbe(classDesc)
+                    val collectProbe = legacyProbes && (namedProbe || guestProbeOwner(classDesc))
                     if (namedProbe) recordPresenceProbe(callerXrefs.presenceProbe, classDesc, probeClass)
                     val superIdx = u32(base + 8)
                     if (superIdx != 0xffffffffL) require(typeAt(superIdx).startsWith("L"))
@@ -3200,7 +3190,7 @@ class BlackBoxLoader {
                                         if (methodSignature(methodIdx).startsWith("<init>(")) 2 else 1)
                                 }
                                 notificationClass?.method(staticCaller, access.toInt(), codeOff != 0L)
-                                val staticGuest = guestProbeOwner(classDesc)
+                                val staticGuest = legacyProbes && guestProbeOwner(classDesc)
                                 val modelCaller = notificationModelRefs.isNotEmpty() && !classDesc.startsWith("Ltop/niunaijun/")
                                 val coroutineCaller = notificationCallerRefs.isNotEmpty() && !classDesc.startsWith("Ltop/niunaijun/")
                                 val builderCaller = notificationBuilderRefs.isNotEmpty() && !classDesc.startsWith("Ltop/niunaijun/")
@@ -3349,6 +3339,15 @@ class BlackBoxLoader {
                                                 u16(rBase).toLong())
                                             val rName = stringAt(
                                                 u32(rBase + 4))
+                                            if (flowEmit || flowCaller) {
+                                                val target = rClass + "." + methodSignature(refIdx)
+                                                val pc = (p - code - 16) / 2
+                                                if (flowEmit) notificationFlowClass!!.call(staticCaller, target, pc, op)
+                                                if (flowCaller && refIdx in notificationFlowRefs && op in 0x6e..0x78 &&
+                                                    (rName != "<init>" || op == 0x70 || op == 0x76))
+                                                    callerXrefs.notificationFlow.entry(NotificationFlowScan.flowOwner)
+                                                        .caller(staticCaller, target, access, pc, op)
+                                            }
                                             if (fcmGuest || staticGuest || modelCaller || coroutineCaller) {
                                                 val target = rClass + "." + methodSignature(refIdx)
                                                 val pc = (p - code - 16) / 2
@@ -3361,11 +3360,6 @@ class BlackBoxLoader {
                                                     if (count <= 5) List(count) { if (it == 4) (unit ushr 8) and 15 else (packed ushr (it * 4)) and 15 } else emptyList()
                                                 } else emptyList()
                                                 val extraKey = notificationExtraKey(target, args, literalRegisters)
-                                                if (flowEmit) notificationFlowClass!!.call(staticCaller, target, pc, op)
-                                                if (flowCaller && refIdx in notificationFlowRefs && op in 0x6e..0x78 &&
-                                                    (rName != "<init>" || op == 0x70 || op == 0x76))
-                                                    callerXrefs.notificationFlow.entry(NotificationFlowScan.flowOwner)
-                                                        .caller(staticCaller, target, access, pc, op)
                                                 notificationBuilderClass?.call(staticCaller, target, pc, op,
                                                     notificationBuilderKey(target, args, literalRegisters), notificationBuilder(target))
                                                 if (builderCaller && op in 0x6e..0x78) {
@@ -3583,7 +3577,7 @@ class BlackBoxLoader {
                                         callerXrefs.presenceProbe.leaseEntry.rows.add("release",
                                             "lease_pair caller=$staticCaller entry=$entry release=$release relation=same_method_candidate", 3)
                                 }
-                                if (leaseStrings.any { it == "host_lease" || it == "operation_lease" })
+                                if (legacyProbes && leaseStrings.any { it == "host_lease" || it == "operation_lease" })
                                     recordPresenceProbe(callerXrefs.presenceProbe, classDesc, probeClass)
                                 if (dumpSignature != null && !methodDumps.containsKey(dumpSignature)) {
                                     methodDumps[dumpSignature] = GatewayMethodDump(

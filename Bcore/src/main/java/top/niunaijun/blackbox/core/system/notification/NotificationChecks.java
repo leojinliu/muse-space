@@ -1875,107 +1875,6 @@ public final class NotificationChecks {
         return match.find() && match.group(1).length() <= 80 ? match.group(1) : null;
     }
 
-    private static boolean presenceProbeHasEvidence(String report) {
-        return report != null && java.util.regex.Pattern.compile(
-                "(?m)^method_dump presence_probe_v[234] found=0*[1-9][0-9]*(?=[ \\t\\r\\n]|$)")
-                .matcher(report).find();
-    }
-
-    private static boolean preservesPresenceProbe(String existing, String next) {
-        if (!presenceProbeHasEvidence(existing)) return true;
-        if (!presenceProbeHasEvidence(next)) return false;
-        // v4 adds independent entry lanes; positive upgrades may replace v3 formatting.
-        if (existing.contains("method_dump presence_probe_v4") && !next.contains("method_dump presence_probe_v4")) return false;
-        if (!existing.contains("method_dump presence_probe_v4") && next.contains("method_dump presence_probe_v4")) return true;
-        // v3 changes to compact prioritized evidence; never let v2 overwrite it.
-        if (existing.contains("method_dump presence_probe_v3") && !next.contains("method_dump presence_probe_v3")) return false;
-        if (!existing.contains("method_dump presence_probe_v3") && next.contains("method_dump presence_probe_v3")) return true;
-        // Partial/deadline/budget scans must not erase signatures or invoke evidence.
-        java.util.Set<String> nextLines = new java.util.HashSet<>(
-                java.util.Arrays.asList(next.split("\\r?\\n")));
-        for (String line : existing.split("\\r?\\n")) {
-            if ((line.startsWith("probe_dump ") || line.startsWith("  probe_invoke ") ||
-                    line.startsWith("  probe_field ") || line.startsWith("  probe_decision ") || line.startsWith("probe_correlate ") ||
-                    line.startsWith("lease_caller ") || line.startsWith("lease_pair ") || line.startsWith("surface_registration "))
-                    && !nextLines.contains(line)) return false;
-        }
-        return true;
-    }
-
-    private static boolean notificationPostHasEvidence(String report) {
-        return report != null && java.util.regex.Pattern.compile(
-                "(?m)^notification_(?:post|builder|channel|pending_intent|extras|deep_link) caller=").matcher(report).find();
-    }
-
-    private static boolean preservesNotificationPost(String existing, String next) {
-        if (!notificationPostHasEvidence(existing)) return true;
-        java.util.Set<String> lines = new java.util.HashSet<>(java.util.Arrays.asList(next.split("\\r?\\n")));
-        for (String line : existing.split("\\r?\\n")) {
-            if (line.startsWith("notification_") && line.contains(" caller=") && !lines.contains(line)) return false;
-        }
-        return true;
-    }
-
-    private static boolean notificationDumpHasEvidence(String report) {
-        return report != null && java.util.regex.Pattern.compile(
-                "(?m)^notification_signature LX/(?:6he|6ke|6kf|1Rm|6gR);\\.").matcher(report).find();
-    }
-
-    private static boolean preservesNotificationDump(String existing, String next) {
-        if (!notificationDumpHasEvidence(existing)) return true;
-        java.util.Set<String> lines = new java.util.HashSet<>(java.util.Arrays.asList(next.split("\\r?\\n")));
-        for (String line : existing.split("\\r?\\n")) {
-            if ((line.startsWith("notification_signature ") || line.startsWith("notification_invoke ")
-                    || line.startsWith("notification_extra_key ")) && !lines.contains(line)) return false;
-        }
-        return true;
-    }
-
-    private static boolean notificationModelHasEvidence(String report) {
-        return report != null && java.util.regex.Pattern.compile(
-                "(?m)^notif_model_(?:field|signature|caller|extra_key|invoke|field_access) ").matcher(report).find();
-    }
-
-    private static boolean preservesNotificationModel(String existing, String next) {
-        if (!notificationModelHasEvidence(existing)) return true;
-        java.util.Set<String> lines = new java.util.HashSet<>(java.util.Arrays.asList(next.split("\\r?\\n")));
-        for (String line : existing.split("\\r?\\n")) {
-            if (line.startsWith("notif_model_") && !line.startsWith("notif_model_control ")
-                    && !lines.contains(line)) return false;
-        }
-        return true;
-    }
-
-    private static boolean notificationCallerHasEvidence(String report) {
-        return report != null && java.util.regex.Pattern.compile(
-                "(?m)^notif_caller_(?:field|signature|builder|extra_key|string|construct|invoke) ").matcher(report).find();
-    }
-
-    private static boolean preservesNotificationCaller(String existing, String next) {
-        if (!notificationCallerHasEvidence(existing)) return true;
-        java.util.Set<String> lines = new java.util.HashSet<>(java.util.Arrays.asList(next.split("\\r?\\n")));
-        for (String line : existing.split("\\r?\\n")) {
-            if (line.startsWith("notif_caller_") && !line.startsWith("notif_caller_control ")
-                    && !line.startsWith("notif_caller_v1 ") && !lines.contains(line)) return false;
-        }
-        return true;
-    }
-
-    private static boolean notificationBuilderHasEvidence(String report) {
-        return report != null && java.util.regex.Pattern.compile(
-                "(?m)^notif_builder_(?:field|signature|builder|pending_intent|extra_key|hatch_notif|caller|invoke) ").matcher(report).find();
-    }
-
-    private static boolean preservesNotificationBuilder(String existing, String next) {
-        if (!notificationBuilderHasEvidence(existing)) return true;
-        java.util.Set<String> lines = new java.util.HashSet<>(java.util.Arrays.asList(next.split("\\r?\\n")));
-        for (String line : existing.split("\\r?\\n")) {
-            if (line.startsWith("notif_builder_") && !line.startsWith("notif_builder_control ")
-                    && !line.startsWith("notif_builder_v1 ") && !lines.contains(line)) return false;
-        }
-        return true;
-    }
-
     private static boolean notificationFlowHasEvidence(String report) {
         return report != null && java.util.regex.Pattern.compile(
                 "(?m)^notif_flow_(?:field|signature|invoke|caller) ").matcher(report).find();
@@ -1987,20 +1886,6 @@ public final class NotificationChecks {
         for (String line : existing.split("\\r?\\n")) {
             if (line.startsWith("notif_flow_") && !line.startsWith("notif_flow_control ")
                     && !line.startsWith("notif_flow_v1 ") && !lines.contains(line)) return false;
-        }
-        return true;
-    }
-
-    private static boolean fcmEntryHasEvidence(String report) {
-        return report != null && java.util.regex.Pattern.compile(
-                "(?m)^fcm_(?:subclass|override|entry_invoke|getter|hatch_notif|channel) ").matcher(report).find();
-    }
-
-    private static boolean preservesFcmEntry(String existing, String next) {
-        if (!fcmEntryHasEvidence(existing)) return true;
-        java.util.Set<String> lines = new java.util.HashSet<>(java.util.Arrays.asList(next.split("\\r?\\n")));
-        for (String line : existing.split("\\r?\\n")) {
-            if (line.startsWith("fcm_") && !line.startsWith("fcm_control ") && !lines.contains(line)) return false;
         }
         return true;
     }
@@ -2042,12 +1927,6 @@ public final class NotificationChecks {
                         if (lock == null) return;
                         String existing = readPresenceCandidates(ctx);
                         if (text.equals(existing)) return;
-                        if (!preservesNotificationPost(existing, text)) return;
-                        if (!preservesNotificationDump(existing, text)) return;
-                        if (!preservesNotificationModel(existing, text)) return;
-                        if (!preservesNotificationCaller(existing, text)) return;
-                        if (!preservesFcmEntry(existing, text)) return;
-                        if (!preservesNotificationBuilder(existing, text)) return;
                         if (!preservesNotificationFlow(existing, text)) return;
                         // A budgeted (1.5.0+) report replaces
                         // an older unbudgeted one even when
@@ -2068,7 +1947,6 @@ public final class NotificationChecks {
                         // header/entry counts alone never constitute DEX evidence.
                         if (existing != null && presenceScanHasEvidence(existing)) {
                             if (!presenceScanHasEvidence(text)) return;
-                            if (!preservesPresenceProbe(existing, text)) return;
                             // 1.7.0: unrelated method evidence must not erase
                             // field readers after an empty/failed/deadline scan.
                             if (fieldReadsHaveEvidence(existing) && !fieldReadsHaveEvidence(text)) return;
@@ -2127,16 +2005,6 @@ public final class NotificationChecks {
                             boolean leaseEntryUpgrade =
                                     text.contains("method_dump lease_entry_v1")
                                     && !existing.contains("method_dump lease_entry_v1");
-                            boolean presenceProbeUpgrade =
-                                    presenceProbeHasEvidence(text) && (!presenceProbeHasEvidence(existing)
-                                        || text.contains("method_dump presence_probe_v3") && !existing.contains("method_dump presence_probe_v3")
-                                        || text.contains("method_dump presence_probe_v4") && !existing.contains("method_dump presence_probe_v4"));
-                            boolean notificationPostUpgrade = notificationPostHasEvidence(text) && !notificationPostHasEvidence(existing);
-                            boolean notificationDumpUpgrade = notificationDumpHasEvidence(text) && !notificationDumpHasEvidence(existing);
-                            boolean notificationModelUpgrade = notificationModelHasEvidence(text) && !notificationModelHasEvidence(existing);
-                            boolean notificationCallerUpgrade = notificationCallerHasEvidence(text) && !notificationCallerHasEvidence(existing);
-                            boolean fcmEntryUpgrade = fcmEntryHasEvidence(text) && !fcmEntryHasEvidence(existing);
-                            boolean notificationBuilderUpgrade = notificationBuilderHasEvidence(text) && !notificationBuilderHasEvidence(existing);
                             boolean notificationFlowUpgrade = notificationFlowHasEvidence(text) && !notificationFlowHasEvidence(existing);
                             boolean sessionLinkUpgrade = text.contains("session_link_v1") && !existing.contains("session_link_v1");
                             // 1.7.1: compact, filtered readers replace the v1 report;
@@ -2171,13 +2039,6 @@ public final class NotificationChecks {
                                     || presenceEntryUpgrade
                                     || leaseEntryUpgrade
                                     || sessionLinkUpgrade
-                                    || presenceProbeUpgrade
-                                    || notificationPostUpgrade
-                                    || notificationDumpUpgrade
-                                    || notificationModelUpgrade
-                                    || notificationCallerUpgrade
-                                    || fcmEntryUpgrade
-                                    || notificationBuilderUpgrade
                                     || notificationFlowUpgrade
                                     || fieldReadsUpgrade;
                             // A complete string scan is not
@@ -2199,12 +2060,6 @@ public final class NotificationChecks {
                                     && !presenceEntryUpgrade
                                     && !leaseEntryUpgrade
                                     && !sessionLinkUpgrade
-                                    && !presenceProbeUpgrade && !notificationPostUpgrade
-                                    && !notificationDumpUpgrade
-                                    && !notificationModelUpgrade
-                                    && !notificationCallerUpgrade
-                                    && !fcmEntryUpgrade
-                                    && !notificationBuilderUpgrade
                                     && !notificationFlowUpgrade
                                     && !fieldReadsUpgrade
                                     && existing.contains("xref_scan")
@@ -3250,7 +3105,7 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.8.9 budgeted; metadata/filtered"
+            + "\nPresence candidates (1.9.0 budgeted; metadata/filtered"
             + " string constants, one deduped copy):\n"
             + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);

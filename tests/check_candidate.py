@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.8.9-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.9.0-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='579' versionName='1.8.9'" in info
+assert "package: name='com.local.musespace' versionCode='580' versionName='1.9.0'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -67,7 +67,7 @@ for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycl
              b"length(CAST(json AS BLOB))",
              b"json_shape_v1", b"structure_only=1", b"paths_omitted=", b"ORDER BY rowid DESC LIMIT 3",
              b"Ljava/util/zip/GZIPInputStream;", b"Ljava/util/zip/InflaterInputStream;", b"Landroid/util/Base64;",
-             b"checkin-trigger-v189-", b"method_dump gateway_entry_v1", b"caller_xref lifecycle_constructors_v1",
+             b"checkin-trigger-v190-", b"method_dump gateway_entry_v1", b"caller_xref lifecycle_constructors_v1",
              b"caller_xref engine_a0a_v1", b"A0A()V", b"LX/6yp;", b"6yp", b"X.7Sj",
              b"caller_xref state_6yp_constructor_v1", b"<init>(ZZZZZZZZ)V", b"X.1bO",
              b"com.facebook.aura.gateway.service.HatchGatewayServiceManager",
@@ -88,15 +88,13 @@ for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycl
              b"Lcom/facebook/aura/gateway/service/HatchGatewayServiceManager;",
              b"clinit const-string "]:
     assert name in dex, name
-for marker in (b"proto_shape_v1", b"fields_omitted=", b"session_id",
-               b"presence_probe_v4", b"probe_class ", b"probe_dump ", b"probe_invoke ",
-               b"LX/6fe;", b"LX/6fg;", b"LX/7Uv;"):
+for marker in (b"proto_shape_v1", b"fields_omitted=", b"session_id"):
     assert marker in dex, marker
-print("PASS 1.8.9 protobuf structure, session fallback and read-only presence probes")
+print("PASS 1.9.0 protobuf structure and session fallback")
 for marker in (b"head_bytes_v1", b"magic_only=1", b"printable_ratio=", b"entropy=",
                b"offline_threads", b"snippet", b"title"):
     assert marker in dex, marker
-print("PASS 1.8.9 bounded header magic and offline thread structure")
+print("PASS 1.9.0 bounded header magic and offline thread structure")
 assert b"skipPresence" not in dex
 for method in (b"registerFrameCommitCallback", b"unregisterFrameCommitCallback"):
     assert method in dex, method
@@ -110,7 +108,7 @@ assert b"guest_lifecycle" in dex
 print('PASS presence A/B markers in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','579'),('VERSION_NAME','"1.8.9"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','580'),('VERSION_NAME','"1.9.0"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -312,73 +310,23 @@ for word in ("prepareSpaceTask", "_ms_launch_life", "launchLife", "launch_proces
     assert word.encode() in dex,word
 print("PASS Space launch process lifetime and early death diagnostic in release DEX")
 
-for marker in (b"session_link_v1", b"session_link_selected=", b"session_extra_key", b"probe_correlate field=",
-               b"probe_field ", b"probe_decision ", b"evidence_dropped="):
+# 1.9.0: dormant legacy probe helpers may be removed by R8. Only the
+# production flow scan, static session keys and passive checkin rows are required.
+for marker in (b"session_link_v1", b"session_link_selected=", b"session_extra_key",
+               b"checkin_probe_v2", b"checkin_control", b"mcs_connection broadcast_control=",
+               b"current_state=unknown", b"last_success", b"checkin_enabled", b"android_id",
+               b"musespace-checkin-probe"):
     assert marker in dex, marker
-print("PASS 1.8.9 retired notification polling, static session keys and presence v4")
-
-# 1.8.9 source-only implementation still defines the future release checks.
-for marker in (b"notification_post_v1", b"notification_control code_methods=", b"message_kind=unknown",
-               b"notification_deep_link caller=", b"channel_key=", b"importance=",
-               b"lease_entry_control invokes=", b"lease_caller caller=", b"lease_pair caller=",
-               b"surface_registration caller=", b"checkin_probe_v2", b"checkin_control",
-               b"mcs_connection broadcast_control=", b"current_state=unknown", b"last_success",
-               b"checkin_enabled", b"android_id", b"musespace-checkin-probe"):
-    assert marker in dex, marker
-assert b"checkin-trigger-v182-" not in dex
-print("PASS 1.8.9 static notification posts, prioritized leases and read-only checkin completion probes")
-
-# The dormant reader/monitor utilities may be removed by R8; no polling adapter remains.
 for forbidden in (b"musespace-offline-poll", b"musespace-offline:", b"New message"):
     assert forbidden not in dex, forbidden
-for marker in (b"notification_dump_v1", b"notification_class ", b"notification_signature ",
-               b"notification_invoke caller=", b"notification_extra_key caller=", b"guest_invocation=0",
-               b"LX/6he;", b"LX/6ke;", b"LX/6kf;", b"LX/1Rm;", b"LX/6gR;"):
-    assert marker in dex, marker
-assert b"checkin-trigger-v183-" not in dex
-print("PASS 1.8.9 polling notifications retired, exact guest notification dumps and v189 marker")
-
-for marker in (b"notif_model_v1", b"LX/6hh;", b"notif_model_control observed=",
-               b"notif_model_field ", b"notif_model_signature ", b"notif_model_caller caller=",
-               b"notif_model_extra_key caller=", b"notif_model_invoke caller=",
-               b"notif_model_field_access caller=", b"caller_relation=same_method_candidate"):
-    assert marker in dex, marker
-assert b"checkin-trigger-v184-" not in dex
-print("PASS 1.8.9 read-only notification model metadata, reverse callers and private operand keys")
-
-for marker in (b"notif_caller_v1", b"LX/7UH;", b"LX/4eB;", b"notif_caller_control owner=",
-               b"notif_caller_field ", b"notif_caller_signature ", b"notif_caller_builder ",
-               b"notif_caller_extra_key ", b"notif_caller_string owner=", b"category=",
-               b"notif_caller_construct caller=", b"notif_caller_invoke ", b"invokeSuspend("):
-    assert marker in dex, marker
-assert b"checkin-trigger-v185-" not in dex
-print("PASS 1.8.9 read-only coroutine fields/constructors/invokes, prioritized builders/keys/categories and constructor callers")
-
-for marker in (b"method_dump fcm_entry_v1 found=", b"fcm_control classes=", b"fcm_subclass owner=",
-               b"fcm_override caller=", b"fcm_entry_invoke caller=", b"fcm_getter caller=",
-               b"fcm_hatch_notif caller=", b"fcm_channel caller=", b"channel_id=", b"relation=operand",
-               b"Lcom/google/firebase/messaging/FirebaseMessagingService;",
-               b"Lcom/google/firebase/messaging/RemoteMessage;",
-               b"Lcom/google/firebase/messaging/RemoteMessage$Notification;",
-               b"onMessageReceived(", b"onNewToken(Ljava/lang/String;)V", b"hatch_notif",
-               b"hierarchy_unresolved=", b"classes_dropped=", b"entries_dropped=", b"tokens=0"):
-    assert marker in dex, marker
-assert b"checkin-trigger-v186-" not in dex
-print("PASS 1.8.9 prioritized read-only FCM subclasses, exact callbacks, getter/xref/channel metadata and v189 marker")
-
-for marker in (b"method_dump notif_builder_v1 found=", b"LX/6gB;", b"LX/1S3;",
-               b"notif_builder_control owner=", b"notif_builder_field ", b"notif_builder_signature ",
-               b"notif_builder_builder ", b"notif_builder_pending_intent ", b"notif_builder_extra_key ",
-               b"notif_builder_hatch_notif ", b"notif_builder_caller caller=", b"notif_builder_invoke "):
-    assert marker in dex, marker
-assert b"checkin-trigger-v189-" in dex
-assert b"checkin-trigger-v187-" not in dex
-print("PASS 1.8.9 prioritized read-only builder metadata, full operand keys, PendingIntent targets, callers and v189 marker")
+assert b"checkin-trigger-v190-" in dex
+for version in range(182, 190):
+    assert f"checkin-trigger-v{version}-".encode() not in dex
+print("PASS 1.9.0 polling retired, static session keys, passive checkin counters and v190 marker")
 
 for marker in (b"method_dump notif_flow_v1 found=", b"LX/29F;", b"LX/4sB;", b"LX/73x;", b"LX/6gJ;",
                b"notif_flow_control owner=", b"notif_flow_field ", b"notif_flow_signature ",
                b"notif_flow_invoke caller=", b"notif_flow_caller caller=",
                b"notif_flow_v1 counts=observations zero_hits=not_proof_of_absence"):
     assert marker in dex, marker
-assert b"checkin-trigger-v188-" not in dex
-print("PASS 1.8.9 prioritized static flow/model metadata, emit invokes, reverse callers and v189 marker")
+print("PASS 1.9.0 prioritized static flow/model metadata, emit invokes, reverse callers and v190 marker")

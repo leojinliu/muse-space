@@ -641,15 +641,15 @@ def prepare(source, work):
         return start + source.split(start, 1)[1].split(end, 1)[0]
 
     # Compile the actual parser, formatters, metadata description and helpers,
-    # excluding only Android source-file acquisition and guest invocation paths.
+    # including source-file acquisition but excluding guest invocation paths.
     helpers = section('    private data class XrefCandidate(', '    private fun sourceSizeBucket(')
-    helpers += section('    private fun isDiagnosticString(', '    private fun describePresenceCandidate(')
+    helpers += section('    private fun sourceSizeBucket(', '    private fun describePresenceCandidate(')
     fixture = r'''
     companion object { @JvmStatic fun main(args: Array<String>) { PresenceEntryTests().run(args) } }
     fun run(args: Array<String>) {
         for (path in args.take(2)) {
             val dumps = LinkedHashMap<String, GatewayMethodDump>()
-            val callers = CallerXrefScan(leaseStringTargets)
+            val callers = CallerXrefScan(leaseStringTargets, legacyProbes = true)
             val xrefs = ArrayList<XrefCandidate>()
             val bytes = java.io.File(path).readBytes()
             repeat(2) { // split/raw duplicates keep full canonical identities
@@ -721,7 +721,7 @@ def prepare(source, work):
             check(!fullCallers.contains("presence_entry callers_omitted=0 "))
             check(fullCallers.contains("target_lines_omitted="))
             // Even saturated caller storage cannot stop the DEX walk.
-            val capped = CallerXrefScan(leaseStringTargets)
+            val capped = CallerXrefScan(leaseStringTargets, legacyProbes = true)
             repeat(60) { capped.presenceCallers["LX/Reader$it;.call()V"] = PresenceEntryCaller(1, emptyList(), 0) }
             val metadata = DexSourceMetadata()
             parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
@@ -730,7 +730,7 @@ def prepare(source, work):
         }
         for (path in args.drop(2).take(3)) {
             val dumps = LinkedHashMap<String, GatewayMethodDump>()
-            val scan = CallerXrefScan(leaseStringTargets)
+            val scan = CallerXrefScan(leaseStringTargets, legacyProbes = true)
             val candidates = ArrayList<XrefCandidate>()
             val bytes = java.io.File(path).readBytes()
             repeat(2) {
@@ -778,7 +778,7 @@ def prepare(source, work):
             check(!refs.contains("typeOnly") && !refs.contains("wrongOwner") && !refs.contains("Host.call"))
             // Independent collection/output caps; late hits remain visible as
             // omissions even with a saturated legacy xref list and long UTF-8 names.
-            val capped = CallerXrefScan(leaseStringTargets)
+            val capped = CallerXrefScan(leaseStringTargets, legacyProbes = true)
             for (refs in listOf(capped.leaseCallers) + capped.leaseStrings.values) repeat(101) {
                 refs.record("LX/" + "界".repeat(80) + it + ";.call()V", 1)
             }
@@ -800,7 +800,7 @@ def prepare(source, work):
             for (key in dumps.keys.toList()) dumps[key] = noisy
             check(describeGatewayMethods(dumps, true).toByteArray(Charsets.UTF_8).size <= 9000)
         }
-        val v2 = CallerXrefScan(leaseStringTargets)
+        val v2 = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         val v2bytes = java.io.File(args.last()).readBytes()
         repeat(2) {
             val metadata = DexSourceMetadata()
@@ -833,11 +833,11 @@ def prepare(source, work):
         val bounded = describePresenceProbe(noisyProbe, true)
         check(bounded.toByteArray(Charsets.UTF_8).size <= 18000 && bounded.contains("deadline_hit=1"))
         for (owner in presenceProbeClasses) check(bounded.contains("probe_class " + owner))
-        val expired = CallerXrefScan(leaseStringTargets)
+        val expired = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         check(parseDexBytes(v2bytes, LinkedHashMap(), 0L, LinkedHashSet(), LongArray(3),
             ArrayList(), LinkedHashMap(), expired, DexSourceMetadata()).second)
         check(describePresenceProbe(expired.presenceProbe, true).contains("found=0"))
-        val routing = CallerXrefScan(leaseStringTargets)
+        val routing = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         val routingBytes = java.io.File(args[args.size - 2]).readBytes()
         val routingMeta = DexSourceMetadata()
         parseDexBytes(routingBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
@@ -874,7 +874,7 @@ def prepare(source, work):
         fullRoutes.reader("conversation_id", "LX/First;.onCreate()V")
         check(fullRoutes.report(true).contains("session_link_selected=none"))
 
-        val notifications = CallerXrefScan(leaseStringTargets)
+        val notifications = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         val notificationBytes = java.io.File(java.io.File(args[0]).parentFile, "notification-v185.dex").readBytes()
         val notificationMetadata = DexSourceMetadata()
         parseDexBytes(notificationBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
@@ -917,7 +917,7 @@ def prepare(source, work):
         val prioritized = describePresenceProbe(lateEntries, true)
         for (name in listOf("A00", "A01", "A02")) check(prioritized.contains("probe_dump 6fe.$name():V access=1 invokes_dropped=0 evidence_dropped=0\n"))
 
-        val exactNotifications = CallerXrefScan(leaseStringTargets)
+        val exactNotifications = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         val exactBytes = java.io.File(java.io.File(args[0]).parentFile, "notification-dump.dex").readBytes()
         val exactMetadata = DexSourceMetadata()
         repeat(2) { // DEX/split duplicates must not duplicate full method identities.
@@ -952,7 +952,7 @@ def prepare(source, work):
         val exported = budgetPresenceSection(post + leases + dump + "legacy detail\n".repeat(10000))
         check(exported.startsWith(post + leases + dump) && exported.toByteArray().size <= 58000)
 
-        val modelScan = CallerXrefScan(leaseStringTargets)
+        val modelScan = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         val modelFiles = listOf("notif-model-callers.dex", "notif-model.dex")
         for ((index, file) in modelFiles.withIndex()) {
             val modelMeta = DexSourceMetadata()
@@ -1002,7 +1002,7 @@ def prepare(source, work):
             LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), modelScan, DexSourceMetadata())
         check(modelScan.notificationModel.callSites == beforeSites) // IDs never leak between DEX files.
 
-        val coroutineScan = CallerXrefScan(leaseStringTargets)
+        val coroutineScan = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         for ((index, file) in listOf("notif-callers-only.dex", "notif-callers.dex").withIndex()) {
             val meta = DexSourceMetadata()
             val bytes = java.io.File(java.io.File(args[0]).parentFile, file).readBytes()
@@ -1052,7 +1052,7 @@ def prepare(source, work):
 
         // Loading metadata must not initialize a guest. This fixture's static
         // initializer and methods throw if any probe accidentally invokes them.
-        val fcmScan = CallerXrefScan(leaseStringTargets)
+        val fcmScan = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         val fcmXrefs = ArrayList<XrefCandidate>()
         for ((index, file) in listOf("fcm-entry.dex", "fcm-parent.dex").withIndex()) {
             val bytes = java.io.File(java.io.File(args[0]).parentFile, file).readBytes()
@@ -1106,9 +1106,9 @@ def prepare(source, work):
         check(crowdedReport.contains("lines_omitted=") && !crowdedReport.contains("lines_omitted=0\nfcm_hatch_notif"))
         check(budgetPresenceSection(fcmReport + "tail\n".repeat(20000)).startsWith(fcmReport))
         check(budgetPresenceSection(fcmReport + "tail\n".repeat(20000)).toByteArray(Charsets.UTF_8).size <= 58000)
-        println("PASS 1.8.9 actual Kotlin FCM cross-DEX inheritance, exact overrides, late getters, xrefs, channel operands, privacy, cycles and caps")
+        println("PASS historical fixture: actual Kotlin FCM cross-DEX inheritance, exact overrides, late getters, xrefs, channel operands, privacy, cycles and caps")
 
-        val builderScan = CallerXrefScan(leaseStringTargets)
+        val builderScan = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         val builderXrefs = ArrayList<XrefCandidate>()
         for ((index, file) in listOf("notif-builder-callers.dex", "notif-builder.dex").withIndex()) {
             val bytes = java.io.File(java.io.File(args[0]).parentFile, file).readBytes()
@@ -1155,7 +1155,43 @@ def prepare(source, work):
         val protectedBuilders = builderReport + fcmReport + leases
         val exportBuilders = budgetPresenceSection(protectedBuilders + "tail\n".repeat(20000))
         check(exportBuilders.startsWith(protectedBuilders) && exportBuilders.toByteArray().size <= 58000)
-        println("PASS 1.8.9 actual Kotlin exact builder fields/methods, full operand keys, late builder/PendingIntent targets, reverse callers, privacy and caps")
+        println("PASS historical fixture: actual Kotlin exact builder fields/methods, full operand keys, late builder/PendingIntent targets, reverse callers, privacy and caps")
+
+        val defaultScan = CallerXrefScan(leaseStringTargets)
+        for (file in listOf("presence-v2.dex", "notification-v185.dex", "notification-dump.dex",
+                "notif-model.dex", "notif-callers.dex", "fcm-entry.dex", "notif-builder.dex", "notif-flow.dex")) {
+            val bytes = java.io.File(java.io.File(args[0]).parentFile, file).readBytes()
+            val meta = DexSourceMetadata()
+            val result = parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), defaultScan, meta)
+            check(!result.second && meta.skippedEntries == 0L)
+        }
+        for (lane in listOf("notificationBuilder", "fcmEntry", "presenceProbe", "notificationCaller",
+                "notificationModel", "notificationPost", "notificationDump")) {
+            val field = defaultScan.javaClass.getDeclaredField(lane + "\$delegate")
+            field.isAccessible = true
+            check(!(field.get(defaultScan) as Lazy<*>).isInitialized()) { lane }
+        }
+        check(defaultScan.notificationFlow.report(false, true).contains("notif_flow_invoke caller="))
+        // Exercise production assembly, including acquisition and the shared deadline.
+        val scanSources = listOf("notif-flow-callers.dex", "notif-builder.dex", "fcm-entry.dex", "presence-v2.dex",
+            "notif-callers.dex", "notif-model.dex", "notification-v185.dex", "notification-dump.dex", "notif-flow.dex")
+            .map { DexScanSource(File(File(args[0]).parentFile, it).path, DexSourceKind.sourceDir) }
+        val (methodReport, productionReport, _) = scanDexMethods(scanSources, ArrayList(), LinkedHashMap())
+        check(productionReport.startsWith("method_dump notif_flow_v1 found="))
+        check(productionReport.contains("scan_complete=1 deadline_hit=0"))
+        check(productionReport.contains("notif_flow_invoke caller="))
+        check(productionReport.contains("notif_flow_caller caller=Landroidx/FlowBridge;"))
+        check(methodReport.contains("sources=9/9 dex_parsed=9"))
+        for (retired in listOf("notif_builder_v1", "fcm_entry_v1", "presence_probe_v4", "notif_caller_v1",
+                "notif_model_v1", "notification_post_v1", "notification_dump_v1")) {
+            check(!productionReport.contains("method_dump " + retired)) { retired }
+        }
+        for (secret in listOf("PRIVATE", "SECRET", "token=", "hatch://"))
+            check(!productionReport.contains(secret)) { secret }
+        val flowSection = productionReport.substringBefore("session_link_v1")
+        check(budgetPresenceSection(productionReport + "tail\n".repeat(20000)).startsWith(flowSection))
+        println("PASS 1.9.0 production scan leaves retired collectors uninitialized and reports flow first with full budget")
 
         val flowScan = CallerXrefScan(leaseStringTargets)
         val flowXrefs = ArrayList<XrefCandidate>()
@@ -1205,7 +1241,7 @@ def prepare(source, work):
         val emptyFlow = expired.notificationFlow.report(true, false)
         check(emptyFlow.contains("found=0") && emptyFlow.contains("scan_complete=0 deadline_hit=1"))
         for (owner in notificationFlowClasses) check(emptyFlow.contains("owner=$owner observed=0"))
-        val protectedFlow = flowReport + builderReport + fcmReport + leases
+        val protectedFlow = flowReport
         val exportFlow = budgetPresenceSection(protectedFlow + "tail\n".repeat(20000))
         check(exportFlow.startsWith(protectedFlow) && exportFlow.toByteArray().size <= 58000)
         // Saturate every lane/owner to check aggregate reservations, not only small fixtures.
@@ -1225,17 +1261,16 @@ def prepare(source, work):
         }
         val saturatedReport = saturatedFlow.report(false, true)
         check(saturatedReport.toByteArray().size <= 15500)
-        val reserved = saturatedReport + builderReport + fcmReport + leases
+        val reserved = saturatedReport
         check(budgetPresenceSection(reserved + "tail\n".repeat(20000)).startsWith(reserved))
         fun reserve(section: String, bytes: Int): String {
             val room = bytes - section.toByteArray().size
             check(room >= 0)
             return section + "\n".repeat(room)
         }
-        val fullReservations = reserve(saturatedReport, 15500) + reserve(builderReport, 14000) +
-            reserve(fcmReport, 9000) + reserve(leases, 18000)
+        val fullReservations = reserve(saturatedReport, 15500)
         check(budgetPresenceSection(fullReservations + "tail\n".repeat(20000)).startsWith(fullReservations))
-        println("PASS 1.8.9 static flow/model fields, constructors, emit overloads/invokes, cross-DEX callers, privacy, caps and priority")
+        println("PASS 1.9.0 static flow/model fields, constructors, emit overloads/invokes, cross-DEX callers, privacy, caps and priority")
 
         val description = describeXrefClasses(PresenceEntryTests::class.java.classLoader, emptyList(), null, 20000)
         check(description.contains("class X.7Ub super=Object"))
@@ -1252,11 +1287,11 @@ def prepare(source, work):
         val missing = describeGatewayMethods(emptyMap(), true)
         check(missing.contains("method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1"))
         check(missing.startsWith("method_dump lease_entry_v1 targets=1 found=0 deadline_hit=1"))
-        println("PASS 1.8.9 actual Kotlin notification caller/model/lease/entry dumps, full descriptors, operand keys, private categories, late calls, caps and no initialization")
+        println("PASS historical fixture: actual Kotlin notification caller/model/lease/entry dumps, full descriptors, operand keys, private categories, late calls, caps and no initialization")
     }
 '''
     test = work / 'PresenceEntryTests.kt'
-    test.write_text('class PresenceEntryTests {\n' + helpers + fixture + '\n}')
+    test.write_text('import java.io.File\nclass PresenceEntryTests {\n' + helpers + fixture + '\n}')
     guest = work / 'GuestMetadata.kt'
     guest.write_text('''package X
 class `7Ub` {

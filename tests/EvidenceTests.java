@@ -97,73 +97,15 @@ public final class EvidenceTests {
             assertCandidateRetention(storedFields, positive, storedFields);
             assertCandidateRetention(storedFields, positive + fieldEvidence, positive + fieldEvidence);
         }
-        String probeEmpty = "method_dump presence_probe_v2 found=0 classes=3 deadline_hit=1\n";
-        String probePositive = "method_dump presence_probe_v2 found=1 classes=1 deadline_hit=0\n"
-                + "probe_dump LX/6fe;.read()V access=1 invokes_dropped=0\n"
-                + "  probe_invoke LX/6fe;.read()V -> Ljava/lang/String;.valueOf(I)Ljava/lang/String;\n";
-        String probeStored = storedFields + probePositive;
-        assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + probeEmpty, storedFields);
-        assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + probePositive,
-                nextEmpty + fieldEvidence + probePositive);
-        assertCandidateRetention(probeStored, storedFields + probeEmpty, probeStored);
-        assertCandidateRetention(probeStored, storedFields, probeStored);
-        assertCandidateRetention(probeStored, storedFields + probePositive.replace(
-                "  probe_invoke LX/6fe;.read()V -> Ljava/lang/String;.valueOf(I)Ljava/lang/String;\n", ""), probeStored);
-        assertCandidateRetention(probeStored, storedFields + probePositive.replace("found=1", "found=0"), probeStored);
-        // Candidate-only, ambiguous and partial reports cannot authorize a tap extra.
-        for (String key : new String[]{"session_id", "conversationId", "com.facebook.aura.extra_chat_id"}) {
-            String route = "session_link_v1 read_only=1 values=0 complete=1 dropped=0\n"
-                    + "session_link_selected=" + key + "\n";
-            assertCandidateRetention("", route, route);
-            assert key.equals(NotificationChecks.sessionLinkExtra(BlackBoxCore.getContext()));
-            assertCandidateRetention("", route.replace("complete=1", "complete=0"), route.replace("complete=1", "complete=0"));
-            assert NotificationChecks.sessionLinkExtra(BlackBoxCore.getContext()) == null;
-        }
-        String v3 = probePositive.replace("presence_probe_v2", "presence_probe_v3")
-                + "  probe_field 6fe.read():V pc=0 read LX/6fe;.active:Z\n"
-                + "  probe_decision 6fe.read():V pc=2 op=56 target=4\n";
-        assertCandidateRetention(probeStored, storedFields + v3, storedFields + v3);
-        assertCandidateRetention(storedFields + v3, probeStored, storedFields + v3);
-        assertCandidateRetention(storedFields + v3, storedFields + v3.replace(
-                "  probe_field 6fe.read():V pc=0 read LX/6fe;.active:Z\n", ""), storedFields + v3);
-        assertCandidateRetention(storedFields + v3, storedFields + v3.replace(
-                "  probe_decision 6fe.read():V pc=2 op=56 target=4\n", ""), storedFields + v3);
-        String v4 = v3.replace("presence_probe_v3", "presence_probe_v4")
-                + "lease_caller caller=LX/Caller;.call()V pc=0 target=LX/6fe;.A00()V kind=entry\n"
-                + "lease_pair caller=LX/Caller;.call()V entry=LX/6fe;.A00()V release=LX/6fe;.release()V relation=same_method_candidate\n"
-                + "surface_registration caller=LX/Caller;.call()V pc=2 target=Lcom/facebook/aura/gateway/Surface;.register()V relation=candidate\n";
-        assertCandidateRetention(storedFields + v3, storedFields + v4, storedFields + v4);
-        assertCandidateRetention(storedFields + v4, storedFields + v3, storedFields + v4);
-        for (String prefix : new String[]{"lease_caller ", "lease_pair ", "surface_registration "}) {
-            String partial = v4.lines().filter(line -> !line.startsWith(prefix)).collect(java.util.stream.Collectors.joining("\n")) + "\n";
-            assertCandidateRetention(storedFields + v4, storedFields + partial, storedFields + v4);
-        }
+        String v4 = "method_dump presence_probe_v4 found=1\n"
+                + "probe_dump 6fe.read():V access=1\n";
         String posts = "method_dump notification_post_v1 found=1 read_only=1 values=0\n"
                 + "notification_post caller=LX/Poster;.post()V pc=0 target=Landroid/app/NotificationManager;.notify(ILandroid/app/Notification;)V\n"
                 + "notification_extras caller=LX/Poster;.post()V pc=2 key=session_id relation=operand\n";
-        String current = storedFields + v4 + posts;
-        assertCandidateRetention(storedFields + v4, current, current);
-        assertCandidateRetention(current, storedFields + v4, current);
-        assertCandidateRetention(current, current.replace("notification_extras caller=LX/Poster;.post()V pc=2 key=session_id relation=operand\n", ""), current);
-        // Even a notification-only retained report survives a later empty scan.
-        assertCandidateRetention(posts, nextEmpty, posts);
         String notificationDump = "method_dump notification_dump_v1 found=1 targets=5 read_only=1 values=0 content=0 guest_invocation=0\n"
                 + "notification_signature LX/6he;.A00(Landroid/content/Intent;)V access=1 code=1\n"
                 + "notification_invoke caller=LX/6he;.A00(Landroid/content/Intent;)V pc=2 opcode=110 target=Landroid/content/Intent;.getStringExtra(Ljava/lang/String;)Ljava/lang/String;\n"
                 + "notification_extra_key caller=LX/6he;.A00(Landroid/content/Intent;)V pc=2 key=conversation_id relation=operand\n";
-        String withDump = current + notificationDump;
-        assertCandidateRetention(current, withDump, withDump);
-        assertCandidateRetention(withDump, current, withDump);
-        // Notification-only evidence is retained too, independently of post/lease hits.
-        assertCandidateRetention(notificationDump, nextEmpty, notificationDump);
-        for (String prefix : new String[]{"notification_signature ", "notification_invoke ", "notification_extra_key "}) {
-            String partial = notificationDump.lines().filter(line -> !line.startsWith(prefix))
-                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
-            assertCandidateRetention(notificationDump, partial, notificationDump);
-            assertCandidateRetention(withDump, current + partial, withDump);
-        }
-        assertCandidateRetention(withDump, withDump.replace("found=1 targets=5", "found=1 targets=5 deadline_hit=1"),
-                withDump.replace("found=1 targets=5", "found=1 targets=5 deadline_hit=1"));
         String model = "method_dump notif_model_v1 found=3 read_only=1 values=0 content=0 guest_invocation=0\n"
                 + "notif_model_control observed=1 fields=1 methods=1 call_sites=1\n"
                 + "notif_model_field LX/6hh;.A00:Ljava/lang/String; access=1 static=0\n"
@@ -172,22 +114,6 @@ public final class EvidenceTests {
                 + "notif_model_extra_key caller=LX/Caller;.call()V target=Landroid/content/Intent;.getStringExtra(Ljava/lang/String;)Ljava/lang/String; key=target_id relation=operand caller_relation=same_method_candidate\n"
                 + "notif_model_invoke caller=LX/6hh;.<init>()V pc=0 opcode=112 target=Ljava/lang/Object;.<init>()V\n"
                 + "notif_model_field_access caller=LX/6hh;.<init>()V pc=3 opcode=91 field=LX/6hh;.A00:Ljava/lang/String;\n";
-        String withModel = withDump + model;
-        assertCandidateRetention(withDump, withModel, withModel);
-        assertCandidateRetention(withModel, withDump, withModel);
-        assertCandidateRetention(model, nextEmpty, model);
-        for (String prefix : new String[]{"notif_model_field ", "notif_model_signature ", "notif_model_caller ",
-                "notif_model_extra_key ", "notif_model_invoke ", "notif_model_field_access "}) {
-            String partial = model.lines().filter(line -> !line.startsWith(prefix))
-                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
-            assertCandidateRetention(withModel, withDump + partial, withModel);
-            // Each evidence type is protected independently, without metadata/post/lease hits.
-            String only = model.lines().filter(line -> line.startsWith(prefix))
-                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
-            assertCandidateRetention(only, nextEmpty, only);
-        }
-        String partialModel = withModel.replace("notif_model_v1 found=3", "notif_model_v1 found=3 deadline_hit=1");
-        assertCandidateRetention(withModel, partialModel, partialModel);
         String coroutine = "method_dump notif_caller_v1 found=4 targets=2 read_only=1 values=0 content=0 guest_invocation=0\n"
                 + "notif_caller_control owner=LX/7UH; observed=1 fields=1 methods=1 invokes=1 const_strings=1 call_sites=1\n"
                 + "notif_caller_field LX/7UH;.A00:Ljava/lang/String; access=1 static=0\n"
@@ -197,23 +123,6 @@ public final class EvidenceTests {
                 + "notif_caller_string owner=LX/7UH; category=identifier\n"
                 + "notif_caller_construct caller=LX/Caller;.create()V access=1 pc=0 opcode=112 target=LX/4eB;.<init>()V\n"
                 + "notif_caller_invoke caller=LX/7UH;.<init>()V pc=0 opcode=112 target=Ljava/lang/Object;.<init>()V\n";
-        String withCoroutine = withModel + coroutine;
-        assertCandidateRetention(withModel, withCoroutine, withCoroutine);
-        assertCandidateRetention(withCoroutine, withModel, withCoroutine);
-        assertCandidateRetention(coroutine, nextEmpty, coroutine);
-        for (String prefix : new String[]{"notif_caller_field ", "notif_caller_signature ", "notif_caller_builder ",
-                "notif_caller_extra_key ", "notif_caller_string ", "notif_caller_construct ", "notif_caller_invoke "}) {
-            String partial = coroutine.lines().filter(line -> !line.startsWith(prefix))
-                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
-            assertCandidateRetention(withCoroutine, withModel + partial, withCoroutine);
-            String only = coroutine.lines().filter(line -> line.startsWith(prefix))
-                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
-            assertCandidateRetention(only, nextEmpty, only);
-        }
-        String partialCoroutine = withCoroutine.replace("notif_caller_v1 found=4", "notif_caller_v1 found=4 deadline_hit=1");
-        assertCandidateRetention(withCoroutine, partialCoroutine, partialCoroutine);
-        String emptyCoroutine = "method_dump notif_caller_v1 found=0 targets=2\nnotif_caller_control owner=LX/7UH; observed=0\n";
-        assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + emptyCoroutine, storedFields);
         String fcm = "method_dump fcm_entry_v1 found=6 read_only=1 values=0 content=0 tokens=0 guest_invocation=0\n"
                 + "fcm_control subclasses=1 overrides=1 getters=1 hatch_notif_xrefs=1 channel_calls=1\n"
                 + "fcm_subclass owner=LX/Fcm; super=Lcom/google/firebase/messaging/FirebaseMessagingService;\n"
@@ -222,23 +131,6 @@ public final class EvidenceTests {
                 + "fcm_getter caller=LX/Fcm;.read()V pc=0 target=Lcom/google/firebase/messaging/RemoteMessage;.getData()Ljava/util/Map;\n"
                 + "fcm_hatch_notif caller=LX/Fcm;.read()V pc=3 key=hatch_notif match=exact\n"
                 + "fcm_channel caller=LX/Fcm;.read()V pc=5 channel_id=alerts relation=operand\n";
-        String withFcm = withCoroutine + fcm;
-        assertCandidateRetention(withCoroutine, withFcm, withFcm);
-        assertCandidateRetention(withFcm, withCoroutine, withFcm);
-        assertCandidateRetention(fcm, nextEmpty, fcm);
-        for (String prefix : new String[]{"fcm_subclass ", "fcm_override ", "fcm_entry_invoke ",
-                "fcm_getter ", "fcm_hatch_notif ", "fcm_channel "}) {
-            String partial = fcm.lines().filter(line -> !line.startsWith(prefix))
-                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
-            assertCandidateRetention(withFcm, withCoroutine + partial, withFcm);
-            String only = fcm.lines().filter(line -> line.startsWith(prefix))
-                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
-            assertCandidateRetention(only, nextEmpty, only);
-        }
-        String partialFcm = withFcm.replace("fcm_entry_v1 found=6", "fcm_entry_v1 found=6 deadline_hit=1");
-        assertCandidateRetention(withFcm, partialFcm, partialFcm);
-        String emptyFcm = "method_dump fcm_entry_v1 found=0\nfcm_control subclasses=0 overrides=0\n";
-        assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + emptyFcm, storedFields);
         String builder = "method_dump notif_builder_v1 found=8 targets=2 read_only=1 values=0 content=0 guest_invocation=0\n"
                 + "notif_builder_control owner=LX/6gB; observed=1 fields=1 methods=1 invokes=3 extras=2 call_sites=1\n"
                 + "notif_builder_field LX/6gB;.A00:Ljava/lang/String; access=1 static=0\n"
@@ -249,24 +141,6 @@ public final class EvidenceTests {
                 + "notif_builder_hatch_notif caller=LX/1S3;.A00()V pc=9 key=hatch_notif_session_id relation=operand\n"
                 + "notif_builder_caller caller=LX/Caller;.create()V pc=0 target=LX/6gB;.A00()V\n"
                 + "notif_builder_invoke caller=LX/6gB;.<init>()V pc=0 target=Ljava/lang/Object;.<init>()V\n";
-        String withBuilder = withFcm + builder;
-        assertCandidateRetention(withFcm, withBuilder, withBuilder);
-        assertCandidateRetention(withBuilder, withFcm, withBuilder);
-        assertCandidateRetention(builder, nextEmpty, builder);
-        for (String prefix : new String[]{"notif_builder_field ", "notif_builder_signature ", "notif_builder_builder ",
-                "notif_builder_pending_intent ", "notif_builder_extra_key ", "notif_builder_hatch_notif ",
-                "notif_builder_caller ", "notif_builder_invoke "}) {
-            String partial = builder.lines().filter(line -> !line.startsWith(prefix))
-                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
-            assertCandidateRetention(withBuilder, withFcm + partial, withBuilder);
-            String only = builder.lines().filter(line -> line.startsWith(prefix))
-                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
-            assertCandidateRetention(only, nextEmpty, only);
-        }
-        String partialBuilder = withBuilder.replace("notif_builder_v1 found=8", "notif_builder_v1 found=8 deadline_hit=1");
-        assertCandidateRetention(withBuilder, partialBuilder, partialBuilder);
-        String emptyBuilder = "method_dump notif_builder_v1 found=0 targets=2\nnotif_builder_control owner=LX/6gB; observed=0\n";
-        assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + emptyBuilder, storedFields);
         String flow = "method_dump notif_flow_v1 found=8 targets=4 read_only=1 values=0 content=0 guest_invocation=0\n"
                 + "notif_flow_control owner=LX/29F; observed=1 fields=1 constructors=1 emits=1 invokes=1 call_sites=1\n"
                 + "notif_flow_field LX/29F;.A00:LX/4sB; access=1 static=0\n"
@@ -277,9 +151,17 @@ public final class EvidenceTests {
                 + "notif_flow_signature LX/6gJ;.<init>()V access=1 code=1 kind=constructor\n"
                 + "notif_flow_invoke caller=LX/29F;.emit(Ljava/lang/Object;)V pc=0 opcode=110 target=LX/6gB;.A00()V\n"
                 + "notif_flow_caller caller=LX/Caller;.call()V access=1 pc=0 opcode=110 target=LX/29F;.emit(Ljava/lang/Object;)V\n";
-        String withFlow = withBuilder + flow;
-        assertCandidateRetention(withBuilder, withFlow, withFlow);
-        assertCandidateRetention(withFlow, withBuilder, withFlow);
+        String withFlow = storedFields + flow;
+        // Every retired probe can be replaced without carrying its rows forward.
+        for (String retired : new String[]{v4, posts, notificationDump, model, coroutine, fcm, builder}) {
+            assertCandidateRetention(storedFields + retired, withFlow, withFlow);
+            assertCandidateRetention(retired, flow, flow);
+            assertCandidateRetention(withFlow, storedFields + retired, withFlow);
+        }
+        assertCandidateRetention(storedFields + v4 + posts + notificationDump + model + coroutine + fcm + builder,
+                withFlow, withFlow);
+        assertCandidateRetention(storedFields, withFlow, withFlow);
+        assertCandidateRetention(withFlow, storedFields, withFlow);
         assertCandidateRetention(flow, nextEmpty, flow);
         for (String line : flow.split("\\n")) {
             if (!line.matches("notif_flow_(field|signature|invoke|caller) .*")) continue;
@@ -290,8 +172,8 @@ public final class EvidenceTests {
         assertCandidateRetention(withFlow, partialFlow, partialFlow);
         String emptyFlow = "method_dump notif_flow_v1 found=0 targets=4\nnotif_flow_control owner=LX/29F; observed=0\n";
         assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + emptyFlow, storedFields);
-        // New flow evidence cannot erase an existing presence or builder result.
-        assertCandidateRetention(withBuilder, flow, withBuilder);
+        // New flow evidence cannot erase existing field-reader evidence.
+        assertCandidateRetention(storedFields, flow, storedFields);
         assertCandidateRetention(withFlow, flow, withFlow);
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
@@ -787,7 +669,7 @@ public final class EvidenceTests {
         NotificationChecks.probeMcsConnection(new android.content.Intent("com.google.android.gcm.intent.SERVICE_STATE"));
         NotificationChecks.WRITER.submit(() -> {}).get();
         assert NotificationChecks.checkinProbeCounters(context).equals(mcs);
-        System.out.println("PASS 1.8.5 notification/lease evidence retention and passive MCS state positive controls");
+        System.out.println("PASS 1.9.0 retired-probe migration, flow evidence retention and passive MCS state positive controls");
         System.out.println("PASS source hints, unknown/ambiguous, socket accounting, bounded rings, reset, registration windows");
     }
 }
