@@ -53,7 +53,7 @@ class BlackBoxLoader {
                     application: Application?,
                     userId: Int
                 ) {
-                    enableMuseBackgroundPresence(packageName, processName, application, userId, false)
+                    // 1.9.6: diagnostics start after onCreate; no legacy presence tries.
                 }
 
                 override fun afterApplicationOnCreate(
@@ -66,7 +66,7 @@ class BlackBoxLoader {
                         NotificationChecks.client(NotificationChecks.Client.guest_lifecycle)
                     }
                     startMuseLifecycleProbe(packageName, processName, application)
-                    enableMuseBackgroundPresence(packageName, processName, application, userId, true)
+                    startPushOriginProbe(packageName, processName, application)
                 }
 
                 override fun onStoragePermissionNeeded(packageName: String?, userId: Int): Boolean = false
@@ -199,6 +199,59 @@ class BlackBoxLoader {
         }
     }
 
+    // 1.9.6: one read-only DEX scan, independent of the unchanged 5s dispatcher.
+    // Only loader metadata is read; no guest class is loaded or invoked.
+    private fun startPushOriginProbe(packageName: String?, processName: String?, application: Application?) {
+        if (packageName != MUSE_PKG || processName != MUSE_PKG || application == null) return
+        if (!pushOriginProbeStarted.compareAndSet(false, true)) return
+        try {
+            Thread({
+                try {
+                    val sources = ArrayList<DexScanSource>()
+                    val info = application.applicationInfo
+                    info.sourceDir?.let { sources.add(DexScanSource(it, DexSourceKind.sourceDir)) }
+                    info.splitSourceDirs?.forEach { sources.add(DexScanSource(it, DexSourceKind.split)) }
+                    sources.addAll(pushOriginDexSources(application.classLoader))
+                    val (metadata, origin, _) = scanDexMethods(sources, ArrayList(), LinkedHashMap())
+                    NotificationChecks.recordPresenceCandidates(origin + metadata)
+                } catch (ignored: Throwable) {
+                    NotificationChecks.recordPresenceCandidates(
+                        "method_dump push_origin_v1 found=0 targets=1 read_only=1 values=0 content=0 guest_invocation=0 scan_complete=0\n" +
+                            PUSH_ORIGIN_SCAN_MODE + "method_scan source_failure kind=sourceDir category=other\n")
+                }
+            }, "musespace-push-origin-probe").apply { isDaemon = true }.start()
+        } catch (ignored: Throwable) {
+            pushOriginProbeStarted.set(false)
+        }
+    }
+
+    private fun pushOriginDexSources(loader: ClassLoader): List<DexScanSource> {
+        val sources = ArrayList<DexScanSource>()
+        var current: ClassLoader? = loader
+        while (current != null) {
+            try {
+                val pathList = findField(current.javaClass, "pathList")?.let {
+                    it.isAccessible = true; it.get(current)
+                }
+                val elements = pathList?.let { path ->
+                    findField(path.javaClass, "dexElements")?.let {
+                        it.isAccessible = true; it.get(path) as? Array<*>
+                    }
+                }
+                for (element in elements.orEmpty()) {
+                    if (element == null) continue
+                    val dex = findField(element.javaClass, "dexFile")?.let {
+                        it.isAccessible = true; it.get(element) as? dalvik.system.DexFile
+                    }
+                    dex?.name?.let { sources.add(DexScanSource(it, DexSourceKind.dexfile)) }
+                }
+            } catch (ignored: Throwable) { }
+            current = current.parent
+        }
+        return sources
+    }
+
+    // Historical helpers below are dormant in production since 1.9.6.
     // 1.4.7: restore the pre-1.3.28 presence mark as an
     // A/B. 1.1.0 notifications likely rode the Muse long
     // connection this keeps alive, not FCM (which has
@@ -1322,13 +1375,13 @@ class BlackBoxLoader {
             val priority = if (categories.add(category)) 2 else 1
             rows.add("string", "push_origin_string caller=$caller pc=$pc opcode=$opcode category=$category", priority)
         }
-        fun report(deadlineHit: Boolean, complete: Boolean): String = buildString {
+        fun report(deadlineHit: Boolean, complete: Boolean, byteBudget: Int = 11000): String = buildString {
             val found = fields + constructors + methods + invokes + callSites + strings
             append("method_dump push_origin_v1 found=$found targets=1 read_only=1 values=0 content=0 guest_invocation=0 static_evidence=1")
             append(" scan_complete=${if (complete) 1 else 0} deadline_hit=${if (deadlineHit) 1 else 0}\n")
             append("push_origin_control owner=$owner observed=${if (observed) 1 else 0}")
             append(" fields=$fields constructors=$constructors methods=$methods invokes=$invokes call_sites=$callSites const_strings=$strings\n")
-            append(rows.report(10000))
+            append(rows.report(byteBudget - 1000))
             append("push_origin_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only\n")
         }
     }
@@ -1839,14 +1892,14 @@ class BlackBoxLoader {
         }
     }
     // Separate from XrefCandidate: diagnostic callers must never enter tries.
-    // 1.9.0: retired probes are opt-in only for historical JVM fixtures.
-    // Production never enables them: push origin gets the first scan/report reservation.
+    // 1.9.6: all non-origin probes are opt-in only for historical JVM fixtures.
+    // Production never enables them: origin owns the entire scan/report budget.
     private class CallerXrefScan(leaseTargets: Set<String>, val legacyProbes: Boolean = false) {
         val pushOrigin = PushOriginScan()
-        val pushUpstream = PushUpstreamScan()
-        val pushHandler = PushHandlerScan()
-        val notificationSource = NotificationSourceScan()
-        val notificationFlow = NotificationFlowScan()
+        val pushUpstream by lazy { PushUpstreamScan() }
+        val pushHandler by lazy { PushHandlerScan() }
+        val notificationSource by lazy { NotificationSourceScan() }
+        val notificationFlow by lazy { NotificationFlowScan() }
         val notificationBuilder by lazy { NotificationBuilderScan() }
         val fcmEntry by lazy { FcmEntryScan() }
         val notificationPost by lazy { NotificationPostScan() }
@@ -1854,7 +1907,7 @@ class BlackBoxLoader {
         val notificationModel by lazy { NotificationModelScan() }
         val notificationCaller by lazy { NotificationCallerScan() }
         val presenceProbe by lazy { PresenceProbeScan() }
-        val sessionLink = SessionLinkScan()
+        val sessionLink by lazy { SessionLinkScan() }
         val leaseCallers = LeaseMethodRefs()
         val leaseStrings = leaseTargets.associateWith { LeaseMethodRefs() }
         val fieldReads = FieldReadScan()
@@ -2684,6 +2737,15 @@ class BlackBoxLoader {
             sb.append("method_scan source_metadata_omitted=")
                 .append(sourceMetadataOmitted).append("\n")
         }
+        // No legacy report reservations: only acquisition metadata shares the 60k cap.
+        if (!callerXrefs.legacyProbes) {
+            val metadata = PUSH_ORIGIN_SCAN_MODE + sb.toString()
+            val originBudget = NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES -
+                metadata.toByteArray(Charsets.UTF_8).size
+            return Triple(metadata, callerXrefs.pushOrigin.report(methodDeadlineHit,
+                !methodDeadlineHit && errors == 0 && skippedEntries == 0L &&
+                    sourcesOk == unique.size && dexParsed > 0, originBudget), emptyList())
+        }
         var omitted = 0
         var sectionBytes = sb.toString()
             .toByteArray(Charsets.UTF_8).size
@@ -3190,6 +3252,9 @@ class BlackBoxLoader {
             return true
         }
         if (!scanPushOrigin()) return 0L to true
+        // Return for every DEX, so later DEX entries also get the full origin deadline.
+        // No legacy method, field, string, session-key or caller pass runs in production.
+        if (!legacyProbes) return methodIdsSize to false
         // Run upstream push diagnostics after push origin. Within each DEX, exact upstream
         // definitions/bodies precede reverse callers. All passes
         // share the acquisition deadline and malformed-entry accounting.
@@ -4634,6 +4699,9 @@ class BlackBoxLoader {
     }
 
     companion object {
+        private val pushOriginProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+        private const val PUSH_ORIGIN_SCAN_MODE =
+            "push_origin_scan_v196 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n"
         private val lifecycleProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val TAG = "BlackBoxLoader"
         private const val MUSE_PKG = "com.facebook.aura"

@@ -28,8 +28,8 @@ for step in ('receive_other_target','receive_no_target','reply_other_target','re
     assert step in checks
 for item in ('isPowerSaveMode', 'isDeviceIdleMode', 'isInteractive', 'isIgnoringBatteryOptimizations', 'ACTION_BATTERY_CHANGED'):
     assert item in power
-assert 'versionCode = 585' in (root / 'build.gradle').read_text()
-assert 'versionName = "1.9.5"' in (root / 'build.gradle').read_text()
+assert 'versionCode = 586' in (root / 'build.gradle').read_text()
+assert 'versionName = "1.9.6"' in (root / 'build.gradle').read_text()
 print('notification liveness source checks passed')
 
 # Watchdog must supersede only the current attempt, release its gate, and retry.
@@ -44,7 +44,7 @@ for role in ('main', 'persistent'):
     for stage in ('start_call', 'bind_call', 'bind_returned', 'attempt_stuck', 'bind_lt10', 'bind_10_45', 'bind_over45'):
         assert f'gms_{role}_{stage}' in checks
 
-assert "xVersion = '1.9.5'" in (root / "build.gradle").read_text()
+assert "xVersion = '1.9.6'" in (root / "build.gradle").read_text()
 
 # 1.3.60 registration-process lease and probes must stay wired.
 proxy_service = (base / 'proxy/ProxyService.java').read_text()
@@ -598,7 +598,7 @@ assert 'CC_TRIGGER_SENT=30' in checks
 assert 'cum checkin trigger sent/fail/skip' in checks
 trigger = (base / 'core/system/notification/GmsCheckinTrigger.java').read_text()
 assert 'android.server.checkin.CHECKIN' in trigger
-assert 'checkin-trigger-v194-' in trigger
+assert 'checkin-trigger-v196-' in trigger
 assert 'probeCheckinTriggerResult(0)' in trigger
 loader = (root / 'app/src/main/java/top/niunaijun/blackboxa/view/main/BlackBoxLoader.kt').read_text()
 assert 'GmsCheckinTrigger.runOnceAsync()' in loader
@@ -667,7 +667,7 @@ assert 'getComponentInventory(pkg, userId)' in inventory
 assert 'parcel_too_large binder_alive' in inventory
 assert 'probeInventoryParcelTooLarge' in checks
 assert 'CC_COUNT=108' in checks
-assert 'checkin-trigger-v194-' in trigger
+assert 'checkin-trigger-v196-' in trigger
 assert 'COOLDOWN_MS = 30L' in trigger and 'ACTIVITY_MS = 6L' in trigger
 assert 'svcCheckinActivityCount' in trigger and 'svcCheckinActivityCount' in checks
 assert 'probeTriggerSkipReason(true)' in trigger
@@ -713,7 +713,7 @@ print('1.4.4 shadow explicit proxy component check passed')
 assert '".stub_receiver"' in trigger
 assert 'catch (SecurityException e)' in trigger
 assert 'probeSecretCodeFailReason(failReason)' in trigger
-assert 'checkin-trigger-v194-' in trigger
+assert 'checkin-trigger-v196-' in trigger
 assert 'CC_SECRET_FAIL_SECURITY=76' in checks
 assert 'cum secret_code fail reason' in checks
 print('1.4.6 secret carrier + fail reason source checks passed')
@@ -724,7 +724,7 @@ assert 'probeCheckinDelivery' in checks
 assert 'CC_SECRET_CARRIER=78' in checks
 assert 'CC_IMPLICIT_DAEMON_QUEUED=88' in checks
 assert 'cum secret delivery carrier' in checks
-assert 'checkin-trigger-v194-' in trigger
+assert 'checkin-trigger-v196-' in trigger
 proxy_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/proxy/ProxyBroadcastReceiver.java').read_text()
 assert 'probeCheckinDelivery(a, c, 0)' in proxy_src
 ams_src = (root / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/am/BActivityManagerService.java').read_text()
@@ -750,7 +750,7 @@ assert 'CC_PRESENCE_FAIL_CNF=95' in checks
 assert 'cum presence fail reason' in checks
 assert 'scanPresenceCandidates' in loader_src
 assert 'tryPresenceOn' in loader_src
-assert 'checkin-trigger-v194-' in trigger
+assert 'checkin-trigger-v196-' in trigger
 print('1.4.8 presence flexible reflection source checks passed')
 
 # 1.4.9: presence candidate names recorded to diagnostics
@@ -1062,8 +1062,8 @@ assert f'!existing.contains("{caller_marker}")' in caller_upgrade
 assert '|| callerXrefUpgrade' in method_upgrade
 assert '&& !callerXrefUpgrade' in string_guard
 assert 'checkin-trigger-v158-' not in trigger
-assert 'checkin-trigger-v194-' in trigger
-assert 'Presence candidates (1.9.4 budgeted;' in checks
+assert 'checkin-trigger-v196-' in trigger
+assert 'Presence candidates (1.9.6 budgeted;' in checks
 print('1.5.9 constructor callers, engine dumps, describe priorities + retention source checks passed')
 
 
@@ -1151,8 +1151,8 @@ assert f'!existing.contains("{engine_marker}")' in engine_upgrade
 assert '|| engineCallerUpgrade' in method_upgrade
 assert '&& !engineCallerUpgrade' in string_guard
 assert 'checkin-trigger-v159-' not in trigger
-assert 'checkin-trigger-v194-' in trigger
-assert 'Presence candidates (1.9.4 budgeted;' in checks
+assert 'checkin-trigger-v196-' in trigger
+assert 'Presence candidates (1.9.6 budgeted;' in checks
 print('1.6.0 state metadata/clinit, exact A0A dump/callers, bounded priorities + retention source checks passed')
 
 # 1.6.1: DEX evidence takes precedence over every marker/count upgrade. Empty
@@ -1176,7 +1176,7 @@ assert {s.strip() for s in kinds.split(',')} == {'sourceDir', 'split', 'dexfile'
 categories = loader_src.split('private enum class DexSourceFailure {', 1)[1].split('}', 1)[0]
 assert {s.strip() for s in categories.split(',')} == {
     'missing_file', 'unreadable', 'not_zip', 'no_dex', 'parse_error', 'other'}
-sources = loader_src.split('val sources = ArrayList<DexScanSource>()', 1)[1].split(
+sources = loader_src.split('private fun scanPresenceAsync(', 1)[1].split('val sources = ArrayList<DexScanSource>()', 1)[1].split(
     'val xrefCandidates =', 1)[0]
 for fragment in ('info.sourceDir?', 'info.splitSourceDirs?', 'scan.dexNames.map',
                  'DexScanSource(it, DexSourceKind.sourceDir)',
@@ -1212,7 +1212,7 @@ assert 3200 + 2 * 80 + 512 + 64 < 4000  # paired rows + omission tails + header 
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 112 * 1024' in sync_src
 assert 'checkin-trigger-v160-' not in trigger
-assert 'checkin-trigger-v194-' in trigger
+assert 'checkin-trigger-v196-' in trigger
 print('1.6.1 evidence-first retention, capped category-only source failures + export budgets passed')
 
 # 1.6.2: metadata-only diagnostics localize the first failure for every attempted
@@ -1285,8 +1285,8 @@ assert re.search(r'atDexStage\(metadata, DexFailureStage.method_table\) \{\s+gat
 for operation in ('.invoke(', '.get(null)', '.newInstance(', 'Class.forName(', '.isAccessible ='):
     assert operation not in scan + metadata + probes + stage_scope + parser, operation
 assert 'checkin-trigger-v161-' not in trigger
-assert 'checkin-trigger-v194-' in trigger
-assert 'Presence candidates (1.9.4 budgeted;' in checks
+assert 'checkin-trigger-v196-' in trigger
+assert 'Presence candidates (1.9.6 budgeted;' in checks
 print('1.6.2 category-only source metadata, ZIP inventory, nested failure stages + shared byte cap passed')
 
 
@@ -1351,9 +1351,9 @@ assert 'break' not in zip_loop.split('catch (t: Exception)', 1)[1]
 # Guard the candidate validator itself: release filename, badging, actual
 # BuildConfig and marker must all move together on the next release as well.
 candidate = (root / 'tests/check_candidate.py').read_text()
-for fragment in ('MuseSpace-1.9.5-UNSIGNED.apk', "versionCode='585' versionName='1.9.5'",
-                 "('VERSION_CODE','585')", "('VERSION_NAME','\"1.9.5\"')",
-                 'checkin-trigger-v194-', 'skipped_entries='):
+for fragment in ('MuseSpace-1.9.6-UNSIGNED.apk', "versionCode='586' versionName='1.9.6'",
+                 "('VERSION_CODE','586')", "('VERSION_NAME','\"1.9.6\"')",
+                 'checkin-trigger-v196-', 'skipped_entries='):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v162-' not in trigger + candidate
 # No new report section/budget: the extra count stays inside the method header.
@@ -1438,10 +1438,10 @@ assert '|| stateCallerUpgrade' in method_upgrade
 assert '&& !stateCallerUpgrade' in string_guard
 assert retention.index('if (!presenceScanHasEvidence(text)) return;') < retention.index('boolean stateCallerUpgrade =')
 for fragment in (state_marker, '<init>(ZZZZZZZZ)V', manager, 'X.1bO'):
-    assert fragment in candidate, fragment
+    assert fragment in loader_src + trigger, fragment
 assert 'checkin-trigger-v163-' not in trigger + candidate
-assert 'checkin-trigger-v194-' in trigger
-assert 'Presence candidates (1.9.4 budgeted;' in checks
+assert 'checkin-trigger-v196-' in trigger
+assert 'Presence candidates (1.9.6 budgeted;' in checks
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 112 * 1024' in sync_src
 print('1.6.4 state constructor callers, manager/helper metadata, retention upgrade + bounded export passed')
@@ -1526,12 +1526,12 @@ assert f'!existing.contains("{lifecycle_dump_marker}")' in lifecycle_upgrade
 assert '|| lifecycleDumpUpgrade' in method_upgrade
 assert '&& !lifecycleDumpUpgrade' in string_guard
 assert retention.index('if (!presenceScanHasEvidence(text)) return;') < retention.index('boolean lifecycleDumpUpgrade =')
-for fragment in (lifecycle_dump_marker, 'b"A06"', 'b"A03"', 'b"A00"', 'X.6Z7', 'X.Ami',
+for fragment in (lifecycle_dump_marker, '"A06"', '"A03"', '"A00"', 'X.6Z7', 'X.Ami',
                  'Lcom/facebook/aura/gateway/service/HatchGatewayServiceManager;'):
-    assert fragment in candidate, fragment
+    assert fragment in loader_src + trigger, fragment
 assert 'checkin-trigger-v164-' not in trigger + candidate
-assert 'checkin-trigger-v194-' in trigger
-assert 'Presence candidates (1.9.4 budgeted;' in checks
+assert 'checkin-trigger-v196-' in trigger
+assert 'Presence candidates (1.9.6 budgeted;' in checks
 assert 'PRESENCE_CANDIDATE_MAX_BYTES = 60000' in checks
 assert 'MAX_REPORT_BYTES = 112 * 1024' in sync_src
 assert 4000 + 4000 + 6000 + 4000 + 9000 + 8000 == 35000 < 60000
@@ -1540,7 +1540,7 @@ print('1.6.5 full lifecycle dispatch/entry dumps, brief helpers, retention upgra
 
 # 1.8.5: exact lifecycle access/dispatch every 5s on the bounded guest-main worker.
 probe = loader_src.split('private fun startMuseLifecycleProbe(', 1)[1].split(
-    '// 1.4.7: restore the pre-1.3.28 presence mark', 1)[0]
+    '// 1.9.6: one read-only DEX scan', 1)[0]
 start_probe, sample_probe = probe.split('private fun sampleMuseLifecycleState(', 1)
 sample_probe, read_state = sample_probe.split('private fun readMuseLifecycleState(', 1)
 read_state, dispatch_state = read_state.split('private fun dispatchMuseLifecycleState(', 1)
@@ -1674,7 +1674,7 @@ for fragment in ('musespace-lifecycle-probe', 'muse-lifecycle-state-v1',
                  'lifecycle_dispatch_v1 global ok/skipped_off=',
                  'cnf/no_method/null_engine/access/invoke/other=', 'b"0ve"', 'b"A02"'):
     assert fragment in candidate, fragment
-assert 'checkin-trigger-v194-' in trigger + candidate
+assert 'checkin-trigger-v196-' in trigger + candidate
 assert all(old not in trigger + candidate for old in ('checkin-trigger-v165-', 'checkin-trigger-v166-', 'checkin-trigger-v167-', 'checkin-trigger-v168-', 'checkin-trigger-v169-', 'checkin-trigger-v170-', 'checkin-trigger-v171-'))
 assert 'private var mPresenceEnable by AppSharedPreferenceDelegate(App.getContext(), true)' in loader_src
 print('1.8.5 lifecycle dispatch every 5s, toggle/process guards, cumulative diagnostics and export source checks passed')
@@ -1744,8 +1744,8 @@ assert 'if (allDumpInvokes || (!rClass.startsWith("Ljava/") &&' in invokes
 assert 'methodInvokesDropped++' in invokes
 assert 'methodInvokesDropped)' in parser
 assert '" invokes_dropped=" + dump.invokesDropped' in gateway
-for marker in ('field_reads_6yp_v2', 'reader_lines_omitted=0', 'b"A05"', 'b"A06"'):
-    assert marker in candidate, marker
+for marker in ('field_reads_6yp_v2', 'reader_lines_omitted=0', '"A05"', '"A06"'):
+    assert marker in loader_src, marker
 for path in root.rglob('*.kt'):
     assert '.'.join(('X', '6yp')) not in path.read_text(), path
 assert 4000 + 4000 + 6000 + 4000 + 9000 + 8000 == 35000 < 60000
@@ -1824,8 +1824,8 @@ assert '|| presenceEntryUpgrade' in method_upgrade and '&& !presenceEntryUpgrade
 assert retention.index('fieldReadsHaveEvidence(existing) && !fieldReadsHaveEvidence(text)') < retention.index(
     'boolean presenceEntryUpgrade =')
 for fragment in (entry_marker, 'caller_xref presence_entry_v1', 'LX/7Ub;', 'X.7Ub',
-                 'GatewayConnectionEngineHost;', 'checkin-trigger-v194-'):
-    assert fragment in candidate, fragment
+                 'GatewayConnectionEngineHost;', 'checkin-trigger-v196-'):
+    assert fragment in loader_src + trigger, fragment
 assert 'checkin-trigger-v172-' not in trigger + candidate
 print('1.8.5 presence entry dumps, compact callers/metadata, bounded retention and unchanged 5s dispatch checks passed')
 
@@ -1883,7 +1883,7 @@ assert retention.index('fieldReadsHaveEvidence(existing) && !fieldReadsHaveEvide
 assert 'string_xref lease_entry_v1' in evidence
 for fragment in (lease_marker, 'lease_entry_v1 target=', 'string_xref', 'refs_omitted=',
                  'host_lease', 'operation_lease', '5sf', '1D4', '/HatchScreen;', 'Ljava/util/Map;'):
-    assert fragment in candidate, fragment
+    assert fragment in loader_src + trigger, fragment
 assert 'checkin-trigger-v173-' not in trigger + candidate
 print('1.8.5 lease entry probe, independent all-method string xrefs, retention and short-signature budgets passed')
 
@@ -2003,7 +2003,7 @@ assert 'OfflineMessagePoller' not in loader_src + keeper + checks + trigger
 assert poll.index('putLong(key + "timestamp", next.timestamp).commit()') < poll.index('if (sample.candidates == 0L)')
 assert 'val offlinePoll = OfflineMessagePoller.report()' in sync_src
 assert 'utf8Size(offlinePoll) + 2' in sync_src and 'offlineDb + "\\n\\n" + offlinePoll' in sync_src
-for fragment in ('offline_poll_v1 disabled=1 notifications=0 content=0', 'offline_messages', 'checkin-trigger-v194-'):
+for fragment in ('offline_poll_v1 disabled=1 notifications=0 content=0', 'offline_messages', 'checkin-trigger-v196-'):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v176-' not in trigger + candidate
 print('1.8.5 retired polling startup/posting, dormant reader privacy and release guards passed')
@@ -2063,7 +2063,7 @@ for fragment in ('json_shape_v1 structure_only=1 values=0 text=0 latest=3',
                  'MAX_REPORT_BYTES = SCHEMA_REPORT_BYTES + JsonShapeProbe.MAX_REPORT_BYTES'):
     assert fragment in offline, fragment
 for fragment in ('json_shape_v1', 'structure_only=1', 'paths_omitted=', 'ORDER BY rowid DESC LIMIT 3',
-                 'checkin-trigger-v194-'):
+                 'checkin-trigger-v196-'):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v178-' not in trigger + candidate
 assert 61024 + 16000 + 15000 + 1024 + 6 + 2 * 128 + 1024 < 112 * 1024
@@ -2093,9 +2093,9 @@ for fragment in ('val sessionId: String?', 'SESSION_SQL', "typeof(session_id) IN
                  'val sessionId = readSession(db, rowid)'):
     assert fragment in poll, fragment
 assert 'sessionId' not in poll.split('internal class Counters {', 1)[1].split('fun report(): String = "offline_poll_v1 disabled=', 1)[0]
-# The historical presence helpers are dormant in 1.9.4; production checks below
-# enforce that neither their collection nor their report consumes flow's budget.
-for fragment in ('proto_shape_v1', 'fields_omitted=', 'session_id', 'checkin-trigger-v194-'):
+# Historical helpers are dormant in 1.9.6; production checks below
+# enforce that neither their collection nor their report consumes origin's budget.
+for fragment in ('proto_shape_v1', 'fields_omitted=', 'session_id', 'checkin-trigger-v196-'):
     assert fragment in candidate, fragment
 assert 'checkin-trigger-v179-' not in trigger + candidate
 print('1.8.5 recursive protobuf previews, private structure/session fallback, bounded read-only DEX probes and retention checks passed')
@@ -2151,7 +2151,7 @@ for fragment in ('sessionLinkExtra', 'target.putExtra(extra, sessionId)', 'sessi
                  'Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP'):
     assert fragment in shortcut_activity, fragment
 for fragment in ('session_link_v1', 'session_extra_key'):
-    assert fragment in candidate, fragment
+    assert fragment in loader_src + shortcut_activity, fragment
 assert 'checkin-trigger-v181-' not in trigger + candidate
 print('1.8.5 strict previews, reliable poll/tap gates, static session and presence v4 evidence passed')
 
@@ -2194,14 +2194,14 @@ for fragment in ('CheckinProbe.report() + NotificationChecks.checkinProbeCounter
                  'utf8Size(checkin) + 2', '+ "\\n\\n" + checkin', '112 * 1024'):
     assert fragment in sync_src, fragment
 for fragment in ('checkin_probe_v2',
-                 'mcs_connection broadcast_control=', 'checkin-trigger-v194-'):
+                 'mcs_connection broadcast_control=', 'checkin-trigger-v196-'):
     assert fragment in candidate, fragment
 for path in root.rglob('*.kt'):
     assert 'X.' + '6yp' not in path.read_text(), path
 assert 'checkin-trigger-v182-' not in trigger
 print('1.8.5 static notification posts, prioritized leases, passive checkin completion and privacy/control/budget guards passed')
 
-# 1.9.0 retired collection and reporting for all seven legacy method-dump probes.
+# Historical helper checks follow; 1.9.6 production isolation is asserted below.
 assert 'val legacyProbes: Boolean = false' in loader_src
 assert 'CallerXrefScan(leaseStringTargets)' in scan
 assert 'legacyProbes = true' not in loader_src
@@ -2240,7 +2240,7 @@ assert 'notificationFlowClass!!.call(' in flow_calls
 assert '.caller(staticCaller, target, access, pc, op)' in flow_calls
 for forbidden in ('literalRegisters', 'numberRegisters', 'notificationExtraKey', 'stringAt('):
     assert forbidden not in flow_calls, forbidden
-# Retired rows cannot block a v194 report refresh. Source upgrades precede flow retention.
+# Retired rows cannot block a v196 report refresh. Source upgrades precede flow retention.
 for lane in ('PresenceProbe', 'NotificationPost', 'NotificationDump', 'NotificationModel',
              'NotificationCaller', 'FcmEntry', 'NotificationBuilder'):
     assert f'preserves{lane}' not in checks, lane
@@ -2264,8 +2264,8 @@ for marker in candidate_markers:
 for marker in ('notif_builder_', 'fcm_entry_v1', 'presence_probe_v4', 'notif_caller_',
                'notif_model_', 'notification_post_v1', 'notification_dump_v1'):
     assert marker not in candidate, marker
-assert 'checkin-trigger-v194-' in trigger and 'checkin-trigger-v189-' not in trigger
-assert 'range(182, 194)' in candidate
+assert 'checkin-trigger-v196-' in trigger and 'checkin-trigger-v189-' not in trigger
+assert 'range(182, 196)' in candidate
 print('1.9.4 legacy collection/output disabled, independent flow invokes, retention migration and exact marker formats passed')
 
 # 1.9.0: exact flow/model metadata and emit invoke xrefs; no guest execution.
@@ -2283,7 +2283,7 @@ for forbidden in ('Class.forName', 'loadClass(', '.invoke(', '.get(null)', '.new
                   'tryPresenceOn(', 'tryXrefOn(', 'MessagePreview', 'Log.', 'xrefCandidates', 'stringAt(',
                   'literalRegisters', 'notificationExtraKey'):
     assert forbidden not in flow_probe, forbidden
-for fragment in ('val notificationFlow = NotificationFlowScan()', 'val notificationFlowRefs = HashSet<Long>()',
+for fragment in ('val notificationFlow by lazy { NotificationFlowScan() }', 'val notificationFlowRefs = HashSet<Long>()',
                  'typeAt(classIdx) == NotificationFlowScan.flowOwner && name in setOf("<init>", "emit")',
                  'notificationFlowRefs.isEmpty()', 'classDesc in notificationFlowClasses',
                  'notif_flow_field $signature access=$access', 'notificationFlowClass?.method(',
@@ -2302,13 +2302,13 @@ for fragment in ('preservesNotificationFlow(existing, text)', 'notificationFlowH
 for marker in ('method_dump notif_flow_v1 found=', 'LX/29F;', 'LX/4sB;', 'LX/73x;', 'LX/6gJ;',
                'notif_flow_control owner=', 'notif_flow_field ', 'notif_flow_signature ',
                'notif_flow_invoke caller=', 'notif_flow_caller caller='):
-    assert marker in candidate, marker
-assert 'checkin-trigger-v194-' in trigger and 'checkin-trigger-v188-' not in trigger
-assert 'range(182, 194)' in candidate
+    assert marker in loader_src, marker
+assert 'checkin-trigger-v196-' in trigger and 'checkin-trigger-v188-' not in trigger
+assert 'range(182, 196)' in candidate
 assert '0L, 5L, java.util.concurrent.TimeUnit.SECONDS' in start_probe
 for path in (root / 'app').rglob('*.kt'):
     assert 'X.' + '6yp' not in path.read_text(), path
-print('1.9.4 prioritized read-only flow/model metadata, emit invokes/callers, retention, exact marker formats and 5s dispatch passed')
+print('Historical helper: prioritized read-only flow/model metadata, emit invokes/callers, retention, exact marker formats and 5s dispatch passed')
 
 # 1.9.1 source diagnostics still precede general scans, following the new handler
 # reservation. Only DEX metadata/instruction references are collected.
@@ -2349,10 +2349,10 @@ for fragment in ('preservesNotificationSource(existing, text)', 'notificationSou
 for marker in ('method_dump notif_source_v1 found=', 'LX/2Ax;', 'LX/2BF;',
                'notif_source_control owner=', 'notif_source_field ', 'notif_source_signature ',
                'notif_source_invoke caller=', 'notif_source_caller caller='):
-    assert marker in candidate, marker
-assert 'checkin-trigger-v194-' in trigger and 'checkin-trigger-v190-' not in trigger
-assert 'range(182, 194)' in candidate
-print('1.9.4 source-before-flow read-only DEX scan, model constructor callers, retention and exact DEX marker formats passed')
+    assert marker in loader_src, marker
+assert 'checkin-trigger-v196-' in trigger and 'checkin-trigger-v190-' not in trigger
+assert 'range(182, 196)' in candidate
+print('Historical helper: source-before-flow read-only DEX scan, model constructor callers, retention and exact DEX marker formats passed')
 
 # The 1.9.2 handler remains ahead of source/flow diagnostics, after upstream push.
 # Instruction strings are fixed categories, with no raw literal/operand export.
@@ -2397,12 +2397,12 @@ for marker in ('method_dump push_handler_v1 found=',
                'push_handler_control owner=', 'push_handler_field ', 'push_handler_signature ',
                'push_handler_invoke caller=', 'push_handler_caller caller=', 'push_handler_string caller=',
                'push_handler_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only'):
-    assert marker in candidate, marker
-assert 'checkin-trigger-v194-' in trigger and 'checkin-trigger-v191-' not in trigger
-assert 'range(182, 194)' in candidate
+    assert marker in loader_src, marker
+assert 'checkin-trigger-v196-' in trigger and 'checkin-trigger-v191-' not in trigger
+assert 'range(182, 196)' in candidate
 assert '0L, 5L, java.util.concurrent.TimeUnit.SECONDS' in start_probe
 assert 'CheckinProbe.report() + NotificationChecks.checkinProbeCounters(ctx)' in sync_src
-print('1.9.4 push-handler-before-source read-only DEX scan, category privacy, retention, budgets, v194 DEX marker formats and 5s dispatch passed')
+print('Historical helper: push-handler-before-source read-only DEX scan, category privacy, retention, budgets, v196 DEX marker formats and 5s dispatch passed')
 
 # The 1.9.3 upstream push pass follows origin and precedes handler/source/flow.
 # Instruction strings are fixed categories, with no raw literal/operand export.
@@ -2448,12 +2448,12 @@ for marker in ('method_dump push_upstream_v1 found=',
                'push_upstream_control owner=', 'push_upstream_field ', 'push_upstream_signature ',
                'push_upstream_invoke caller=', 'push_upstream_caller caller=', 'push_upstream_string caller=',
                'push_upstream_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only'):
-    assert marker in candidate, marker
-assert 'checkin-trigger-v194-' in trigger and 'checkin-trigger-v192-' not in trigger
-assert 'range(182, 194)' in candidate
+    assert marker in loader_src, marker
+assert 'checkin-trigger-v196-' in trigger and 'checkin-trigger-v192-' not in trigger
+assert 'range(182, 196)' in candidate
 assert '0L, 5L, java.util.concurrent.TimeUnit.SECONDS' in start_probe
 assert 'CheckinProbe.report() + NotificationChecks.checkinProbeCounters(ctx)' in sync_src
-print('1.9.4 upstream-push-before-handler read-only DEX scan, category privacy, retention, budgets, v194 DEX marker formats and 5s dispatch passed')
+print('Historical helper: upstream-push-before-handler read-only DEX scan, category privacy, retention, budgets, v196 DEX marker formats and 5s dispatch passed')
 
 # 1.9.4: the exact push origin class is the first diagnostic pass and export section.
 # Instruction strings are fixed categories, with no raw literal/operand export.
@@ -2465,7 +2465,7 @@ for fragment in ('const val owner = "LX/5uf;"',
                  'listOf("field", "constructor", "method", "invoke", "caller", "string"), 256)',
                  'push_origin_signature $signature', 'push_origin_invoke caller=$caller',
                  'push_origin_caller caller=$caller', 'push_origin_string caller=$caller',
-                 'category=$category', 'stringCategory(value)', 'rows.report(10000)',
+                 'category=$category', 'stringCategory(value)', 'rows.report(byteBudget - 1000)',
                  'read_only=1 values=0 content=0 guest_invocation=0', 'strings=categories_only',
                  'targets.size < 256', 'callers.size < 256', 'identity in callers'):
     assert fragment in origin_probe, fragment
@@ -2500,16 +2500,16 @@ for marker in ('method_dump push_origin_v1 found=',
                'push_origin_invoke caller=', 'push_origin_caller caller=', 'push_origin_string caller=',
                'push_origin_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only'):
     assert marker in candidate, marker
-assert 'checkin-trigger-v194-' in trigger and 'checkin-trigger-v193-' not in trigger
-assert 'range(182, 194)' in candidate
+assert 'checkin-trigger-v196-' in trigger and 'checkin-trigger-v193-' not in trigger
+assert 'range(182, 196)' in candidate
 assert '0L, 5L, java.util.concurrent.TimeUnit.SECONDS' in start_probe
 assert 'CheckinProbe.report() + NotificationChecks.checkinProbeCounters(ctx)' in sync_src
-print('1.9.4 push-origin-first read-only DEX scan, category privacy, retention, budgets, v194 DEX marker formats and 5s dispatch passed')
+print('1.9.4 push-origin-first read-only DEX scan, category privacy, retention, budgets, v196 DEX marker formats and 5s dispatch passed')
 
 # Require exact prefix constants: joined descriptor/signature rows are not DEX literals.
 origin_markers = [marker for marker in candidate_markers
                   if marker.startswith(('push_origin_', 'method_dump push_origin_'))]
-assert len(origin_markers) == 8
+assert len(origin_markers) == 9
 for marker in origin_markers:
     assert marker in [literal.removesuffix(r'\n') for literal in literal_prefixes], marker
 assert 'b"LX/5uf;"' in candidate
@@ -2520,3 +2520,54 @@ assert 'val deadline = System.currentTimeMillis() + 60000' in scan
 for path in root.rglob('*.kt'):
     assert 'X.' + '6yp' not in path.read_text(), path
 print('1.9.4 exact origin marker prefixes, first retention priority, shared deadline and Kotlin literal guard passed')
+
+# 1.9.6: production runs only the read-only origin probe. Historical helpers
+# above remain available to explicit JVM fixtures, never to lifecycle callbacks.
+callbacks = loader_src.split('fun addLifecycleCallback()', 1)[1].split('private fun startMuseLifecycleProbe(', 1)[0]
+assert 'startPushOriginProbe(packageName, processName, application)' in callbacks
+assert 'enableMuseBackgroundPresence(' not in callbacks
+assert 'startMuseLifecycleProbe(packageName, processName, application)' in callbacks
+origin_start = loader_src.split('private fun startPushOriginProbe(', 1)[1].split('// Historical helpers below', 1)[0]
+for fragment in ('pushOriginProbeStarted.compareAndSet(false, true)', 'isDaemon = true',
+                 'musespace-push-origin-probe', 'info.sourceDir?', 'info.splitSourceDirs?',
+                 'pushOriginDexSources(application.classLoader)', 'dex?.name?',
+                 'scanDexMethods(sources, ArrayList(), LinkedHashMap())',
+                 'recordPresenceCandidates(origin + metadata)'):
+    assert fragment in origin_start, fragment
+for forbidden in ('loadClass(', 'Class.forName', '.invoke(', '.newInstance(', '.get(null)',
+                  'scanPresenceCandidates(', 'tryPresenceOn(', 'tryXrefMethod(', 'dex.entries()',
+                  'MessagePreview', 'Log.', '.message', 'scheduleWithFixedDelay'):
+    assert forbidden not in origin_start, forbidden
+assert loader_src.count('enableMuseBackgroundPresence(') == 1  # dormant definition only
+assert 'if (!scanPushOrigin()) return 0L to true' in parser
+origin_exit = parser.index('if (!legacyProbes) return methodIdsSize to false')
+assert parser.index('if (!scanPushOrigin())') < origin_exit < parser.index('fun scanPushUpstream()')
+assert origin_exit < parser.index('val stateFieldRefs') < parser.index('var si = 0L')
+production_report = scan.split('if (!callerXrefs.legacyProbes) {', 1)[1].split('        var omitted = 0', 1)[0]
+for fragment in ('PUSH_ORIGIN_SCAN_MODE + sb.toString()',
+                 'NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES -',
+                 'metadata.toByteArray(Charsets.UTF_8).size',
+                 'return Triple(metadata, callerXrefs.pushOrigin.report(',
+                 'dexParsed > 0, originBudget), emptyList())'):
+    assert fragment in production_report, fragment
+assert production_report.count('.report(') == 1
+assert 'rows.report(byteBudget - 1000)' in origin_probe
+for lane, cls in dict(legacy_lanes, pushUpstream='PushUpstreamScan', pushHandler='PushHandlerScan',
+                      notificationSource='NotificationSourceScan', notificationFlow='NotificationFlowScan',
+                      sessionLink='SessionLinkScan').items():
+    assert f'val {lane} by lazy {{ {cls}() }}' in loader_src, lane
+for marker in ('method_dump gateway_entry_v1', 'method_dump lifecycle_dispatch_v1',
+               'method_dump presence_entry_v1', 'method_dump lease_entry_v1',
+               'method_dump push_upstream_v1', 'method_dump push_handler_v1',
+               'method_dump notif_source_v1', 'method_dump notif_flow_v1',
+               'caller_xref', 'field_reads_6yp_', 'session_link_selected='):
+    assert marker not in candidate, marker
+assert 'boolean pushOriginUpgrade = originOnlyReport || (' in retention
+assert retention.index('if (!preservesPushOrigin(existing, text)) return;') < retention.index('boolean originOnlyReport')
+assert 'if (!originOnlyReport) return;' in retention
+assert 'existing.contains("scan_complete=1") && !text.contains("scan_complete=1")' in retention
+assert 'checkin-trigger-v196-' in trigger
+assert 'range(182, 196)' in candidate
+assert '0L, 5L, java.util.concurrent.TimeUnit.SECONDS' in start_probe
+assert 'CheckinProbe.report() + NotificationChecks.checkinProbeCounters(ctx)' in sync_src
+print('1.9.6 origin-only startup/DEX passes/report budget, no guest invocation, retired release requirements, retention, v196 markers, counters and 5s dispatch passed')

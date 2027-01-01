@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.9.5-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.9.6-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='585' versionName='1.9.5'" in info
+assert "package: name='com.local.musespace' versionCode='586' versionName='1.9.6'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -54,9 +54,9 @@ with zipfile.ZipFile(apk) as z:
     assert 'lib/arm64-v8a/libblackbox.so' in z.namelist()
     dex=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex'))
 print('PASS ZIP integrity, native library, alignment and no signature')
-for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycleManager",
+for name in [b"musespace-push-origin-probe",
              b"presence-candidates-v1", b"Presence candidates", b"recordPresenceCandidates",
-             b"budgeted=1", b"diagnostics truncated to fit export limit", b"skipped_entries=",
+             b"diagnostics truncated to fit export limit", b"skipped_entries=",
              b"guest_files_v1", b"metadata_only=1", b"rows_omitted=", b"cache_dirs_skipped=",
              b"profiles_capped=", b"names_skipped=", b"age=mtime_bucket",
              b"offline_db_v1", b"hatch_offline_conversation.db", b"schema_counts_age_only=1",
@@ -67,26 +67,14 @@ for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycl
              b"length(CAST(json AS BLOB))",
              b"json_shape_v1", b"structure_only=1", b"paths_omitted=", b"ORDER BY rowid DESC LIMIT 3",
              b"Ljava/util/zip/GZIPInputStream;", b"Ljava/util/zip/InflaterInputStream;", b"Landroid/util/Base64;",
-             b"checkin-trigger-v194-", b"method_dump gateway_entry_v1", b"caller_xref lifecycle_constructors_v1",
-             b"caller_xref engine_a0a_v1", b"A0A()V", b"LX/6yp;", b"6yp", b"X.7Sj",
-             b"caller_xref state_6yp_constructor_v1", b"<init>(ZZZZZZZZ)V", b"X.1bO",
+             b"checkin-trigger-v196-", b"6yp", b"A06", b"A03", b"A00",
              b"com.facebook.aura.gateway.service.HatchGatewayServiceManager",
-             b"field_reads_6yp_v2", b"reader_lines_omitted=0",
-             b"method_dump presence_entry_v1", b"caller_xref presence_entry_v1", b"LX/7Ub;", b"X.7Ub",
-             b"Lcom/facebook/aura/gateway/HatchGatewayConnection$GatewayConnectionEngineHost;",
-             b"presence_entry callers_omitted=", b"target_lines_omitted=",
-             b"method_dump lease_entry_v1", b"lease_entry_v1 target=", b"string_xref",
-             b"5sf", b"1D4", b"/HatchScreen;", b"Ljava/util/Map;",
-             b"host_lease", b"operation_lease", b"lease_entry refs_omitted=",
-             b"method_dump lifecycle_dispatch_v1", b"A05", b"A06", b"A03", b"A00", b"X.6Z7", b"X.Ami",
              b"musespace-lifecycle-probe", b"muse-lifecycle-state-v1", b"lifecycle_state_v1 global samples=",
              b"A00-A07=", b"cnf/no_method/null_conn/null_state/access/invoke/other=",
              b"lifecycle_dispatch_v1 global ok/skipped_off=",
              b"cnf/no_method/null_engine/access/invoke/other=", b"A02", b"0ve",
              b"com.facebook.aura.gateway.connection.ConnectionEngine",
-             b"com.facebook.aura.gateway.connection.ConnectionEvent$LifecycleChanged",
-             b"Lcom/facebook/aura/gateway/service/HatchGatewayServiceManager;",
-             b"clinit const-string "]:
+             b"com.facebook.aura.gateway.connection.ConnectionEvent$LifecycleChanged"]:
     assert name in dex, name
 for marker in (b"proto_shape_v1", b"fields_omitted=", b"session_id"):
     assert marker in dex, marker
@@ -108,7 +96,7 @@ assert b"guest_lifecycle" in dex
 print('PASS presence A/B markers in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','585'),('VERSION_NAME','"1.9.5"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','586'),('VERSION_NAME','"1.9.6"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -310,62 +298,28 @@ for word in ("prepareSpaceTask", "_ms_launch_life", "launchLife", "launch_proces
     assert word.encode() in dex,word
 print("PASS Space launch process lifetime and early death diagnostic in release DEX")
 
-# 1.9.4: dormant legacy probe helpers may be removed by R8. Only the
-# production origin/upstream/handler/source/flow scans, static session keys and passive checkin rows are required.
-for marker in (b"session_link_v1", b"session_link_selected=", b"session_extra_key",
-               b"checkin_probe_v2", b"checkin_control", b"mcs_connection broadcast_control=",
+# 1.9.6: R8 may remove all dormant legacy scanners and formatters.
+# Require only the active origin probe, passive checkin counters and dispatch.
+for marker in (b"checkin_probe_v2", b"checkin_control", b"mcs_connection broadcast_control=",
                b"current_state=unknown", b"last_success", b"checkin_enabled", b"android_id",
                b"musespace-checkin-probe"):
     assert marker in dex, marker
 for forbidden in (b"musespace-offline-poll", b"musespace-offline:", b"New message"):
     assert forbidden not in dex, forbidden
-assert b"checkin-trigger-v194-" in dex
-for version in range(182, 194):
+assert b"checkin-trigger-v196-" in dex
+for version in range(182, 196):
     assert f"checkin-trigger-v{version}-".encode() not in dex
-print("PASS 1.9.4 polling retired, static session keys, passive checkin counters and v194 marker")
-
-for marker in (b"method_dump notif_flow_v1 found=", b"LX/29F;", b"LX/4sB;", b"LX/73x;", b"LX/6gJ;",
-               b"notif_flow_control owner=", b"notif_flow_field ", b"notif_flow_signature ",
-               b"notif_flow_invoke caller=", b"notif_flow_caller caller=",
-               b"notif_flow_v1 counts=observations zero_hits=not_proof_of_absence"):
-    assert marker in dex, marker
-print("PASS 1.9.4 prioritized static flow/model metadata, emit invokes, reverse callers and v194 marker")
-
-# Kotlin interpolation splits these prefixes into separate DEX constants.
-for marker in (b"method_dump notif_source_v1 found=", b"LX/2Ax;", b"LX/2BF;",
-               b"notif_source_control owner=", b"notif_source_field ", b"notif_source_signature ",
-               b"notif_source_invoke caller=", b"notif_source_caller caller=",
-               b"notif_source_v1 counts=observations zero_hits=not_proof_of_absence"):
-    assert marker in dex, marker
-print("PASS 1.9.4 prioritized source metadata/invokes/callers and model constructor callers")
-
-# Interpolated Kotlin rows store the prefix up to the first '$' as a DEX string.
-for marker in (b"method_dump push_handler_v1 found=",
-               b"Lcom/facebook/aura/notifications/push/AuraPushHandler;",
-               b"push_handler_control owner=", b"push_handler_field ",
-               b"push_handler_signature ", b"push_handler_invoke caller=",
-               b"push_handler_caller caller=", b"push_handler_string caller=",
-               b"push_handler_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only"):
-    assert marker in dex, marker
-print("PASS 1.9.4 push handler metadata, invokes, callers and category-only constants")
-
-# Interpolation stores the prefix only, not a joined owner/caller detail string.
-for marker in (b"method_dump push_upstream_v1 found=", b"LX/7UA;",
-               b"push_upstream_control owner=", b"push_upstream_field ",
-               b"push_upstream_signature ", b"push_upstream_invoke caller=",
-               b"push_upstream_caller caller=", b"push_upstream_string caller=",
-               b"push_upstream_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only"):
-    assert marker in dex, marker
-print("PASS 1.9.4 upstream push metadata, invokes, callers and category-only constants")
+print("PASS 1.9.6 polling retired, passive checkin counters and v196 marker")
 
 # Origin rows use separate Kotlin interpolation prefixes, never a joined owner/caller string.
 for marker in (b"method_dump push_origin_v1 found=", b"LX/5uf;",
                b"push_origin_control owner=", b"push_origin_field ",
                b"push_origin_signature ", b"push_origin_invoke caller=",
                b"push_origin_caller caller=", b"push_origin_string caller=",
-               b"push_origin_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only"):
+               b"push_origin_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only",
+               b"push_origin_scan_v196 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0"):
     assert marker in dex, marker
-print("PASS 1.9.4 first-priority push origin metadata, invokes, callers and category-only constants")
+print("PASS 1.9.6 sole push origin metadata, invokes, callers and category-only constants")
 
 for marker in (b"F profile", b"older shortcut rows omitted", b"spaceEvent", b"space_lookup",
                b"home_visible_hint", b"destination_unknown", b"main_chat_hint", b"row_idle",

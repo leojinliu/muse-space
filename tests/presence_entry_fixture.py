@@ -1,5 +1,7 @@
 """Synthetic DEX/JVM fixtures for the diagnostic entry probe; no guest code runs."""
 import struct
+import re
+from pathlib import Path
 
 
 def dex_fixture(with_strings=True):
@@ -730,6 +732,7 @@ def prepare(source, work):
     # including source-file acquisition but excluding guest invocation paths.
     helpers = section('    private data class XrefCandidate(', '    private fun sourceSizeBucket(')
     helpers += section('    private fun sourceSizeBucket(', '    private fun describePresenceCandidate(')
+    helpers += re.search(r'private const val PUSH_ORIGIN_SCAN_MODE =\s*"[^"]+"', source)[0].replace('const ', '')
     fixture = r'''
     companion object { @JvmStatic fun main(args: Array<String>) { PresenceEntryTests().run(args) } }
     fun run(args: Array<String>) {
@@ -1253,40 +1256,37 @@ def prepare(source, work):
             check(!result.second && meta.skippedEntries == 0L)
         }
         for (lane in listOf("notificationBuilder", "fcmEntry", "presenceProbe", "notificationCaller",
-                "notificationModel", "notificationPost", "notificationDump")) {
+                "notificationModel", "notificationPost", "notificationDump", "pushUpstream", "pushHandler",
+                "notificationSource", "notificationFlow", "sessionLink")) {
             val field = defaultScan.javaClass.getDeclaredField(lane + "\$delegate")
             field.isAccessible = true
             check(!(field.get(defaultScan) as Lazy<*>).isInitialized()) { lane }
         }
-        check(defaultScan.notificationFlow.report(false, true).contains("notif_flow_invoke caller="))
         // Exercise production assembly, including acquisition and the shared deadline.
-        val scanSources = listOf("push-origin-callers.dex", "push-origin.dex", "push-upstream-callers.dex", "push-upstream.dex", "push-handler-callers.dex", "push-handler.dex", "notif-source-callers.dex", "notif-source.dex", "notif-flow-callers.dex", "notif-builder.dex", "fcm-entry.dex", "presence-v2.dex",
-            "notif-callers.dex", "notif-model.dex", "notification-v185.dex", "notification-dump.dex", "notif-flow.dex")
+        // Origin is last: legacy methods in earlier DEX files must not spend its budget.
+        val scanSources = listOf("push-upstream-callers.dex", "push-upstream.dex", "push-handler-callers.dex", "push-handler-malformed.dex", "notif-source-callers.dex", "notif-source.dex", "notif-flow-callers.dex", "notif-builder.dex", "fcm-entry.dex", "presence-v2.dex",
+            "notif-callers.dex", "notif-model.dex", "notification-v185.dex", "notification-dump.dex", "notif-flow.dex", "push-origin-callers.dex", "push-origin.dex")
             .map { DexScanSource(File(File(args[0]).parentFile, it).path, DexSourceKind.sourceDir) }
-        val (methodReport, productionReport, _) = scanDexMethods(scanSources, ArrayList(), LinkedHashMap())
+        val (methodReport, productionReport, productionCandidates) = scanDexMethods(scanSources, ArrayList(), LinkedHashMap())
         check(productionReport.startsWith("method_dump push_origin_v1 found="))
-        check(productionReport.indexOf("push_origin_string caller=") < productionReport.indexOf("method_dump push_upstream_v1"))
         check(productionReport.contains("push_origin_caller caller=Landroidx/PushBridge;"))
-        check(productionReport.indexOf("push_upstream_string caller=") < productionReport.indexOf("method_dump push_handler_v1"))
-        check(productionReport.contains("push_upstream_caller caller=Landroidx/PushBridge;"))
-        check(productionReport.indexOf("push_handler_string caller=") < productionReport.indexOf("method_dump notif_source_v1"))
-        check(productionReport.contains("notif_source_invoke caller="))
-        check(productionReport.contains("notif_source_caller caller=Landroidx/SourceBridge;"))
         check(productionReport.contains("scan_complete=1 deadline_hit=0"))
-        check(productionReport.contains("notif_flow_invoke caller="))
-        check(productionReport.contains("notif_flow_caller caller=Landroidx/FlowBridge;"))
+        check(methodReport.startsWith(PUSH_ORIGIN_SCAN_MODE))
         check(methodReport.contains("sources=${scanSources.size}/${scanSources.size} dex_parsed=${scanSources.size}"))
+        check(productionCandidates.isEmpty())
         for (retired in listOf("notif_builder_v1", "fcm_entry_v1", "presence_probe_v4", "notif_caller_v1",
-                "notif_model_v1", "notification_post_v1", "notification_dump_v1")) {
-            check(!productionReport.contains("method_dump " + retired)) { retired }
+                "notif_model_v1", "notification_post_v1", "notification_dump_v1", "push_upstream_v1",
+                "push_handler_v1", "notif_source_v1", "notif_flow_v1", "gateway_entry_v1",
+                "lifecycle_dispatch_v1", "presence_entry_v1", "lease_entry_v1", "session_link_v1",
+                "field_reads_", "caller_xref", "string_scan", "xref_scan", "package_scan")) {
+            check(!(productionReport + methodReport).contains(retired)) { retired }
         }
         for (secret in listOf("PRIVATE", "SECRET", "token=", "hatch://"))
             check(!productionReport.contains(secret)) { secret }
-        val flowSection = productionReport.substringBefore("session_link_v1")
-        check(budgetPresenceSection(productionReport + "tail\n".repeat(20000)).startsWith(flowSection))
-        println("PASS 1.9.4 production scan leaves retired collectors uninitialized and reports origin, upstream push, handler, source, then flow with reserved budgets")
+        check((productionReport + methodReport).toByteArray(Charsets.UTF_8).size <= NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES)
+        println("PASS 1.9.6 production scan leaves all legacy collectors uninitialized, reaches late origin DEX and reports only origin within the full budget")
 
-        val flowScan = CallerXrefScan(leaseStringTargets)
+        val flowScan = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         val flowXrefs = ArrayList<XrefCandidate>()
         for ((index, file) in listOf("notif-flow-callers.dex", "notif-flow.dex").withIndex()) {
             val bytes = java.io.File(java.io.File(args[0]).parentFile, file).readBytes()
@@ -1365,7 +1365,7 @@ def prepare(source, work):
         check(budgetPresenceSection(fullReservations + "tail\n".repeat(20000)).startsWith(fullReservations))
         println("PASS 1.9.0 static flow/model fields, constructors, emit overloads/invokes, cross-DEX callers, privacy, caps and priority")
 
-        val sourceScan = CallerXrefScan(leaseStringTargets)
+        val sourceScan = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         val sourceXrefs = ArrayList<XrefCandidate>()
         for ((index, file) in listOf("notif-source-callers.dex", "notif-source.dex").withIndex()) {
             val bytes = File(File(args[0]).parentFile, file).readBytes()
@@ -1426,7 +1426,7 @@ def prepare(source, work):
         check(budgetPresenceSection(sourceReservations + "tail\n".repeat(20000)).startsWith(sourceReservations))
         println("PASS 1.9.1 source fields/constructors/invokes/callers, exact model constructors, cross-DEX, payloads, privacy, caps and first reservation")
 
-        val pushScan = CallerXrefScan(leaseStringTargets)
+        val pushScan = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         val pushXrefs = ArrayList<XrefCandidate>()
         val pushOwner = PushHandlerScan.owner
         for ((index, file) in listOf("push-handler-callers.dex", "push-handler.dex").withIndex()) {
@@ -1470,7 +1470,7 @@ def prepare(source, work):
         check(pushReport.lines().none { (it.startsWith("push_handler_invoke ") || it.startsWith("push_handler_string ")) && "payloadOnly" in it })
         check(Regex("probe_lane invoke retained=256 lines_omitted=[1-9]").containsMatchIn(pushReport))
         check(Regex("probe_lane string retained=256 lines_omitted=[1-9]").containsMatchIn(pushReport))
-        val damaged = CallerXrefScan(leaseStringTargets)
+        val damaged = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         val damagedMeta = DexSourceMetadata()
         val damagedBytes = File(File(args[0]).parentFile, "push-handler-malformed.dex").readBytes()
         val damagedResult = parseDexBytes(damagedBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
@@ -1478,7 +1478,7 @@ def prepare(source, work):
         check(!damagedResult.second && damagedMeta.skippedEntries > 0L)
         check(damaged.pushHandler.report(false, false).contains("handle(Ljava/lang/String;)Ljava/lang/Object;"))
         check(damaged.pushHandler.strings == 0L)
-        val expiredPush = CallerXrefScan(leaseStringTargets)
+        val expiredPush = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         check(parseDexBytes(damagedBytes, LinkedHashMap(), 0L, LinkedHashSet(), LongArray(3),
             ArrayList(), LinkedHashMap(), expiredPush, DexSourceMetadata()).second)
         val emptyPush = expiredPush.pushHandler.report(true, false)
@@ -1501,7 +1501,7 @@ def prepare(source, work):
         println("PASS 1.9.2 exact push handler fields/methods/invokes, cross-DEX callers, string categories, payloads, malformed recovery, deadlines, privacy and first reservation")
 
         val upstreamReservations = run {
-            val upstreamScan = CallerXrefScan(leaseStringTargets)
+            val upstreamScan = CallerXrefScan(leaseStringTargets, legacyProbes = true)
             val upstreamXrefs = ArrayList<XrefCandidate>()
             val upstreamOwner = PushUpstreamScan.owner
             for ((index, file) in listOf("push-upstream-callers.dex", "push-upstream.dex").withIndex()) {
@@ -1545,7 +1545,7 @@ def prepare(source, work):
             check(upstreamReport.lines().none { (it.startsWith("push_upstream_invoke ") || it.startsWith("push_upstream_string ")) && "payloadOnly" in it })
             check(Regex("probe_lane invoke retained=256 lines_omitted=[1-9]").containsMatchIn(upstreamReport))
             check(Regex("probe_lane string retained=256 lines_omitted=[1-9]").containsMatchIn(upstreamReport))
-            val damagedUpstream = CallerXrefScan(leaseStringTargets)
+            val damagedUpstream = CallerXrefScan(leaseStringTargets, legacyProbes = true)
             val damagedUpstreamMeta = DexSourceMetadata()
             val damagedUpstreamBytes = File(File(args[0]).parentFile, "push-upstream-malformed.dex").readBytes()
             val damagedUpstreamResult = parseDexBytes(damagedUpstreamBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
@@ -1553,7 +1553,7 @@ def prepare(source, work):
             check(!damagedUpstreamResult.second && damagedUpstreamMeta.skippedEntries > 0L)
             check(damagedUpstream.pushUpstream.report(false, false).contains("handle(Ljava/lang/String;)Ljava/lang/Object;"))
             check(damagedUpstream.pushUpstream.strings == 0L)
-            val expiredUpstream = CallerXrefScan(leaseStringTargets)
+            val expiredUpstream = CallerXrefScan(leaseStringTargets, legacyProbes = true)
             check(parseDexBytes(damagedUpstreamBytes, LinkedHashMap(), 0L, LinkedHashSet(), LongArray(3),
                 ArrayList(), LinkedHashMap(), expiredUpstream, DexSourceMetadata()).second)
             val emptyUpstream = expiredUpstream.pushUpstream.report(true, false)
@@ -1648,6 +1648,10 @@ def prepare(source, work):
             }
             val saturatedOriginReport = saturatedOrigin.report(false, true)
             check(saturatedOriginReport.toByteArray().size <= 11000)
+            val fullOriginReport = saturatedOrigin.report(false, true, 56000)
+            check(fullOriginReport.toByteArray(Charsets.UTF_8).size in 11001..56000)
+            check(fullOriginReport.lines().count { it.startsWith("push_origin_") } >
+                saturatedOriginReport.lines().count { it.startsWith("push_origin_") })
             val originReservations = reserve(saturatedOriginReport, 11000) + upstreamReservations
             check(budgetPresenceSection(originReservations + "tail\n".repeat(20000)).startsWith(originReservations))
             println("PASS 1.9.4 exact push origin fields/methods/invokes, cross-DEX callers, string categories, payloads, malformed recovery, deadlines, privacy and first reservation")
@@ -1672,7 +1676,8 @@ def prepare(source, work):
     }
 '''
     test = work / 'PresenceEntryTests.kt'
-    test.write_text('import java.io.File\nclass PresenceEntryTests {\n' + helpers + fixture + '\n}')
+    budget = re.search(r'PRESENCE_CANDIDATE_MAX_BYTES = (\d+)', (Path(__file__).resolve().parents[1] / 'Bcore/src/main/java/top/niunaijun/blackbox/core/system/notification/NotificationChecks.java').read_text())[1]
+    test.write_text('import java.io.File\nobject NotificationChecks { const val PRESENCE_CANDIDATE_MAX_BYTES = ' + budget + ' }\nclass PresenceEntryTests {\n' + helpers + fixture + '\n}')
     guest = work / 'GuestMetadata.kt'
     guest.write_text('''package X
 class `7Ub` {

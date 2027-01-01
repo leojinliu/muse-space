@@ -1988,10 +1988,17 @@ public final class NotificationChecks {
                         String existing = readPresenceCandidates(ctx);
                         if (text.equals(existing)) return;
                         if (!preservesPushOrigin(existing, text)) return;
-                        // Positive origin evidence upgrades 1.9.3 even when its
-                        // first pass exhausts the deadline or older report budgets.
-                        boolean pushOriginUpgrade = pushOriginHasEvidence(text)
-                                && !pushOriginHasEvidence(existing);
+                        // 1.9.6 retires every other scan. Their rows/counts must not
+                        // prevent an origin-only refresh, even for the same origin rows.
+                        // The origin evidence guard above still rejects any lost row.
+                        String originMode = "\npush_origin_scan_v196 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+                        boolean originOnlyReport = text.contains(originMode);
+                        if (existing != null && existing.contains(originMode)) {
+                            if (!originOnlyReport) return;
+                            if (existing.contains("scan_complete=1") && !text.contains("scan_complete=1")) return;
+                        }
+                        boolean pushOriginUpgrade = originOnlyReport || (pushOriginHasEvidence(text)
+                                && !pushOriginHasEvidence(existing));
                         if (!pushOriginUpgrade && !preservesPushUpstream(existing, text)) return;
                         // Positive upstream evidence upgrades 1.9.2 even when its
                         // first pass exhausts the deadline or older report budgets.
@@ -3185,8 +3192,8 @@ public final class NotificationChecks {
             + " · scan_candidates = "
             + cc[CC_PRESENCE_SCAN_CANDIDATES]
             + " (1.4.8+; flexible reflection + dex scan)"
-            + "\nPresence candidates (1.9.4 budgeted; metadata/filtered"
-            + " string constants, one deduped copy):\n"
+            + "\nPresence candidates (1.9.6 budgeted; push origin metadata/"
+            + "string categories only, one deduped copy):\n"
             + museLifecycleForSummary(ctx)
             + presenceCandidatesForSummary(ctx);
         java.util.function.IntFunction<Integer> n =

@@ -275,6 +275,22 @@ public final class EvidenceTests {
         String emptyOrigin = "method_dump push_origin_v1 found=0 targets=1\npush_origin_control observed=0\n";
         assertCandidateRetention(withUpstream, nextEmpty + emptyOrigin, withUpstream);
         assertCandidateRetention(origin, withUpstream + emptyOrigin, origin);
+        String originMode = "push_origin_scan_v196 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+        String originOnly = origin.replace("guest_invocation=0", "guest_invocation=0 scan_complete=1") + originMode;
+        String originOnlyPartial = originOnly.replace("scan_complete=1", "scan_complete=0");
+        String originOnlyEmpty = emptyOrigin + originMode;
+        // Same origin rows migrate away from all older evidence and completeness gates.
+        assertCandidateRetention(withOrigin + storedFields, originOnly, originOnly);
+        assertCandidateRetention(withOrigin, originOnlyPartial, originOnlyPartial);
+        assertCandidateRetention(withUpstream + storedFields, originOnlyEmpty, originOnlyEmpty);
+        assertCandidateRetention(originOnlyPartial, originOnly, originOnly);
+        assertCandidateRetention(originOnly, originOnlyPartial, originOnly);
+        assertCandidateRetention(originOnly, originOnlyEmpty, originOnly);
+        assertCandidateRetention(originOnly, withOrigin, originOnly);
+        for (String line : origin.split("\n")) {
+            if (line.matches("push_origin_(field|signature|invoke|caller|string) .*"))
+                assertCandidateRetention(originOnly, originOnly.replace(line + "\n", ""), originOnly);
+        }
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);
