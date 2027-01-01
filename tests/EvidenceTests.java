@@ -200,6 +200,31 @@ public final class EvidenceTests {
         String emptySource = "method_dump notif_source_v1 found=0 targets=5\nnotif_source_control owner=LX/2Ax; observed=0\n";
         assertCandidateRetention(withFlow, nextEmpty + emptySource, withFlow);
         assertCandidateRetention(source, withFlow + emptySource, source);
+        String push = "method_dump push_handler_v1 found=5 targets=1 read_only=1 values=0 content=0 guest_invocation=0\n"
+                + "push_handler_control owner=Lcom/facebook/aura/notifications/push/AuraPushHandler; observed=1\n"
+                + "push_handler_field Lcom/facebook/aura/notifications/push/AuraPushHandler;.A00:I access=1 static=0\n"
+                + "push_handler_signature Lcom/facebook/aura/notifications/push/AuraPushHandler;.<init>()V access=1 code=1 kind=constructor\n"
+                + "push_handler_invoke caller=Lcom/facebook/aura/notifications/push/AuraPushHandler;.<init>()V pc=0 opcode=112 target=Ljava/lang/Object;.<init>()V\n"
+                + "push_handler_caller caller=LX/Caller;.call()V access=1 pc=0 opcode=112 target=Lcom/facebook/aura/notifications/push/AuraPushHandler;.<init>()V\n"
+                + "push_handler_string caller=Lcom/facebook/aura/notifications/push/AuraPushHandler;.handle()V pc=3 opcode=26 category=message\n";
+        String withPush = push + withSource;
+        // Handler evidence gets first priority even over complete, larger 1.9.1 reports.
+        assertCandidateRetention(withSource, withPush, withPush);
+        for (String older : new String[]{withSource, withFlow, storedFields, source, flow})
+            assertCandidateRetention(older, push, push);
+        assertCandidateRetention(withPush, withSource, withPush);
+        assertCandidateRetention(push, nextEmpty, push);
+        for (String line : push.split("\\n")) {
+            if (!line.matches("push_handler_(field|signature|invoke|caller|string) .*")) continue;
+            assertCandidateRetention(withPush, withPush.replace(line + "\n", ""), withPush);
+            assertCandidateRetention(line + "\n", nextEmpty, line + "\n");
+            assertCandidateRetention(withSource, line + "\n", line + "\n");
+        }
+        String partialPush = push.replace("push_handler_v1 found=5", "push_handler_v1 found=5 deadline_hit=1");
+        assertCandidateRetention(push, partialPush, partialPush);
+        String emptyPush = "method_dump push_handler_v1 found=0 targets=1\npush_handler_control observed=0\n";
+        assertCandidateRetention(withSource, nextEmpty + emptyPush, withSource);
+        assertCandidateRetention(push, withSource + emptyPush, push);
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);
@@ -694,7 +719,7 @@ public final class EvidenceTests {
         NotificationChecks.probeMcsConnection(new android.content.Intent("com.google.android.gcm.intent.SERVICE_STATE"));
         NotificationChecks.WRITER.submit(() -> {}).get();
         assert NotificationChecks.checkinProbeCounters(context).equals(mcs);
-        System.out.println("PASS 1.9.1 source priority/retention, retired-probe migration, flow retention and passive MCS state positive controls");
+        System.out.println("PASS 1.9.2 push handler priority/retention, source/flow retention, retired-probe migration and passive MCS state positive controls");
         System.out.println("PASS source hints, unknown/ambiguous, socket accounting, bounded rings, reset, registration windows");
     }
 }

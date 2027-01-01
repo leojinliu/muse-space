@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.9.1-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.9.2-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='581' versionName='1.9.1'" in info
+assert "package: name='com.local.musespace' versionCode='582' versionName='1.9.2'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -67,7 +67,7 @@ for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycl
              b"length(CAST(json AS BLOB))",
              b"json_shape_v1", b"structure_only=1", b"paths_omitted=", b"ORDER BY rowid DESC LIMIT 3",
              b"Ljava/util/zip/GZIPInputStream;", b"Ljava/util/zip/InflaterInputStream;", b"Landroid/util/Base64;",
-             b"checkin-trigger-v191-", b"method_dump gateway_entry_v1", b"caller_xref lifecycle_constructors_v1",
+             b"checkin-trigger-v192-", b"method_dump gateway_entry_v1", b"caller_xref lifecycle_constructors_v1",
              b"caller_xref engine_a0a_v1", b"A0A()V", b"LX/6yp;", b"6yp", b"X.7Sj",
              b"caller_xref state_6yp_constructor_v1", b"<init>(ZZZZZZZZ)V", b"X.1bO",
              b"com.facebook.aura.gateway.service.HatchGatewayServiceManager",
@@ -90,11 +90,11 @@ for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycl
     assert name in dex, name
 for marker in (b"proto_shape_v1", b"fields_omitted=", b"session_id"):
     assert marker in dex, marker
-print("PASS 1.9.1 protobuf structure and session fallback")
+print("PASS 1.9.2 protobuf structure and session fallback")
 for marker in (b"head_bytes_v1", b"magic_only=1", b"printable_ratio=", b"entropy=",
                b"offline_threads", b"snippet", b"title"):
     assert marker in dex, marker
-print("PASS 1.9.1 bounded header magic and offline thread structure")
+print("PASS 1.9.2 bounded header magic and offline thread structure")
 assert b"skipPresence" not in dex
 for method in (b"registerFrameCommitCallback", b"unregisterFrameCommitCallback"):
     assert method in dex, method
@@ -108,7 +108,7 @@ assert b"guest_lifecycle" in dex
 print('PASS presence A/B markers in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','581'),('VERSION_NAME','"1.9.1"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','582'),('VERSION_NAME','"1.9.2"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -310,8 +310,8 @@ for word in ("prepareSpaceTask", "_ms_launch_life", "launchLife", "launch_proces
     assert word.encode() in dex,word
 print("PASS Space launch process lifetime and early death diagnostic in release DEX")
 
-# 1.9.1: dormant legacy probe helpers may be removed by R8. Only the
-# production source/flow scans, static session keys and passive checkin rows are required.
+# 1.9.2: dormant legacy probe helpers may be removed by R8. Only the
+# production push/source/flow scans, static session keys and passive checkin rows are required.
 for marker in (b"session_link_v1", b"session_link_selected=", b"session_extra_key",
                b"checkin_probe_v2", b"checkin_control", b"mcs_connection broadcast_control=",
                b"current_state=unknown", b"last_success", b"checkin_enabled", b"android_id",
@@ -319,17 +319,17 @@ for marker in (b"session_link_v1", b"session_link_selected=", b"session_extra_ke
     assert marker in dex, marker
 for forbidden in (b"musespace-offline-poll", b"musespace-offline:", b"New message"):
     assert forbidden not in dex, forbidden
-assert b"checkin-trigger-v191-" in dex
-for version in range(182, 191):
+assert b"checkin-trigger-v192-" in dex
+for version in range(182, 192):
     assert f"checkin-trigger-v{version}-".encode() not in dex
-print("PASS 1.9.1 polling retired, static session keys, passive checkin counters and v191 marker")
+print("PASS 1.9.2 polling retired, static session keys, passive checkin counters and v192 marker")
 
 for marker in (b"method_dump notif_flow_v1 found=", b"LX/29F;", b"LX/4sB;", b"LX/73x;", b"LX/6gJ;",
                b"notif_flow_control owner=", b"notif_flow_field ", b"notif_flow_signature ",
                b"notif_flow_invoke caller=", b"notif_flow_caller caller=",
                b"notif_flow_v1 counts=observations zero_hits=not_proof_of_absence"):
     assert marker in dex, marker
-print("PASS 1.9.1 prioritized static flow/model metadata, emit invokes, reverse callers and v191 marker")
+print("PASS 1.9.2 prioritized static flow/model metadata, emit invokes, reverse callers and v192 marker")
 
 # Kotlin interpolation splits these prefixes into separate DEX constants.
 for marker in (b"method_dump notif_source_v1 found=", b"LX/2Ax;", b"LX/2BF;",
@@ -337,4 +337,14 @@ for marker in (b"method_dump notif_source_v1 found=", b"LX/2Ax;", b"LX/2BF;",
                b"notif_source_invoke caller=", b"notif_source_caller caller=",
                b"notif_source_v1 counts=observations zero_hits=not_proof_of_absence"):
     assert marker in dex, marker
-print("PASS 1.9.1 prioritized source metadata/invokes/callers and model constructor callers")
+print("PASS 1.9.2 prioritized source metadata/invokes/callers and model constructor callers")
+
+# Interpolated Kotlin rows store the prefix up to the first '$' as a DEX string.
+for marker in (b"method_dump push_handler_v1 found=",
+               b"Lcom/facebook/aura/notifications/push/AuraPushHandler;",
+               b"push_handler_control owner=", b"push_handler_field ",
+               b"push_handler_signature ", b"push_handler_invoke caller=",
+               b"push_handler_caller caller=", b"push_handler_string caller=",
+               b"push_handler_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only"):
+    assert marker in dex, marker
+print("PASS 1.9.2 first-priority push handler metadata, invokes, callers and category-only constants")

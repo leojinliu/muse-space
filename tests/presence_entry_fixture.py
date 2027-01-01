@@ -682,6 +682,46 @@ def notification_source_fixture(callers_only=False):
                      virtual_methods={2, 3, 6, 7})
 
 
+def push_handler_fixture(callers_only=False, malformed=False):
+    handler = 'Lcom/facebook/aura/notifications/push/AuraPushHandler;'
+    obj, string = 'Ljava/lang/Object;', 'Ljava/lang/String;'
+    methods = [(handler, '<init>', 'V', ()), (handler, '<init>', 'V', (string,)),
+               (handler, '<clinit>', 'V', ()), (handler, 'handle', 'V', (string,)),
+               (handler, 'handle', obj, (string,)), (handler, 'abstractCall', 'V', ()),
+               (handler, 'payloadOnly', 'V', ()), (obj, '<init>', 'V', ()),
+               ('Lkotlin/Helper;', 'late', obj, ()),
+               ('LX/PushCaller;', 'create', 'V', ()), ('LX/PushCaller;', 'call', 'V', ()),
+               ('LX/PushCaller;', 'wrongOpcode', 'V', ()), ('LX/PushCaller;', 'typeOnly', 'V', ()),
+               ('LX/PushCaller;', 'wrongOwner', 'V', ()),
+               ('Lcom/facebook/aura/notifications/push/AuraPushHandlerLookalike;', 'handle', 'V', (string,)),
+               ('Ltop/niunaijun/Host;', 'call', 'V', ()), ('Landroidx/PushBridge;', 'call', 'V', ())]
+    fields = [(handler, 'A00', obj), (handler, 'A01', 'I'), (handler, 'A02', '[' + string)]
+    literals = ['token=PRIVATE_TOKEN', '', 'hatch://thread/PRIVATE_ID', 'a@private.example',
+                'notification_PRIVATE', 'push_PRIVATE', 'PRIVATE_MESSAGE_BODY',
+                'thread_PRIVATE', 'PRIVATE_OTHER']
+
+    def bodies(invoke, const, ti):
+        constants = const(literals[0]) * 320 + sum(
+            (const(value, i % 2 != 0) for i, value in enumerate(literals)), [])
+        # All three payload types contain bytes resembling invokes/constants.
+        payloads = [0x0100, 1, 0, 0, 0x70, 0, 0x0200, 1, 0x1a, 0, 0x70, 0,
+                    0x0300, 2, 3, 0, 0x70, 0, 0]
+        return {0: invoke(7, 0x70), 1: invoke(7, 0x76), 2: invoke(8),
+                3: [0x1b] if malformed else constants + invoke(7) * 320 + invoke(8, 0x77),
+                4: invoke(3, 0x6e) + invoke(8, 0xfa) + [0] + invoke(8, 0xfb) + [0]
+                   + [0xfc, 0, 0, 0xfd, 1, 0],
+                6: payloads, 9: invoke(0, 0x70) * 320 + invoke(1, 0x76),
+                10: sum((invoke(3, op) for op in (*range(0x6e, 0x73), *range(0x74, 0x79))), [])
+                    + invoke(4, 0x78) + invoke(5),
+                11: invoke(0) + invoke(1, 0x74), 12: [0x22, ti[handler]] + payloads,
+                13: invoke(14), 14: const('PRIVATE_MESSAGE_BODY'), 15: invoke(0, 0x70),
+                16: invoke(3, 0x74)}
+
+    return build_dex(methods, fields, literals, bodies, {handler: ([0], [1, 2])},
+                     {'LX/PushCaller;', 'Landroidx/PushBridge;', 'Ltop/niunaijun/Host;'} if callers_only else None,
+                     virtual_methods={3, 4, 5, 6}, method_access={2: 8, 5: 1025})
+
+
 def prepare(source, work):
     def section(start, end):
         return start + source.split(start, 1)[1].split(end, 1)[0]
@@ -1220,17 +1260,18 @@ def prepare(source, work):
         }
         check(defaultScan.notificationFlow.report(false, true).contains("notif_flow_invoke caller="))
         // Exercise production assembly, including acquisition and the shared deadline.
-        val scanSources = listOf("notif-source-callers.dex", "notif-source.dex", "notif-flow-callers.dex", "notif-builder.dex", "fcm-entry.dex", "presence-v2.dex",
+        val scanSources = listOf("push-handler-callers.dex", "push-handler.dex", "notif-source-callers.dex", "notif-source.dex", "notif-flow-callers.dex", "notif-builder.dex", "fcm-entry.dex", "presence-v2.dex",
             "notif-callers.dex", "notif-model.dex", "notification-v185.dex", "notification-dump.dex", "notif-flow.dex")
             .map { DexScanSource(File(File(args[0]).parentFile, it).path, DexSourceKind.sourceDir) }
         val (methodReport, productionReport, _) = scanDexMethods(scanSources, ArrayList(), LinkedHashMap())
-        check(productionReport.startsWith("method_dump notif_source_v1 found="))
+        check(productionReport.startsWith("method_dump push_handler_v1 found="))
+        check(productionReport.indexOf("push_handler_string caller=") < productionReport.indexOf("method_dump notif_source_v1"))
         check(productionReport.contains("notif_source_invoke caller="))
         check(productionReport.contains("notif_source_caller caller=Landroidx/SourceBridge;"))
         check(productionReport.contains("scan_complete=1 deadline_hit=0"))
         check(productionReport.contains("notif_flow_invoke caller="))
         check(productionReport.contains("notif_flow_caller caller=Landroidx/FlowBridge;"))
-        check(methodReport.contains("sources=11/11 dex_parsed=11"))
+        check(methodReport.contains("sources=13/13 dex_parsed=13"))
         for (retired in listOf("notif_builder_v1", "fcm_entry_v1", "presence_probe_v4", "notif_caller_v1",
                 "notif_model_v1", "notification_post_v1", "notification_dump_v1")) {
             check(!productionReport.contains("method_dump " + retired)) { retired }
@@ -1239,7 +1280,7 @@ def prepare(source, work):
             check(!productionReport.contains(secret)) { secret }
         val flowSection = productionReport.substringBefore("session_link_v1")
         check(budgetPresenceSection(productionReport + "tail\n".repeat(20000)).startsWith(flowSection))
-        println("PASS 1.9.1 production scan leaves retired collectors uninitialized and reports source then flow with reserved budgets")
+        println("PASS 1.9.2 production scan leaves retired collectors uninitialized and reports push handler, source, then flow with reserved budgets")
 
         val flowScan = CallerXrefScan(leaseStringTargets)
         val flowXrefs = ArrayList<XrefCandidate>()
@@ -1381,6 +1422,80 @@ def prepare(source, work):
         check(budgetPresenceSection(sourceReservations + "tail\n".repeat(20000)).startsWith(sourceReservations))
         println("PASS 1.9.1 source fields/constructors/invokes/callers, exact model constructors, cross-DEX, payloads, privacy, caps and first reservation")
 
+        val pushScan = CallerXrefScan(leaseStringTargets)
+        val pushXrefs = ArrayList<XrefCandidate>()
+        val pushOwner = PushHandlerScan.owner
+        for ((index, file) in listOf("push-handler-callers.dex", "push-handler.dex").withIndex()) {
+            val bytes = File(File(args[0]).parentFile, file).readBytes()
+            val meta = DexSourceMetadata()
+            val result = parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                LinkedHashSet(), LongArray(3), pushXrefs, LinkedHashMap(), pushScan, meta)
+            check(!result.second && meta.skippedEntries == 0L)
+            if (index == 0) {
+                val partial = pushScan.pushHandler.report(false, false)
+                check(partial.contains("owner=$pushOwner observed=0"))
+                check(partial.contains("push_handler_caller caller=LX/PushCaller;"))
+            }
+        }
+        check(pushXrefs.isEmpty())
+        val pushReport = pushScan.pushHandler.report(false, true)
+        check(pushReport.startsWith("method_dump push_handler_v1 found="))
+        check(pushReport.contains("read_only=1 values=0 content=0 guest_invocation=0"))
+        check(pushReport.contains("scan_complete=1 deadline_hit=0"))
+        check(pushReport.contains("owner=$pushOwner observed=1 fields=3 constructors=2 methods=5"))
+        for ((field, type, access, static) in listOf(listOf("A00", "Ljava/lang/Object;", "9", "1"),
+                listOf("A01", "I", "1", "0"), listOf("A02", "[Ljava/lang/String;", "1", "0")))
+            check(pushReport.contains("push_handler_field $pushOwner.$field:$type access=$access static=$static"))
+        for (signature in listOf("<init>()V", "<init>(Ljava/lang/String;)V", "<clinit>()V",
+                "handle(Ljava/lang/String;)V", "handle(Ljava/lang/String;)Ljava/lang/Object;", "abstractCall()V", "payloadOnly()V"))
+            check(pushReport.contains("push_handler_signature $pushOwner.$signature ")) { signature }
+        check(pushReport.contains("abstractCall()V access=1025 code=0 kind=method"))
+        for (target in listOf("Lkotlin/Helper;.late()Ljava/lang/Object;", "dynamic_call_site:0", "dynamic_call_site:1"))
+            check(pushReport.lines().any { it.startsWith("push_handler_invoke ") && it.endsWith("target=$target") })
+        check(pushScan.pushHandler.invokes == 329L)
+        check(pushScan.pushHandler.strings == 329L)
+        check(pushScan.pushHandler.callSites == 669L)
+        check(pushReport.lines().count { it.startsWith("push_handler_caller ") } == 7)
+        check(pushReport.contains("push_handler_caller caller=Landroidx/PushBridge;"))
+        val categories = setOf("empty", "credential", "uri", "address", "notification", "push", "message", "conversation", "other")
+        check(pushReport.lines().filter { it.startsWith("push_handler_string ") }
+            .map { it.substringAfter(" category=") }.toSet() == categories)
+        check(PushHandlerScan.stringCategory("message".repeat(1000)) == "other")
+        for (bad in listOf("PRIVATE", "private.example", "token=", "hatch://", "Lookalike",
+                "wrongOwner", "wrongOpcode", "typeOnly", "Ltop/niunaijun/")) check(!pushReport.contains(bad)) { bad }
+        check(pushReport.lines().none { (it.startsWith("push_handler_invoke ") || it.startsWith("push_handler_string ")) && "payloadOnly" in it })
+        check(Regex("probe_lane invoke retained=256 lines_omitted=[1-9]").containsMatchIn(pushReport))
+        check(Regex("probe_lane string retained=256 lines_omitted=[1-9]").containsMatchIn(pushReport))
+        val damaged = CallerXrefScan(leaseStringTargets)
+        val damagedMeta = DexSourceMetadata()
+        val damagedBytes = File(File(args[0]).parentFile, "push-handler-malformed.dex").readBytes()
+        val damagedResult = parseDexBytes(damagedBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+            LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), damaged, damagedMeta)
+        check(!damagedResult.second && damagedMeta.skippedEntries > 0L)
+        check(damaged.pushHandler.report(false, false).contains("handle(Ljava/lang/String;)Ljava/lang/Object;"))
+        check(damaged.pushHandler.strings == 0L)
+        val expiredPush = CallerXrefScan(leaseStringTargets)
+        check(parseDexBytes(damagedBytes, LinkedHashMap(), 0L, LinkedHashSet(), LongArray(3),
+            ArrayList(), LinkedHashMap(), expiredPush, DexSourceMetadata()).second)
+        val emptyPush = expiredPush.pushHandler.report(true, false)
+        check(emptyPush.contains("found=0") && emptyPush.contains("scan_complete=0 deadline_hit=1"))
+        check(emptyPush.contains("owner=$pushOwner observed=0"))
+        val saturatedPush = PushHandlerScan()
+        for (i in 0..300) {
+            val name = "A" + "a".repeat(100) + i
+            saturatedPush.rows.add("field", "push_handler_field $pushOwner.$name:I access=1 static=0")
+            saturatedPush.method("$pushOwner.<init>(L$name;)V", "<init>", 1, true)
+            saturatedPush.method("$pushOwner.$name()V", name, 1, true)
+            saturatedPush.call("$pushOwner.handle()V", "LX/$name;.call()V", i, 110)
+            saturatedPush.caller("LX/$name;.call()V", "$pushOwner.handle()V", 1, i, 110)
+            saturatedPush.constant("$pushOwner.handle()V", "PRIVATE_MESSAGE_BODY", i, 26)
+        }
+        val saturatedPushReport = saturatedPush.report(false, true)
+        check(saturatedPushReport.toByteArray().size <= 15000)
+        val pushReservations = reserve(saturatedPushReport, 15000) + sourceReservations
+        check(budgetPresenceSection(pushReservations + "tail\n".repeat(20000)).startsWith(pushReservations))
+        println("PASS 1.9.2 exact push handler fields/methods/invokes, cross-DEX callers, string categories, payloads, malformed recovery, deadlines, privacy and first reservation")
+
         val description = describeXrefClasses(PresenceEntryTests::class.java.classLoader, emptyList(), null, 20000)
         check(description.contains("class X.7Ub super=Object"))
         check(description.contains("field A00:String static=false"))
@@ -1448,4 +1563,7 @@ class `5sf` {
     (work / 'notif-flow-callers.dex').write_bytes(notification_flow_fixture(callers_only=True))
     (work / 'notif-source.dex').write_bytes(notification_source_fixture())
     (work / 'notif-source-callers.dex').write_bytes(notification_source_fixture(callers_only=True))
+    (work / 'push-handler.dex').write_bytes(push_handler_fixture())
+    (work / 'push-handler-callers.dex').write_bytes(push_handler_fixture(callers_only=True))
+    (work / 'push-handler-malformed.dex').write_bytes(push_handler_fixture(malformed=True))
     return [test, guest], dexes
