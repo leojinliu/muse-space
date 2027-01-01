@@ -390,6 +390,67 @@ def notification_model_fixture(callers_only=False):
                      {caller, 'LX/Noise;', 'Landroidx/ModelBridge;', 'Ltop/niunaijun/Host;'} if callers_only else None)
 
 
+def notification_caller_fixture(callers_only=False):
+    owners = ['LX/7UH;', 'LX/4eB;']
+    obj, string = 'Ljava/lang/Object;', 'Ljava/lang/String;'
+    continuation = 'Lkotlin/coroutines/Continuation;'
+    builder = 'Landroid/app/Notification$Builder;'
+    methods = []
+    for owner in owners:
+        methods += [(owner, '<init>', 'V', ()), (owner, '<init>', 'V', (string, continuation)),
+                    (owner, 'invokeSuspend', obj, (obj,)), (owner, 'invokeSuspend', 'V', (obj,)),
+                    (owner, 'unrelated', 'V', ())]
+    methods += [(builder, 'setContentTitle', builder, ('Ljava/lang/CharSequence;',)), # 10
+                ('Landroidx/core/app/NotificationCompat$Builder;', 'build', 'Landroid/app/Notification;', ()), # 11
+                ('Landroid/os/Bundle;', 'putString', 'V', (string, string)), # 12
+                ('Landroid/content/Intent;', 'getStringExtra', string, (string,)), # 13
+                ('Ljava/util/Objects;', 'requireNonNull', obj, (obj,)), # 14
+                ('LX/7UHLookalike;', '<init>', 'V', ()), # 15
+                ('LX/7UHLookalike;', 'invokeSuspend', obj, (obj,)), # 16
+                ('LX/Construct;', 'create', 'V', ()), # 17
+                ('LX/Construct;', 'late', 'V', ()), # 18
+                ('LX/Construct;', 'wrongOpcode', 'V', ()), # 19
+                ('LX/Construct;', 'typeOnly', 'V', ()), # 20
+                ('LX/Construct;', 'wrongOwner', 'V', ()), # 21
+                ('Landroidx/CoroutineBridge;', 'create', 'V', ()), # 22
+                ('Ltop/niunaijun/Host;', 'create', 'V', ())] # 23
+    fields = [(owners[0], 'A00', string), ('LX/Other;', 'A00', 'Z'),
+              (owners[0], 'A01', 'I'), (owners[1], 'A00', obj), (owners[1], 'A01', continuation)]
+    literals = ['session_id', 'conversation_id', 'targetId', 'notification_kind',
+                'PRIVATE_MESSAGE', 'PRIVATE_VALUE', 'private message content', 'token=PRIVATE_SECRET',
+                'hatch://thread/PRIVATE_ID', '', 'session_12345']
+    noise_start = len(methods)
+    methods += [('Ljava/Noise;', 'call' + str(i), 'V', ()) for i in range(270)]
+
+    def bodies(invoke, const, ti):
+        def c(value, reg=0, jumbo=False):
+            units = const(value, jumbo); units[0] |= reg << 8; return units
+        def call(index, regs, opcode=0x6e):
+            return [opcode | len(regs) << 12, index, sum(r << (i * 4) for i, r in enumerate(regs))]
+        categories = sum((c(value, jumbo=i % 2 == 0) for i, value in enumerate(literals)), [])
+        code = invoke(14) * 320 + sum((invoke(i) for i in range(noise_start, len(methods))), [])
+        code += (c('PRIVATE_MESSAGE', 1) + call(10, [0, 1])) * 300 + invoke(11)
+        code += c('session_id', 1) + c('PRIVATE_VALUE', 2) + call(12, [0, 1, 2])
+        code += c('conversation_id', 5, True) + [0x0374, 12, 4]
+        code += c('targetId', 1) + [0x1207] + call(13, [0, 2])
+        # Wrong argument, overwritten register, branch and prior call cannot establish a key.
+        invalid = c('session_id', 2) + call(13, [0, 1])
+        invalid += c('session_id', 1) + [0x1112] + call(13, [0, 1])
+        invalid += c('session_id', 1) + [0x0038, 2] + call(13, [0, 1])
+        invalid += c('session_id', 1) + invoke(14) + call(13, [0, 1])
+        invalid += c('token=PRIVATE_SECRET', 1) + call(13, [0, 1])
+        invalid += c('session_12345', 1) + call(13, [0, 1])
+        return {0: invoke(14), 2: code + categories, 3: invalid,
+                4: invoke(15, 0x70),
+                5: invoke(14), 7: code + categories, 8: invalid, 9: invoke(14),
+                16: code, 17: invoke(0, 0x70) * 320 + invoke(1, 0x76) + invoke(5, 0x70),
+                18: invoke(14) * 320 + invoke(6, 0x76),
+                19: invoke(0) + invoke(5, 0x6e), 20: [0x22, ti[owners[0]]],
+                21: invoke(15, 0x70), 22: invoke(6, 0x70), 23: invoke(0, 0x70)}
+    return build_dex(methods, fields, literals, bodies, {owners[0]: ([0], [2]), owners[1]: ([], [3, 4])},
+                     {'LX/Construct;', 'Landroidx/CoroutineBridge;', 'Ltop/niunaijun/Host;'} if callers_only else None)
+
+
 def prepare(source, work):
     def section(start, end):
         return start + source.split(start, 1)[1].split(end, 1)[0]
@@ -756,6 +817,54 @@ def prepare(source, work):
             LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), modelScan, DexSourceMetadata())
         check(modelScan.notificationModel.callSites == beforeSites) // IDs never leak between DEX files.
 
+        val coroutineScan = CallerXrefScan(leaseStringTargets)
+        for ((index, file) in listOf("notif-callers-only.dex", "notif-callers.dex").withIndex()) {
+            val meta = DexSourceMetadata()
+            val bytes = java.io.File(java.io.File(args[0]).parentFile, file).readBytes()
+            val result = parseDexBytes(bytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+                LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), coroutineScan, meta)
+            check(!result.second && meta.skippedEntries == 0L)
+            if (index == 0) check(coroutineScan.notificationCaller.classes.values.all { !it.observed && it.callSites > 0 })
+        }
+        val coroutineReport = coroutineScan.notificationCaller.report(false, true)
+        check(coroutineReport.contains("method_dump notif_caller_v1 found="))
+        check(coroutineReport.contains("read_only=1 values=0 content=0 guest_invocation=0"))
+        check(coroutineReport.contains("scan_complete=1 deadline_hit=0"))
+        for (owner in notificationCallerClasses) {
+            check(coroutineReport.contains("notif_caller_control owner=$owner observed=1 fields=2 methods=4"))
+            check(coroutineReport.contains("notif_caller_field $owner.A00:"))
+            check(coroutineReport.contains("notif_caller_field $owner.A01:"))
+            for (signature in listOf("<init>()V", "<init>(Ljava/lang/String;Lkotlin/coroutines/Continuation;)V",
+                    "invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;", "invokeSuspend(Ljava/lang/Object;)V"))
+                check(coroutineReport.contains("notif_caller_signature $owner.$signature access=1 code="))
+            check(coroutineReport.contains("notif_caller_builder caller=$owner.invokeSuspend("))
+            for (method in listOf("setContentTitle", "build"))
+                check(coroutineReport.lines().any { it.startsWith("notif_caller_builder caller=$owner.") && it.contains(";.$method(") })
+            check(coroutineReport.contains("notif_caller_invoke caller=$owner.<init>()V"))
+            check(coroutineReport.contains("notif_caller_invoke caller=$owner.invokeSuspend("))
+            check(coroutineReport.contains("target=$owner.<init>()V"))
+        }
+        for (key in listOf("session_id", "conversation_id", "targetId")) check(coroutineReport.contains("key=$key relation=operand"))
+        check(coroutineReport.lines().none { it.startsWith("notif_caller_extra_key ") && it.contains("invokeSuspend(Ljava/lang/Object;)V ") })
+        for (category in listOf("session", "chat", "target", "notification", "text", "sensitive", "uri", "empty", "identifier"))
+            check(coroutineReport.contains("category=$category")) { category }
+        check(coroutineReport.contains("caller=Landroidx/CoroutineBridge;.create()V"))
+        check(coroutineReport.contains("caller=LX/Construct;.late()V"))
+        for (bad in listOf("PRIVATE", "private message", "token=", "://", "session_12345", "Lookalike",
+                "wrongOpcode", "wrongOwner", "typeOnly", "unrelated", "Ltop/niunaijun/")) check(!coroutineReport.contains(bad)) { bad }
+        check(coroutineReport.toByteArray().size <= 14000)
+        check(Regex("probe_lane invoke retained=256 lines_omitted=[1-9]").containsMatchIn(coroutineReport))
+        val coroutineEmpty = expired.notificationCaller.report(true, false)
+        check(coroutineEmpty.contains("found=0") && coroutineEmpty.contains("scan_complete=0 deadline_hit=1"))
+        for (owner in notificationCallerClasses) check(coroutineEmpty.contains("owner=$owner observed=0"))
+        val exportedCallers = budgetPresenceSection(coroutineReport + modelReport + post + leases + "legacy detail\n".repeat(10000))
+        check(exportedCallers.startsWith(coroutineReport + modelReport + post + leases))
+        check(exportedCallers.toByteArray().size <= 58000)
+        val coroutineSites = coroutineScan.notificationCaller.classes.values.sumOf { it.callSites }
+        parseDexBytes(notificationBytes, LinkedHashMap(), System.currentTimeMillis() + 5000,
+            LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), coroutineScan, DexSourceMetadata())
+        check(coroutineScan.notificationCaller.classes.values.sumOf { it.callSites } == coroutineSites)
+
         // Loading metadata must not initialize a guest. This fixture's static
         // initializer and methods throw if any probe accidentally invokes them.
         val description = describeXrefClasses(PresenceEntryTests::class.java.classLoader, emptyList(), null, 20000)
@@ -773,7 +882,7 @@ def prepare(source, work):
         val missing = describeGatewayMethods(emptyMap(), true)
         check(missing.contains("method_dump presence_entry_v1 targets=2 found=0 deadline_hit=1"))
         check(missing.startsWith("method_dump lease_entry_v1 targets=1 found=0 deadline_hit=1"))
-        println("PASS 1.8.5 actual Kotlin notification/lease/entry dumps, full descriptors, operand keys, privacy, late calls, caps and no initialization")
+        println("PASS 1.8.6 actual Kotlin notification caller/model/lease/entry dumps, full descriptors, operand keys, private categories, late calls, caps and no initialization")
     }
 '''
     test = work / 'PresenceEntryTests.kt'
@@ -815,4 +924,6 @@ class `5sf` {
     (work / 'notification-dump.dex').write_bytes(notification_dump_fixture())
     (work / 'notif-model.dex').write_bytes(notification_model_fixture())
     (work / 'notif-model-callers.dex').write_bytes(notification_model_fixture(callers_only=True))
+    (work / 'notif-callers.dex').write_bytes(notification_caller_fixture())
+    (work / 'notif-callers-only.dex').write_bytes(notification_caller_fixture(callers_only=True))
     return [test, guest], dexes

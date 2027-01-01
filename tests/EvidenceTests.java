@@ -188,6 +188,32 @@ public final class EvidenceTests {
         }
         String partialModel = withModel.replace("notif_model_v1 found=3", "notif_model_v1 found=3 deadline_hit=1");
         assertCandidateRetention(withModel, partialModel, partialModel);
+        String coroutine = "method_dump notif_caller_v1 found=4 targets=2 read_only=1 values=0 content=0 guest_invocation=0\n"
+                + "notif_caller_control owner=LX/7UH; observed=1 fields=1 methods=1 invokes=1 const_strings=1 call_sites=1\n"
+                + "notif_caller_field LX/7UH;.A00:Ljava/lang/String; access=1 static=0\n"
+                + "notif_caller_signature LX/7UH;.<init>()V access=1 code=1\n"
+                + "notif_caller_builder caller=LX/7UH;.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object; pc=0 opcode=110 target=Landroid/app/Notification$Builder;.build()Landroid/app/Notification;\n"
+                + "notif_caller_extra_key caller=LX/4eB;.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object; pc=2 key=session_id relation=operand\n"
+                + "notif_caller_string owner=LX/7UH; category=identifier\n"
+                + "notif_caller_construct caller=LX/Caller;.create()V access=1 pc=0 opcode=112 target=LX/4eB;.<init>()V\n"
+                + "notif_caller_invoke caller=LX/7UH;.<init>()V pc=0 opcode=112 target=Ljava/lang/Object;.<init>()V\n";
+        String withCoroutine = withModel + coroutine;
+        assertCandidateRetention(withModel, withCoroutine, withCoroutine);
+        assertCandidateRetention(withCoroutine, withModel, withCoroutine);
+        assertCandidateRetention(coroutine, nextEmpty, coroutine);
+        for (String prefix : new String[]{"notif_caller_field ", "notif_caller_signature ", "notif_caller_builder ",
+                "notif_caller_extra_key ", "notif_caller_string ", "notif_caller_construct ", "notif_caller_invoke "}) {
+            String partial = coroutine.lines().filter(line -> !line.startsWith(prefix))
+                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
+            assertCandidateRetention(withCoroutine, withModel + partial, withCoroutine);
+            String only = coroutine.lines().filter(line -> line.startsWith(prefix))
+                    .collect(java.util.stream.Collectors.joining("\n")) + "\n";
+            assertCandidateRetention(only, nextEmpty, only);
+        }
+        String partialCoroutine = withCoroutine.replace("notif_caller_v1 found=4", "notif_caller_v1 found=4 deadline_hit=1");
+        assertCandidateRetention(withCoroutine, partialCoroutine, partialCoroutine);
+        String emptyCoroutine = "method_dump notif_caller_v1 found=0 targets=2\nnotif_caller_control owner=LX/7UH; observed=0\n";
+        assertCandidateRetention(storedFields, nextEmpty + fieldEvidence + emptyCoroutine, storedFields);
         assertCandidateRetention(storedFields, nextEmpty + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169 + fieldEmpty, storedFields);
         assertCandidateRetention(storedFields, old169, storedFields);

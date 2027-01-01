@@ -815,7 +815,7 @@ class BlackBoxLoader {
     )
 
     // Producers reserve the first 58k for ordered evidence, before legacy class details.
-    // Whole lines only: the notification model leads, followed by notification/presence evidence.
+    // Whole lines only: notification coroutine callers lead, followed by model/presence evidence.
     private fun budgetPresenceSection(text: String): String {
         if (text.toByteArray(Charsets.UTF_8).size <= 58000) return text
         val out = StringBuilder()
@@ -1023,6 +1023,76 @@ class BlackBoxLoader {
                 " code_methods=$codeMethods call_sites=$callSites caller_methods=$callerMethods" +
                 " counts=observations zero_hits=not_proof_of_absence\n" +
                 metadata.report(3000) + callers.report(4800) + extras.report(3000)
+    }
+
+    // 1.8.6: exact coroutine metadata and static invokes; no guest execution.
+    private val notificationCallerClasses get() = NotificationCallerScan.owners
+
+    private fun notificationBuilder(target: String): Boolean = target.substringBefore(';') + ";" in setOf(
+        "Landroid/app/Notification\$Builder;", "Landroidx/core/app/NotificationCompat\$Builder;",
+        "Landroid/support/v4/app/NotificationCompat\$Builder;")
+
+    // Classify constants without retaining their values, even identifier-shaped message text.
+    private fun notificationStringCategory(value: String): String = when {
+        value.isEmpty() -> "empty"
+        value.contains(Regex("(?i)token|secret|password|auth|cookie|credential|bearer")) -> "sensitive"
+        value.contains("://") -> "uri"
+        !notificationKey(value) -> "text"
+        notificationModelKeyLane(value) != null -> notificationModelKeyLane(value)!!
+        value.contains("notification", ignoreCase = true) -> "notification"
+        else -> "identifier"
+    }
+
+    private class NotificationCallerClass {
+        // Each owner and evidence category has a reservation. Generic invoke spam
+        // cannot hide late builders, operand keys, constructors or string categories.
+        val rows = ProbeRows(listOf("builder", "extras", "strings", "caller", "field", "constructor", "suspend", "invoke"), 256)
+        private val targets = linkedSetOf<String>()
+        private val builderTargets = linkedSetOf<String>()
+        private val constructors = linkedSetOf<String>()
+        var observed = false
+        var fields = 0L
+        var methods = 0L
+        var invokes = 0L
+        var strings = 0L
+        var callSites = 0L
+        fun construct(caller: String, target: String, access: Long, pc: Int, opcode: Int) {
+            callSites++
+            val identity = "$caller->$target"
+            if (identity in constructors) return
+            if (identity.length <= 2048 && constructors.size < 256) constructors.add(identity)
+            rows.add("caller", "notif_caller_construct caller=$caller access=$access pc=$pc opcode=$opcode target=$target")
+        }
+        fun call(caller: String, target: String, pc: Int, opcode: Int, key: String?, builder: Boolean) {
+            invokes++
+            val seen = if (builder) builderTargets else targets
+            val priority = if (target.length <= 1024 && target !in seen && seen.size < 256) {
+                seen.add(target); 2
+            } else 1
+            val detail = "caller=$caller pc=$pc opcode=$opcode target=$target"
+            if (builder) rows.add("builder", "notif_caller_builder $detail", priority)
+            else rows.add("invoke", "notif_caller_invoke $detail", priority)
+            if (key != null) rows.add("extras", "notif_caller_extra_key $detail key=$key relation=operand")
+        }
+    }
+
+    private class NotificationCallerScan {
+        companion object { val owners = linkedSetOf("LX/7UH;", "LX/4eB;") }
+        val classes = linkedMapOf<String, NotificationCallerClass>()
+        fun entry(owner: String) = classes.getOrPut(owner) { NotificationCallerClass() }
+        fun report(deadlineHit: Boolean, complete: Boolean): String = buildString {
+            val found = classes.values.sumOf { it.fields + it.methods + it.callSites }
+            append("method_dump notif_caller_v1 found=$found targets=2 read_only=1 values=0 content=0 guest_invocation=0 static_evidence=1")
+            append(" scan_complete=${if (complete) 1 else 0} deadline_hit=${if (deadlineHit) 1 else 0}\n")
+            for (owner in owners) {
+                val entry = classes[owner]
+                append("notif_caller_control owner=$owner observed=${if (entry?.observed == true) 1 else 0}")
+                append(" fields=${entry?.fields ?: 0} methods=${entry?.methods ?: 0} invokes=${entry?.invokes ?: 0}")
+                append(" const_strings=${entry?.strings ?: 0} call_sites=${entry?.callSites ?: 0}\n")
+                if (entry != null) append(entry.rows.report(6400))
+            }
+            append("notif_caller_v1 counts=observations zero_hits=not_proof_of_absence\n")
+        }
     }
 
     private fun guestProbeOwner(owner: String): Boolean =
@@ -1295,6 +1365,7 @@ class BlackBoxLoader {
         val notificationPost = NotificationPostScan()
         val notificationDump = NotificationDumpScan()
         val notificationModel = NotificationModelScan()
+        val notificationCaller = NotificationCallerScan()
         val presenceProbe = PresenceProbeScan()
         val sessionLink = SessionLinkScan()
         val leaseCallers = LeaseMethodRefs()
@@ -2239,6 +2310,8 @@ class BlackBoxLoader {
                 .append(pOmitted).append("\n")
         }
         return Triple(sb.toString(),
+            callerXrefs.notificationCaller.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
+                skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
             callerXrefs.notificationModel.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
                 skippedEntries == 0L && sourcesOk == unique.size && dexParsed > 0) +
             callerXrefs.notificationPost.report(methodDeadlineHit, !methodDeadlineHit && errors == 0 &&
@@ -2504,6 +2577,7 @@ class BlackBoxLoader {
         val presenceMethodRefs = HashSet<Long>()
         val leaseMethodRefs = HashSet<Long>()
         val notificationModelRefs = HashMap<Long, String>()
+        val notificationCallerRefs = HashMap<Long, String>()
         var i = 0L
         var truncated = false
         while (i < methodIdsSize) {
@@ -2521,6 +2595,8 @@ class BlackBoxLoader {
                 val nameIdx = u32(off + 4)
                 val name = stringAt(nameIdx)
                 notificationModelTarget(typeAt(classIdx), name)?.let { notificationModelRefs[i] = it }
+                if (typeAt(classIdx) in notificationCallerClasses && name == "<init>")
+                    notificationCallerRefs[i] = typeAt(classIdx)
                 if (typeAt(classIdx) == presenceDumpClass) presenceMethodRefs.add(i)
                 if (typeAt(classIdx) == leaseDumpClass && name == "A00") leaseMethodRefs.add(i)
                 if (name == "<init>" && typeAt(classIdx) in lifecycleEventClasses) {
@@ -2725,6 +2801,8 @@ class BlackBoxLoader {
                     val model = callerXrefs.notificationModel
                     val modelClass = classDesc == notificationModelClass
                     if (modelClass) model.observed = true
+                    val notificationCoroutine = if (classDesc in notificationCallerClasses)
+                        callerXrefs.notificationCaller.entry(classDesc).also { it.observed = true } else null
                     val notificationClass = if (classDesc in notificationDumpClasses)
                         callerXrefs.notificationDump.classes.getOrPut(classDesc) { NotificationDumpClass() } else null
                     val probeClass = PresenceProbeClass()
@@ -2764,7 +2842,8 @@ class BlackBoxLoader {
                     if (dataOff == 0 || (!guestProbeOwner(classDesc) && targetIdx.isEmpty() && leaseTargetIdx.isEmpty() && sessionTargetIdx.isEmpty() && !dumpClass && !namedProbe &&
                             lifecycleConstructors.isEmpty() && engineA0ARefs.isEmpty() &&
                             stateConstructorRefs.isEmpty() && stateFieldRefs.isEmpty() &&
-                            presenceMethodRefs.isEmpty() && leaseMethodRefs.isEmpty() && notificationModelRefs.isEmpty())) return@classEntry
+                            presenceMethodRefs.isEmpty() && leaseMethodRefs.isEmpty() && notificationModelRefs.isEmpty() &&
+                            notificationCallerRefs.isEmpty())) return@classEntry
                     require(dataOff >= 112 && dataOff < b.size)
                     var off = dataOff
                     val (staticFields, o1) = uleb(off); off = o1
@@ -2778,15 +2857,21 @@ class BlackBoxLoader {
                             val (diff, n1) = uleb(off); off = n1
                             val (access, n2) = uleb(off); off = n2
                             fieldIdx += diff
-                            if (modelClass) {
+                            if (modelClass || notificationCoroutine != null) {
                                 require(fieldIdx in 0 until fieldIdsSize)
                                 readDexEntry(metadata, invalidFields, fieldIdx.toInt()) {
                                     val fieldBase = fieldIdsOff + (fieldIdx * 8).toInt()
                                     require(typeAt(u16(fieldBase).toLong()) == classDesc)
                                     val signature = classDesc + "." + stringAt(u32(fieldBase + 4)) +
                                         ":" + typeAt(u16(fieldBase + 2).toLong())
-                                    model.fields++
-                                    model.metadata.add("field", "notif_model_field $signature access=$access static=${if (fieldGroup == 0) 1 else 0}")
+                                    if (modelClass) {
+                                        model.fields++
+                                        model.metadata.add("field", "notif_model_field $signature access=$access static=${if (fieldGroup == 0) 1 else 0}")
+                                    }
+                                    if (notificationCoroutine != null) {
+                                        notificationCoroutine.fields++
+                                        notificationCoroutine.rows.add("field", "notif_caller_field $signature access=$access static=${if (fieldGroup == 0) 1 else 0}")
+                                    }
                                 }
                             }
                         }
@@ -2813,6 +2898,14 @@ class BlackBoxLoader {
                             readDexEntry(metadata, invalidMethods, methodIdx.toInt()) methodEntry@{
                                 validateMethod(methodIdx)
                                 val staticCaller = classDesc + "." + methodSignature(methodIdx)
+                                val coroutineMethod = notificationCoroutine != null &&
+                                    (methodSignature(methodIdx).startsWith("<init>(") || methodSignature(methodIdx).startsWith("invokeSuspend("))
+                                if (coroutineMethod) {
+                                    require(typeAt(u16(methodIdsOff + (methodIdx * 8).toInt()).toLong()) == classDesc)
+                                    notificationCoroutine!!.methods++
+                                    val lane = if (methodSignature(methodIdx).startsWith("<init>(")) "constructor" else "suspend"
+                                    notificationCoroutine.rows.add(lane, "notif_caller_signature $staticCaller access=$access code=${if (codeOff != 0L) 1 else 0}")
+                                }
                                 if (modelClass) {
                                     require(typeAt(u16(methodIdsOff + (methodIdx * 8).toInt()).toLong()) == classDesc)
                                     model.methods++
@@ -2822,6 +2915,7 @@ class BlackBoxLoader {
                                 notificationClass?.method(staticCaller, access.toInt(), codeOff != 0L)
                                 val staticGuest = guestProbeOwner(classDesc)
                                 val modelCaller = notificationModelRefs.isNotEmpty() && !classDesc.startsWith("Ltop/niunaijun/")
+                                val coroutineCaller = notificationCallerRefs.isNotEmpty() && !classDesc.startsWith("Ltop/niunaijun/")
                                 val probeSignature = if (collectProbe) classDesc + "." + methodSignature(methodIdx) else null
                                 val probeInvokes = ArrayList<String>()
                                 val probeInvokePcs = ArrayList<Int>()
@@ -2966,7 +3060,7 @@ class BlackBoxLoader {
                                                 u16(rBase).toLong())
                                             val rName = stringAt(
                                                 u32(rBase + 4))
-                                            if (staticGuest || modelCaller) {
+                                            if (staticGuest || modelCaller || coroutineCaller) {
                                                 val target = rClass + "." + methodSignature(refIdx)
                                                 val pc = (p - code - 16) / 2
                                                 val args = if (op in 0x74..0x78) {
@@ -2978,6 +3072,13 @@ class BlackBoxLoader {
                                                     if (count <= 5) List(count) { if (it == 4) (unit ushr 8) and 15 else (packed ushr (it * 4)) and 15 } else emptyList()
                                                 } else emptyList()
                                                 val extraKey = notificationExtraKey(target, args, literalRegisters)
+                                                if (coroutineMethod) notificationCoroutine!!.call(staticCaller, target, pc, op, extraKey, notificationBuilder(target))
+                                                if (coroutineCaller && (op == 0x70 || op == 0x76)) {
+                                                    notificationCallerRefs[refIdx]?.let { owner ->
+                                                        val entry = callerXrefs.notificationCaller.entry(owner)
+                                                        entry.construct(staticCaller, target, access, pc, op)
+                                                    }
+                                                }
                                                 if (modelClass) model.metadata.add("body",
                                                     "notif_model_invoke caller=$staticCaller pc=$pc opcode=$op target=$target")
                                                 if (modelCaller) {
@@ -3110,10 +3211,17 @@ class BlackBoxLoader {
                                     }
                                     // Conservative straight-line operand tracking. Clear at control flow,
                                     // unknown writes and calls; never infer a key from mere adjacency.
-                                    if (staticGuest || modelCaller) {
+                                    if (staticGuest || modelCaller || coroutineCaller) {
                                         if (sIdx in 0 until stringIdsSize) {
                                             if (staticGuest) callerXrefs.notificationPost.strings++
                                             val value = stringAt(sIdx)
+                                            if (coroutineMethod) {
+                                                notificationCoroutine!!.strings++
+                                                val category = notificationStringCategory(value)
+                                                notificationCoroutine.rows.add("strings",
+                                                    "notif_caller_string owner=$classDesc category=$category",
+                                                    if (category in setOf("text", "identifier")) 1 else 2)
+                                            }
                                             val scheme = Regex("^(hatch|aura)(?:://|$)", RegexOption.IGNORE_CASE).find(value)?.groupValues?.get(1)?.lowercase()
                                             if (staticGuest && scheme != null) callerXrefs.notificationPost.rows.add("deep_link",
                                                 "notification_deep_link caller=$staticCaller pc=${(p - code - 16) / 2} scheme=$scheme relation=literal_xref", 3)

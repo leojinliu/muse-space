@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.8.5-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.8.6-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='575' versionName='1.8.5'" in info
+assert "package: name='com.local.musespace' versionCode='576' versionName='1.8.6'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -67,7 +67,7 @@ for name in [b"scanPresenceCandidates", b"musespace_presence", b"AuraAppLifecycl
              b"length(CAST(json AS BLOB))",
              b"json_shape_v1", b"structure_only=1", b"paths_omitted=", b"ORDER BY rowid DESC LIMIT 3",
              b"Ljava/util/zip/GZIPInputStream;", b"Ljava/util/zip/InflaterInputStream;", b"Landroid/util/Base64;",
-             b"checkin-trigger-v185-", b"method_dump gateway_entry_v1", b"caller_xref lifecycle_constructors_v1",
+             b"checkin-trigger-v186-", b"method_dump gateway_entry_v1", b"caller_xref lifecycle_constructors_v1",
              b"caller_xref engine_a0a_v1", b"A0A()V", b"LX/6yp;", b"6yp", b"X.7Sj",
              b"caller_xref state_6yp_constructor_v1", b"<init>(ZZZZZZZZ)V", b"X.1bO",
              b"com.facebook.aura.gateway.service.HatchGatewayServiceManager",
@@ -92,11 +92,11 @@ for marker in (b"proto_shape_v1", b"fields_omitted=", b"session_id",
                b"presence_probe_v4", b"probe_class ", b"probe_dump ", b"probe_invoke ",
                b"LX/6fe;", b"LX/6fg;", b"LX/7Uv;"):
     assert marker in dex, marker
-print("PASS 1.8.5 protobuf structure, session fallback and read-only presence probes")
+print("PASS 1.8.6 protobuf structure, session fallback and read-only presence probes")
 for marker in (b"head_bytes_v1", b"magic_only=1", b"printable_ratio=", b"entropy=",
                b"offline_threads", b"snippet", b"title"):
     assert marker in dex, marker
-print("PASS 1.8.5 bounded header magic and offline thread structure")
+print("PASS 1.8.6 bounded header magic and offline thread structure")
 assert b"skipPresence" not in dex
 for method in (b"registerFrameCommitCallback", b"unregisterFrameCommitCallback"):
     assert method in dex, method
@@ -110,7 +110,7 @@ assert b"guest_lifecycle" in dex
 print('PASS presence A/B markers in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','575'),('VERSION_NAME','"1.8.5"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','576'),('VERSION_NAME','"1.8.6"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -315,9 +315,9 @@ print("PASS Space launch process lifetime and early death diagnostic in release 
 for marker in (b"session_link_v1", b"session_link_selected=", b"session_extra_key", b"probe_correlate field=",
                b"probe_field ", b"probe_decision ", b"evidence_dropped="):
     assert marker in dex, marker
-print("PASS 1.8.5 retired notification polling, static session keys and presence v4")
+print("PASS 1.8.6 retired notification polling, static session keys and presence v4")
 
-# 1.8.5 source-only implementation still defines the future release checks.
+# 1.8.6 source-only implementation still defines the future release checks.
 for marker in (b"notification_post_v1", b"notification_control code_methods=", b"message_kind=unknown",
                b"notification_deep_link caller=", b"channel_key=", b"importance=",
                b"lease_entry_control invokes=", b"lease_caller caller=", b"lease_pair caller=",
@@ -326,7 +326,7 @@ for marker in (b"notification_post_v1", b"notification_control code_methods=", b
                b"checkin_enabled", b"android_id", b"musespace-checkin-probe"):
     assert marker in dex, marker
 assert b"checkin-trigger-v182-" not in dex
-print("PASS 1.8.5 static notification posts, prioritized leases and read-only checkin completion probes")
+print("PASS 1.8.6 static notification posts, prioritized leases and read-only checkin completion probes")
 
 # The dormant reader/monitor utilities may be removed by R8; no polling adapter remains.
 for forbidden in (b"musespace-offline-poll", b"musespace-offline:", b"New message"):
@@ -336,7 +336,7 @@ for marker in (b"notification_dump_v1", b"notification_class ", b"notification_s
                b"LX/6he;", b"LX/6ke;", b"LX/6kf;", b"LX/1Rm;", b"LX/6gR;"):
     assert marker in dex, marker
 assert b"checkin-trigger-v183-" not in dex
-print("PASS 1.8.5 polling notifications retired, exact guest notification dumps and v185 marker")
+print("PASS 1.8.6 polling notifications retired, exact guest notification dumps and v186 marker")
 
 for marker in (b"notif_model_v1", b"LX/6hh;", b"notif_model_control observed=",
                b"notif_model_field ", b"notif_model_signature ", b"notif_model_caller caller=",
@@ -344,4 +344,12 @@ for marker in (b"notif_model_v1", b"LX/6hh;", b"notif_model_control observed=",
                b"notif_model_field_access caller=", b"caller_relation=same_method_candidate"):
     assert marker in dex, marker
 assert b"checkin-trigger-v184-" not in dex
-print("PASS 1.8.5 read-only notification model metadata, reverse callers and private operand keys")
+print("PASS 1.8.6 read-only notification model metadata, reverse callers and private operand keys")
+
+for marker in (b"notif_caller_v1", b"LX/7UH;", b"LX/4eB;", b"notif_caller_control owner=",
+               b"notif_caller_field ", b"notif_caller_signature ", b"notif_caller_builder caller=",
+               b"notif_caller_extra_key ", b"notif_caller_string owner=", b"category=",
+               b"notif_caller_construct caller=", b"notif_caller_invoke caller=", b"invokeSuspend("):
+    assert marker in dex, marker
+assert b"checkin-trigger-v185-" not in dex
+print("PASS 1.8.6 read-only coroutine fields/constructors/invokes, prioritized builders/keys/categories and constructor callers")

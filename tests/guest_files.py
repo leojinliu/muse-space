@@ -137,7 +137,7 @@ object GuestFilesTests {
         check(Regex("entries=128").containsMatchIn(capped))
 
         // Export truncation reserves the complete inventory and protected presence section.
-        val presence = "Presence candidates (1.8.5 budgeted; fixture)\n" + "p".repeat(60000)
+        val presence = "Presence candidates (1.8.6 budgeted; fixture)\n" + "p".repeat(60000)
         val text = "Muse Space diagnostics\n" + "界".repeat(40000) + "\n" + presence +
             "\nMuse source\n" + "界".repeat(40000)
         val fitted = fitReport(text, utf8Size(capped) + 2) + "\n\n" + capped
