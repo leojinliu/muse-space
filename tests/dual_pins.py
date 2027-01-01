@@ -206,7 +206,9 @@ stubs = {
  public static int secondCost;
  private static class Work { long at; Runnable r; Work(Runnable r,long ms){this.at=SystemClock.now+ms;this.r=r;} }
  private static final java.util.ArrayList<Work> work=new java.util.ArrayList<>();
- public boolean postAtFrontOfQueue(Runnable r){ work.add(0,new Work(r,0));return true;}
+ // The destination hint is posted from the history writer. Mirror the
+ // Android queue lock while selecting work, never while running callbacks.
+ public boolean postAtFrontOfQueue(Runnable r){ synchronized(work){work.add(0,new Work(r,0));}return true;}
  public boolean postDelayed(Runnable r,long ms){
   timeout=r;
   if(async){
@@ -248,18 +250,20 @@ stubs = {
   if(ms==220&&earlyLag>0){ms+=earlyLag;earlyLag=0;}
   if(ms==500&&stableLag>0){ms+=stableLag;stableLag=0;}
   if((!async||blocked) && barrierUntil>SystemClock.now+ms)ms=barrierUntil-SystemClock.now;
-  if(simulated)work.add(new Work(r,ms+(ms==12000?timeoutLag:0)));
+  if(simulated)synchronized(work){work.add(new Work(r,ms+(ms==12000?timeoutLag:0)));}
   return true;
  }
- public void removeCallbacks(Runnable r){work.removeIf(x->x.r==r);}
+ public void removeCallbacks(Runnable r){synchronized(work){work.removeIf(x->x.r==r);}}
  public static void advance(long ms){
   long until=SystemClock.now+ms;
   for(int n=0;n<300;n++){
    Work next=null;
-   for(Work x:work)if(x.at<=until && (next==null||x.at<next.at))next=x;
-   if(next==null){SystemClock.now=until;return;}
-   work.remove(next);
-   SystemClock.now=Math.max(next.at,SystemClock.now);
+   synchronized(work){
+    for(Work x:work)if(x.at<=until && (next==null||x.at<next.at))next=x;
+    if(next==null){SystemClock.now=until;return;}
+    work.remove(next);
+    SystemClock.now=Math.max(next.at,SystemClock.now);
+   }
    next.r.run();
   }
   throw new AssertionError("unbounded scheduling");
@@ -432,7 +436,7 @@ stubs = {
    }
    if(t.equals("MuseDualBoot")){assert m.matches("event=entry_created ms=[0-9]+"):m;return 0;}
    if(t.equals("MuseDualTime")){
-     assert m.matches("event=(entry_parked|entry_existing|entry_preselected|idle_recheck|back_preselected|entry_revealed|back_restored|back_selected|back_disarmed|back_home_requested|back_parked|back_changed|back_refused|link_ready_probe|dispatch|relay_reread|relay_check|relay_reply|gap_reply_wait|entry_read|pending_draft|proxy_returned|focus_race|init_reserved|review_conflict|review_prompt|credentials_inline|busy_gap|busy_pair|local_endpoints|hot_lookup|entry_focused|permit_worker|permit_verified|focus_timer|cards_complete|pair_checked|late_pair|gap_advanced|frame_queued|entry_focus_wait|relay_candidates|relay_joined|mid_sync|overlap_first|overlap_pair|stop_wait|stop_wait_end|permit_loaded|cards_first|hot_check|hot_confirmed|inspect_start|peer_verified|prepare_start|prepared|" +
+     assert m.matches("event=(entry_parked|entry_existing|entry_preselected|idle_recheck|back_preselected|entry_revealed|back_restored|back_selected|back_disarmed|back_park_error|back_parked|back_changed|back_refused|link_ready_probe|dispatch|relay_reread|relay_check|relay_reply|gap_reply_wait|entry_read|pending_draft|proxy_returned|focus_race|init_reserved|review_conflict|review_prompt|credentials_inline|busy_gap|busy_pair|local_endpoints|hot_lookup|entry_focused|permit_worker|permit_verified|focus_timer|cards_complete|pair_checked|late_pair|gap_advanced|frame_queued|entry_focus_wait|relay_candidates|relay_joined|mid_sync|overlap_first|overlap_pair|stop_wait|stop_wait_end|permit_loaded|cards_first|hot_check|hot_confirmed|inspect_start|peer_verified|prepare_start|prepared|" +
        "consume_start|consumed|ready_received|begin_sent|guard_ready|probe_entry|key_wait|key_ready|candidate_done|mid_done|late_done|relay_verified|sample_mid|sample_late|sample_end|frame|commit|live_pair|live_peer|move|restored|service_wait|service_ready|cards_stable|launch|resumed|" +
        "begin|guest|focused|candidate|stable|action|positive|check_one|check_two|final_check|verified|bound|stop|" +
        "action_call|timer_failed|action_stalled|queue_stalled|sample_stalled|check_due|check_stop|action_false|action_return|" +
@@ -464,19 +468,10 @@ stubs = {
 "android.content.pm.PackageManager": "class PackageManager {}",
 "android.content.Context": """class Context {
  public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();}
- public static boolean homeAllowed;
  public static int homeRequests;
- public static Runnable homeFailure;
  public void startActivity(Intent intent){
-  assert Intent.ACTION_MAIN.equals(intent.action) && Intent.CATEGORY_HOME.equals(intent.category);
-  assert intent.flags==Intent.FLAG_ACTIVITY_NEW_TASK;
-  assert intent.key==null && intent.uri==null && intent.pkg==null && intent.cmp==null;
-  assert intent.extras.isEmpty() && intent.selector==null && intent.type==null;
   homeRequests++;
-  if(!homeAllowed){
-   if(homeFailure!=null)homeFailure.run();
-   throw new SecurityException("HOME unavailable");
-  }
+  throw new AssertionError("No launcher Intent on Space Back");
  }
  public static final int BIND_AUTO_CREATE=1, BIND_IMPORTANT=64;
  public static int connects,closes;
@@ -908,8 +903,13 @@ stubs = {
 "android.app.Activity": """class Activity extends android.content.Context {
  public final android.window.OnBackInvokedDispatcher backs=new android.window.OnBackInvokedDispatcher();
  public android.window.OnBackInvokedDispatcher getOnBackInvokedDispatcher(){return backs;}
- public int parked,nativeBack;public boolean canPark=true;
- public boolean moveTaskToBack(boolean nonroot){assert !nonroot;if(canPark)parked++;return canPark;}
+ public int parked,nativeBack,parkAttempts;public boolean canPark=true,throwOnPark;
+ public boolean moveTaskToBack(boolean nonroot){
+  assert !nonroot;parkAttempts++;
+  if(throwOnPark)throw new SecurityException("private");
+  if(canPark)parked++;
+  return canPark;
+ }
  public void onBackPressed(){nativeBack++;}
  public android.view.Window window=new android.view.Window();
  public static java.util.List<android.content.Intent> launched=new java.util.ArrayList<>();
@@ -1834,7 +1834,7 @@ class Rewrite {
             subprocess.run(["java","-ea","-Dtest.popup="+str(popup).lower(),"-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
         if os.environ.get("HOME_ONLY"):
-            for suffix in ("System","Edge","Denied","DeniedChanged","IME","Child","Wrong","Cancel",
+            for suffix in ("System","Edge","Denied","Throw","DeniedChanged","EdgeThrow","IME","Child","Wrong","Cancel",
                            "Warm","Swap","Detach","Root","TwoSwaps","Token","Pause","Other","Late","Stale","Repeat"):
                 mode="singleHome"+suffix
                 dest=t/mode;dest.mkdir()

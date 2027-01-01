@@ -817,14 +817,13 @@ public final class SourceChecks {
                     assert v.overlay.cover==null && v.layout==null && g.backs.pending!=null;
                     var originalBack=g.backs.pending;
                     if (mode.startsWith("extraDoorHome")) {
-                        android.content.Context.homeAllowed=true;
                         boolean changed=mode.endsWith("Other");
                         if (changed) tabs(g,0,5);
                         originalBack.onBackInvoked();
                         originalBack.onBackInvoked();
                         assert i!=0 && nodes[i].clicks==1;
-                        assert android.content.Context.homeRequests==(changed?0:1);
-                        assert g.parked==0 && g.nativeBack==(changed?1:0);
+                        assert android.content.Context.homeRequests==0;
+                        assert g.parked==(changed?0:1) && g.nativeBack==(changed?1:0);
                         assert card.removals==0 && Activity.launched.size()==1;
                         System.out.println("PASS independent five-Space root "+mode);return;
                     }
@@ -842,8 +841,6 @@ public final class SourceChecks {
                         System.out.println("PASS five tabs after system Back "+mode);return;
                     }
                     if(mode.contains("DoorTrace")){
-                        boolean direct=mode.equals("extraDoorTraceParkDirectPassiveRepeat");
-                        if(direct)android.content.Context.homeAllowed=true;
                         android.os.Handler.advance(9000);
                         if(mode.contains("Park")) originalBack.onBackInvoked();
                         if(mode.contains("Touch")){
@@ -866,11 +863,11 @@ public final class SourceChecks {
                                 assert g.backs.pending!=null:iteration;
                                 var back=g.backs.pending;
                                 back.onBackInvoked();
-                                int parked=direct?0:2+iteration;
+                                int parked=2+iteration;
                                 assert g.parked==parked && g.backs.pending==null;
                                 originalBack.onBackInvoked();
                                 assert g.parked==parked && g.nativeBack==0;
-                                if(direct)assert android.content.Context.homeRequests==2+iteration;
+                                assert android.content.Context.homeRequests==0;
                                 DualWatch.paused(g);DualWatch.event(g,3);
                             }
                             assert android.view.accessibility.AccessibilityNodeInfo.total==taps;
@@ -971,10 +968,12 @@ public final class SourceChecks {
                         assert g.parked==0;
                     }else if(mode.endsWith("Drift") || mode.endsWith("Refused") || mode.endsWith("Window")){
                         if(mode.endsWith("Drift"))tabs(g,0,5);
-                        if(mode.endsWith("Refused"))g.canPark=false;
+                        boolean refused=mode.endsWith("Refused");
+                        g.canPark=!refused;
                         if(mode.endsWith("Window"))v.token=new android.os.Binder();
                         originalBack.onBackInvoked();
-                        assert g.parked==0 && g.nativeBack==1 && g.backs.pending==null;
+                        assert g.parked==0 && g.nativeBack==(refused?0:1);
+                        assert g.backs.pending==(refused?originalBack:null);
                     }else{
                         if(mode.endsWith("Warm"))android.os.Handler.advance(9000);
                         g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
@@ -2199,8 +2198,9 @@ public final class SourceChecks {
         android.os.Handler.advance(12000);
         assert extra.idle() && records.load(host,7,p.target.action)!=null:android.util.Log.events;
         if(mode.startsWith("singleHome")){
-            // "parked" counts actual moveTaskToBack calls, separate from HOME.
-            android.content.Context.homeAllowed=!mode.contains("Denied");
+            boolean denied=mode.contains("Denied")||mode.endsWith("Throw");
+            g.throwOnPark=mode.endsWith("Throw");
+            g.canPark=!denied;
             int clicks=android.view.accessibility.AccessibilityNodeInfo.total;
             var first=g.backs.pending;
             assert first!=null;
@@ -2208,7 +2208,6 @@ public final class SourceChecks {
             if(mode.endsWith("IME"))android.view.WindowInsets.ime=true;
             if(mode.endsWith("Child"))g.root=false;
             if(mode.endsWith("Wrong"))TabChecks.tree(v,MarkChecks.page(),MarkChecks.item(tags[1],true));
-            if(mode.endsWith("DeniedChanged"))android.content.Context.homeFailure=()->v.token=new android.os.Binder();
             if(mode.endsWith("Cancel")){
                 var gesture=(android.window.OnBackAnimationCallback)first;
                 gesture.onBackStarted(null);gesture.onBackCancelled();
@@ -2216,7 +2215,7 @@ public final class SourceChecks {
                 assert g.backs.pending==first;
                 System.out.println("PASS cancelled Back remains local");return;
             }
-            if(mode.endsWith("Edge")){
+            if(mode.contains("HomeEdge")){
                 android.view.WindowInsets.strip=28;
                 var cb=g.window.callback;
                 cb.dispatchTouchEvent(new android.view.MotionEvent(0));
@@ -2225,15 +2224,26 @@ public final class SourceChecks {
                 assert cb.dispatchTouchEvent(up);
                 assert android.view.MotionEvent.cancelled==1;
             } else first.onBackInvoked();
-            first.onBackInvoked();
             boolean invalidRoot=mode.endsWith("IME")||mode.endsWith("Child")||mode.endsWith("Wrong");
-            boolean changed=mode.endsWith("DeniedChanged");
-            assert android.content.Context.homeRequests==(invalidRoot?0:1):mode;
-            assert g.parked==(mode.endsWith("Denied")?1:0) && g.nativeBack==(invalidRoot||changed?1:0):mode;
+            assert android.content.Context.homeRequests==0 && g.parkAttempts==(invalidRoot?0:1):mode;
+            assert g.parked==(invalidRoot||denied?0:1) && g.nativeBack==(invalidRoot?1:0):mode;
             String initial=extra.reportForHelp();
-            if(mode.contains("Denied"))assert initial.contains("back_home_failed"):initial;
-            if(!invalidRoot && !mode.contains("Denied")) {
-                assert initial.contains("back_home_requested") && !initial.contains("back_parked"):initial;
+            if(denied){
+                assert initial.contains("back_refused") && !initial.contains("back_parked"):initial;
+                assert initial.contains("back_park_error")==g.throwOnPark && !initial.contains("private"):initial;
+                android.os.Handler.advance(500);
+                assert g.backs.pending==first && g.parkAttempts==1 && g.nativeBack==0;
+                boolean changed=mode.endsWith("DeniedChanged");
+                if(changed)TabChecks.tree(v,MarkChecks.page(),MarkChecks.item(tags[1],true));
+                g.canPark=true;g.throwOnPark=false;
+                first.onBackInvoked();
+                assert g.parked==(changed?0:1) && g.nativeBack==(changed?1:0) && g.backs.pending==null;
+            }else{
+                first.onBackInvoked();
+                assert g.parkAttempts==(invalidRoot?0:1) && g.nativeBack==(invalidRoot?1:0);
+            }
+            if(!invalidRoot && !denied) {
+                assert initial.contains("back_parked") && !initial.contains("back_home_requested"):initial;
                 if(!mode.endsWith("System")&&!mode.endsWith("Edge")){
                     DualWatch.paused(g);DualWatch.event(g,3);
                     android.os.Handler.advance(3800);
@@ -2259,7 +2269,7 @@ public final class SourceChecks {
                     boolean expected=mode.endsWith("Warm")||mode.endsWith("Swap")||mode.endsWith("Root")||
                         mode.endsWith("Detach")||mode.endsWith("Stale")||mode.endsWith("Repeat");
                     assert (g.backs.pending!=null)==expected:mode+" "+extra.reportForHelp();
-                    assert android.content.Context.homeRequests==1;
+                    assert android.content.Context.homeRequests==0 && g.parked==1;
                     first.onBackInvoked();
                     if(expected){
                         if(!mode.endsWith("Warm"))assert g.window.getCallback()==cb;
@@ -2267,15 +2277,15 @@ public final class SourceChecks {
                         var next=g.backs.pending;
                         if(mode.endsWith("Stale"))DualWatch.paused(g);
                         next.onBackInvoked();next.onBackInvoked();
-                        assert android.content.Context.homeRequests==(mode.endsWith("Stale")?1:2);
-                    }
-                    assert g.parked==0 && g.nativeBack==0;
+                        assert g.parked==(mode.endsWith("Stale")?1:2);
+                    }else assert g.parked==1;
+                    assert android.content.Context.homeRequests==0 && g.nativeBack==0;
                 }
             }
             assert android.view.accessibility.AccessibilityNodeInfo.total==clicks;
             assert card.removals==0 && Activity.launched.size()==1 && !g.finished;
             assert records.load(host,7,p.target.action)!=null;
-            System.out.println("PASS verified desktop return "+mode);return;
+            System.out.println("PASS root Back without launcher intent "+mode);return;
         }
         if(mode.startsWith("singleSavedBack")){
             var binding=records.load(host,7,p.target.action);
@@ -2692,7 +2702,7 @@ public final class SourceChecks {
                 else if(!mode.endsWith("Stable"))TabChecks.tree(v);
                 back.onBackInvoked();
                 if(mode.endsWith("Stable"))assert g.parked==2 && g.nativeBack==0;
-                else if(mode.endsWith("Changed") || mode.endsWith("Idle") || mode.endsWith("Refused"))
+                else if(mode.endsWith("Changed") || mode.endsWith("Idle"))
                     assert g.parked==1 && g.nativeBack==1;
                 else assert g.parked==1 && g.nativeBack==0;
                 android.os.Handler.advance(16);
@@ -2712,7 +2722,7 @@ public final class SourceChecks {
                 android.os.Handler.advance(500);
                 assert extra.reportForHelp().contains("target_seen_before_input"):extra.reportForHelp();
                 boolean park=mode.endsWith("Stable") || mode.endsWith("Gap") || mode.endsWith("MissingPage");
-                boolean delegate=mode.endsWith("Changed") || mode.endsWith("Idle") || mode.endsWith("Refused") ||
+                boolean delegate=mode.endsWith("Changed") || mode.endsWith("Idle") ||
                         mode.endsWith("StillMissing") || mode.endsWith("Drift");
                 assert g.parked==(park?2:1) && g.nativeBack==(delegate?1:0):mode;
                 assert card.removals==0 && Activity.launched.size()==1 && current.clicks==0;
@@ -2806,7 +2816,7 @@ public final class SourceChecks {
             cb.dispatchTouchEvent(up);
             boolean fallback=!(outside||ime||changed||cancel||slow||reverse||edgeRefused);
             assert g.parked==(fallback?1:0) && g.nativeBack==0;
-            assert android.view.MotionEvent.cancelled==(fallback?1:0);
+            assert android.view.MotionEvent.cancelled==((fallback||edgeRefused)?1:0);
             if(cancel||slow)assert g.backs.pending==back;
             back.onBackInvoked();back.onBackInvoked();
             assert g.parked==((fallback||cancel||slow)?1:0) && g.nativeBack==0;

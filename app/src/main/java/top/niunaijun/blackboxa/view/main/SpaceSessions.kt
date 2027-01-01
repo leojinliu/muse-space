@@ -391,7 +391,7 @@ internal object SpaceSessions {
             val code = m.data.getString("spaceEvent") ?: return
             if (!ShortcutHistory.guestEvent(code)) return
             detail(code)
-            if (code in listOf("back_home_requested","back_parked","back_changed","back_refused","back_yield_direction",
+            if (code in listOf("back_parked","back_changed","back_refused","back_yield_direction",
                     "back_edge_kept")) lastBack = SystemClock.elapsedRealtime()
         }
 
@@ -1159,7 +1159,7 @@ private object ShortcutHistory {
         "back_edge_unclaimed", "back_edge_kept", "back_edge_cancel", "back_tap_mismatch",
         "back_drop_focus", "back_drop_yield", "back_drop_cover", "back_drop_lifecycle",
         "back_drop_idle", "back_drop_row", "back_drop_install", "back_drop_replaced",
-        "back_home_requested", "back_home_failed", "resume_owner_invalid", "resume_window_changed",
+        "back_park_error", "resume_owner_invalid", "resume_window_changed",
         "resume_detached", "resume_callback_changed", "resume_not_root", "resume_wait_window",
         "resume_wait_callback", "resume_wait_root", "resume_back_recovered",
         "resume_same_space", "resume_loading", "resume_mismatch",

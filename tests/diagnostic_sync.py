@@ -78,6 +78,7 @@ fixtures = {
  public JobScheduler scheduler=new JobScheduler();
  public ContentResolver getContentResolver(){return resolver;}
  public String getPackageName(){return "host";}
+ public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();}
  public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter){if(unavailable) throw new SecurityException(\"SECRET\"); return new Intent();}
  public File getNoBackupFilesDir(){return new File(".");}
  public boolean unavailable;
@@ -94,7 +95,22 @@ fixtures = {
 "android.content.BroadcastReceiver":"public abstract class BroadcastReceiver {}",
 "android.content.IntentFilter":"public class IntentFilter {public IntentFilter(String action){}}",
 "android.os.BatteryManager":"public class BatteryManager {public static final String EXTRA_LEVEL=\"level\", EXTRA_SCALE=\"scale\", EXTRA_STATUS=\"status\"; public static final int BATTERY_STATUS_CHARGING=2, BATTERY_STATUS_FULL=5, BATTERY_STATUS_DISCHARGING=3, BATTERY_STATUS_NOT_CHARGING=4;}",
-"android.app.ActivityManager":"public class ActivityManager {public boolean isBackgroundRestricted(){return true;}}",
+"android.content.pm.PackageInfo":"public class PackageInfo {public long lastUpdateTime=10000;}",
+"android.content.pm.PackageManager":"""public class PackageManager {
+ public PackageInfo getPackageInfo(String name,int flags){assert name.equals("host");return new PackageInfo();}
+}""",
+"android.app.ApplicationExitInfo":"""public record ApplicationExitInfo(String getProcessName,long getTimestamp,int getReason,int getStatus) {
+ public String getDescription(){throw new AssertionError("description read");}
+ public InputStream getTraceInputStream(){throw new AssertionError("trace read");}
+}""",
+"android.app.ActivityManager":"""public class ActivityManager {
+ public boolean isBackgroundRestricted(){return true;}
+ public static List<ApplicationExitInfo> rows=new ArrayList<>();
+ public List<ApplicationExitInfo> getHistoricalProcessExitReasons(String pkg,int pid,int n){
+  assert pkg.equals("host") && pid==0 && n==64;
+  return rows;
+ }
+}""",
 "android.os.PowerManager":"public class PowerManager {public boolean isDeviceIdleMode(){return false;} public boolean isPowerSaveMode(){return true;} public boolean isInteractive(){return true;} public boolean isIgnoringBatteryOptimizations(String p){return false;}}",
 "android.net.ConnectivityManager":"public class ConnectivityManager {public static int state=3; public int getRestrictBackgroundStatus(){return state;}}",
 "android.app.job.JobService":"public class JobService extends Context {}",
@@ -167,8 +183,36 @@ host+"TestSync":"""public class TestSync {
    assert first.contains("UTC · setup") && first.contains("Previous file write unknown"):first;
    assert first.contains("task_missing") && first.contains("resume_bound") && first.contains("System on") && first.contains("Daemon setting off") && !first.contains("SECRET"):first;
    assert first.contains("Host at export · background restricted on · device idle off · power save mode on · interactive on · battery 50% · charging on · battery optimization exempt off · data saver restricted"):first;
+   assert first.contains("No matching exit records"):first;
+   var exits=android.app.ActivityManager.rows;
+   exits.add(new android.app.ApplicationExitInfo("host",10000,4,0));
+   exits.add(new android.app.ApplicationExitInfo("host",10001,4,0));
+   exits.add(new android.app.ApplicationExitInfo("host:black",10002,6,0));
+   exits.add(new android.app.ApplicationExitInfo("host:p13",10003,5,0));
+   exits.add(new android.app.ApplicationExitInfo("host:p1",10004,6,0));
+   exits.add(new android.app.ApplicationExitInfo("host:p1",10005,4,0));
+   exits.add(new android.app.ApplicationExitInfo("host:p1",10006,2,11));
+   exits.add(new android.app.ApplicationExitInfo("host:p1",10007,3,0));
+   exits.add(new android.app.ApplicationExitInfo("host:p1",10008,999,0));
+   exits.add(new android.app.ApplicationExitInfo("host:p1SECRET",10009,6,0));
+   exits.add(new android.app.ApplicationExitInfo("SECRET",10010,6,0));
+   exits.add(new android.app.ApplicationExitInfo("host",Long.MAX_VALUE,6,0));
+   String history=sync.report(ctx);
+   assert history.contains("10.001Z  host exit_crash") && history.contains("host_service exit_anr"):history;
+   assert history.contains("guest_slot exit_native") && history.contains("guest_slot exit_anr") &&
+          history.contains("guest_slot exit_crash") && history.contains("guest_slot exit_signal_segv") &&
+          history.contains("guest_slot exit_memory") && history.contains("guest_slot exit_other"):history;
+   assert !history.contains("10Z  host") && !history.contains("10.009Z") && !history.contains("10.010Z") &&
+          !history.contains("host exit_anr") && !history.contains("SECRET") && !history.contains("host:p"):history;
+   for(int i=0;i<50;i++)exits.add(new android.app.ApplicationExitInfo("host:p0",12000+i,1,0));
+   String burst=sync.report(ctx);
+   assert burst.contains("exit list shortened") && burst.contains("guest_slot exit_native") &&
+          burst.contains("host exit_crash") && burst.contains("12.049Z  guest_slot exit_self"):burst;
+   assert burst.lines().filter(line->line.contains("  guest_slot exit_")).count()==14:burst;
+   System.out.println("PASS bounded OS exit reasons, host, service, guest slots, update cutoff, privacy and burst retention");
    ctx.unavailable=true;
    String missing=sync.report(ctx);
+   assert missing.contains("Exit history unavailable"):missing;
    assert missing.contains("background restricted unknown · device idle unknown · power save mode unknown · interactive unknown · battery unknown · charging unknown · battery optimization exempt unknown · data saver unknown")&&!missing.contains("SECRET");
    ctx.unavailable=false;
    android.net.ConnectivityManager.state=2;assert sync.report(ctx).contains("data saver exempt");
@@ -293,6 +337,7 @@ host+"TestSync":"""public class TestSync {
    int beforeReset=cr.writes;
    sync.clearHistory(ctx);
    String cleared=sync.report(ctx);
+   assert cleared.contains("No matching exit records") && !cleared.contains("guest_slot exit_native");
    assert cleared.contains("Events since ") && cleared.contains("reset_ok") &&
        !cleared.contains("old_") && !cleared.contains("Last app request") && cr.writes==beforeReset:cleared;
    try { Thread.sleep(12); } catch (InterruptedException e) { throw new AssertionError(e); }

@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.9.8-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.9.9-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='588' versionName='1.9.8'" in info
+assert "package: name='com.local.musespace' versionCode='589' versionName='1.9.9'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -96,7 +96,7 @@ assert b"guest_lifecycle" in dex
 print('PASS presence A/B markers in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','588'),('VERSION_NAME','"1.9.8"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','589'),('VERSION_NAME','"1.9.9"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -329,8 +329,12 @@ for marker in (b"F profile", b"older shortcut rows omitted", b"spaceEvent", b"sp
     assert marker in dex, marker
 print("PASS 1.9.5 Space diagnostic markers survived release shrinking")
 
-for marker in (b"back_home_requested", b"back_home_failed", b"android.intent.category.HOME",
+entrance=Path("Bcore/src/main/java/top/niunaijun/blackbox/SpaceEntrance.java").read_text()
+assert "startActivity(" not in entrance and "CATEGORY_HOME" not in entrance
+assert entrance.count("activity.moveTaskToBack(false)")==1
+for marker in (b"back_park_error", b"guest_slot", b"host_service", b"getHistoricalProcessExitReasons",
+               b"exit_crash", b"exit_native", b"exit_anr", b"Exit history unavailable",
                b"resume_back_recovered", b"resume_wait_callback", b"resume_wait_window",
                b"resume_wait_root", b"resume_window_changed", b"resume_owner_invalid"):
     assert marker in dex, marker
-print("PASS 1.9.8 desktop return and bounded passive recovery markers")
+print("PASS 1.9.9 task parking, exit history and bounded passive recovery markers")

@@ -470,7 +470,7 @@ public final class DualWatch {
                         if (!recheck || !entrance.suspendTap()) disarm(Client.back_drop_yield);
                     } else if (scroll.completedEdge()) {
                         // End all selection work before rechecking the root.
-                        // If parking fails the original UP belongs to Muse.
+                        // Send UP to Muse only if the verified root did not claim it.
                         interrupt();
                         if (entrance.unclaimedEdge()) {
                             android.view.MotionEvent cancel = android.view.MotionEvent.obtain(e);
@@ -1738,7 +1738,7 @@ public final class DualWatch {
         } catch (Exception | LinkageError ignored) { }
         if (proof == null) return;
         switch (code) {
-            case "back_changed": case "back_refused": case "back_parked": case "back_home_requested":
+            case "back_changed": case "back_refused": case "back_parked":
             case "back_yield_direction": case "back_edge_kept": case "resume_mismatch":
             case "back_tap_mismatch":
                 long now = android.os.SystemClock.elapsedRealtime();

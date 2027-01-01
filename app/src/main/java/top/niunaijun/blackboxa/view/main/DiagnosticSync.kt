@@ -1,5 +1,6 @@
 package top.niunaijun.blackboxa.view.main
 
+import android.app.ApplicationExitInfo
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -179,6 +180,54 @@ internal object DiagnosticSync {
         }.joinToString("\n").trimEnd()
     }
 
+    // Host-only, on the existing export worker. A guest slot can be reused
+    // by Muse or Play services. Never infer an F/S/P label from its number.
+    // No PID, process name, description, trace, payload or raw status.
+    @Suppress("DEPRECATION")
+    private fun processExits(ctx: Context, since: Long): String = runCatching {
+        val pkg = ctx.packageName
+        val updated = ctx.packageManager.getPackageInfo(pkg, 0).lastUpdateTime
+        val now = System.currentTimeMillis()
+        require(updated in 1L..now)
+        val am = requireNotNull(ctx.getSystemService(android.app.ActivityManager::class.java))
+        val guest = Regex(Regex.escape(pkg) + ":p[0-9]+")
+        val rows = am.getHistoricalProcessExitReasons(pkg, 0, 64).mapNotNull { row ->
+            val at = row.timestamp
+            if (at <= maxOf(updated, since) || at > now) return@mapNotNull null
+            val role = when (val name = row.processName ?: return@mapNotNull null) {
+                pkg -> "host"
+                "$pkg:black" -> "host_service"
+                else -> if (guest.matches(name)) "guest_slot" else return@mapNotNull null
+            }
+            val reason = when (row.reason) {
+                ApplicationExitInfo.REASON_CRASH -> "exit_crash"
+                ApplicationExitInfo.REASON_CRASH_NATIVE -> "exit_native"
+                ApplicationExitInfo.REASON_ANR -> "exit_anr"
+                ApplicationExitInfo.REASON_LOW_MEMORY -> "exit_memory"
+                ApplicationExitInfo.REASON_SIGNALED -> when (row.status) {
+                    6 -> "exit_signal_abort"
+                    9 -> "exit_signal_kill"
+                    11 -> "exit_signal_segv"
+                    else -> "exit_signal"
+                }
+                ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED -> "exit_user"
+                ApplicationExitInfo.REASON_EXIT_SELF -> "exit_self"
+                ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "exit_dependency"
+                ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "exit_init"
+                ApplicationExitInfo.REASON_FREEZER -> "exit_freezer"
+                ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "exit_resource"
+                ApplicationExitInfo.REASON_UNKNOWN -> "exit_unknown"
+                else -> "exit_other"
+            }
+            val important = role != "guest_slot" || reason in listOf("exit_crash", "exit_native", "exit_anr")
+            Triple(at, important, "${stamp(at)}  $role $reason")
+        }.sortedByDescending { it.first }
+        // Reserve room for failures even after a burst of routine slot exits.
+        val latest = rows.sortedByDescending { it.second }.take(16).sortedByDescending { it.first }
+        if (latest.isEmpty()) "No matching exit records"
+        else latest.joinToString("\n") { it.third } + if (rows.size > latest.size) "\n[exit list shortened]" else ""
+    }.getOrDefault("Exit history unavailable")
+
     fun report(ctx: Context): String = synchronized(lock) { report(ctx,"preview") }
     private fun report(ctx: Context, reason: String): String {
         fun flag(check: () -> Boolean) = runCatching { if (check()) "on" else "off" }.getOrDefault("unknown")
@@ -234,6 +283,8 @@ internal object DiagnosticSync {
             reset + "Destination ${destination(target(ctx))}\n" +
             "Previous file write ${stamp(marker(ctx).lastModified())}\n" +
             "Previous local check ${if (verified(ctx).exists()) "matched" else "unverified"} · cloud delivery unknown\n$problem\n" +
+            "Android exit history · since update/reset · bounded · guest_slot may include GMS\n" +
+            processExits(ctx, time) + "\n\n" +
             "Shortcuts · newest first · F profile · S icon · T attempt · reset per process\n" +
             "Labels follow first use, not desktop order. Idle row and visible Home are hints only.\n" +
             recentShortcuts(shortcuts) + "\n\n" +

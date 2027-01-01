@@ -1,7 +1,6 @@
 package top.niunaijun.blackbox;
 
 import android.app.Activity;
-import android.content.Intent;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
 import android.graphics.Canvas;
@@ -365,27 +364,6 @@ final class SpaceEntrance {
         return false;
     }
 
-    // Both callers are restricted to a bound ms-space document. Put the
-    // system launcher in front, rather than uncovering the next task (which
-    // can itself be Muse). No guest Intent, extras, task clearing or finish.
-    private Client returnHome(TabProbe.Landing proof) throws Exception {
-        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            BlackBoxCore.getContext().startActivity(home);
-            return Client.back_home_requested;
-        } catch (RuntimeException | LinkageError unavailable) {
-            observe("back_home_failed", null);
-            NotificationChecks.client(Client.back_home_failed);
-        }
-        // A rejected request can take time. Recheck the same proof before
-        // falling back to the old task operation. Never launch HOME later.
-        if (!armed() || landing != proof || !current.getAsBoolean() || !keyboardHidden() ||
-                proof.inspect(activity,decor,current,false) != TabProbe.Landing.Result.SAME ||
-                !armed() || landing != proof || !current.getAsBoolean()) return Client.back_changed;
-        return activity.moveTaskToBack(false) ? Client.back_parked : Client.back_refused;
-    }
-
     @SuppressWarnings("deprecation")
     private boolean park(boolean systemBack, boolean retrying) {
         if (!armed()) return false;
@@ -401,14 +379,23 @@ final class SpaceEntrance {
                     if (state == TabProbe.Landing.Result.LOADING && observesInput && systemBack &&
                             !retrying && recheckBack(proof)) return false;
                     if (state == TabProbe.Landing.Result.SAME) {
-                        outcome = returnHome(proof);
-                        parked = outcome == Client.back_home_requested || outcome == Client.back_parked;
+                        // A verified root owns this gesture even if Android refuses
+                        // to park. Do not pop Muse's history or send a second Back.
+                        try {
+                            parked = activity.moveTaskToBack(false);
+                        } catch (RuntimeException | LinkageError denied) {
+                            observe("back_park_error", null);
+                        }
+                        outcome = parked ? Client.back_parked : Client.back_refused;
                     }
                 }
             }
         } catch (Exception | LinkageError ignored) { /* Let Muse handle this Back below. */ }
         mark(outcome.name());
         NotificationChecks.client(outcome);
+        // Return value means consumed for edge UP. Keep the existing guard
+        // on refusal; no automatic retry, and each new gesture rechecks proof.
+        if (outcome == Client.back_refused) return true;
         close(Client.back_drop_completed);
         leave.accept(parked ? proof : null);
         if (!parked && systemBack && !activity.isDestroyed() && !activity.isFinishing()) activity.onBackPressed();
