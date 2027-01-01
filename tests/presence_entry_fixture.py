@@ -1580,15 +1580,18 @@ def prepare(source, work):
         run {
             // Reproduce the device's upstream edge in the SAME DEX as the
             // origin definition, so a working upstream lane cannot mask a miss.
-            for (spelling in listOf("LX/5uf;", "LX.5uf;", "X/5uf", "X.5uf"))
+            for (spelling in listOf("LX/5uf;", "LX.5uf;", "X/5uf", "X.5uf",
+                    "LX/5uF;", "LX/5Uf;", "Lx/5uf;", "Lx.5UF;"))
                 check(PushOriginScan.matchesOwner(spelling)) { spelling }
-            for (spelling in listOf("LX/5uF;", "LX/5Uf;", "Lx/5uf;", "[LX/5uf;",
+            for (spelling in listOf("[LX/5uf;", "[LX/5uF;",
                     "LX/5ufExtra;", "LY/5uf;", "5uf", "LX/5uf", "X/5uf;"))
                 check(!PushOriginScan.matchesOwner(spelling)) { spelling }
             for ((file, expected, normalized, caseOnly) in listOf(
-                    listOf("origin-owner-exact.dex", "LX/5uf;", "0", "1"),
-                    listOf("origin-owner-normalized.dex", "LX.5uf;", "1", "1"),
-                    listOf("origin-owner-case.dex", "", "0", "2"))) {
+                    listOf("origin-owner-exact.dex", "LX/5uf;", "0", "0"),
+                    listOf("origin-owner-normalized.dex", "LX.5uf;", "1", "0"),
+                    listOf("origin-owner-case.dex", "LX/5Uf;", "0", "1"),
+                    listOf("origin-owner-package-case.dex", "Lx/5UF;", "0", "1"),
+                    listOf("origin-owner-normalized-case.dex", "Lx.5UF;", "1", "1"))) {
                 val ownerScan = CallerXrefScan(leaseStringTargets, legacyProbes = true)
                 val bytes = File(File(args[0]).parentFile, file).readBytes()
                 val meta = DexSourceMetadata()
@@ -1600,32 +1603,45 @@ def prepare(source, work):
                 check(upstream.contains("push_upstream_caller caller="))
                 val report = ownerScan.pushOrigin.report(false, true)
                 check(report.contains("normalized_type_refs=$normalized case_only_type_refs=$caseOnly")) { report }
-                if (expected.isEmpty()) {
-                    check(report.contains("found=0") && report.contains("observed=0"))
-                    check(report.contains("type_refs=0 normalized_type_refs=0"))
-                    check(report.contains("method_refs=0 class_defs=0 case_sensitive=1"))
-                } else {
-                    check(report.contains("observed=1 fields=1 constructors=1 methods=1"))
-                    check(report.contains("type_refs=1 normalized_type_refs=$normalized"))
-                    check(report.contains("method_refs=2 class_defs=1 case_sensitive=1"))
-                    check(report.contains("push_origin_field $expected.A00:"))
-                    check(report.contains("push_origin_signature $expected.<init>()V"))
-                    check(report.contains("push_origin_signature $expected.A07("))
-                    check(report.contains("push_origin_invoke caller=$expected.A07("))
-                    check(report.contains("push_origin_caller caller=LX/OriginCaller;.create()V"))
-                    check(report.contains("category=notification"))
-                    check(report.contains("category=credential"))
-                    check(!report.contains("PRIVATE"))
-                    check(!report.contains("wrongCase()"))
-                }
+                check(report.contains("observed=1 fields=1 constructors=1 methods=1"))
+                check(report.contains("type_refs=1 normalized_type_refs=$normalized"))
+                check(report.contains("method_refs=2 class_defs=1 case_sensitive=0"))
+                check(report.contains("requested_descriptor=LX/5uf; resolved_descriptor=$expected candidates=1"))
+                check(report.contains("push_origin_field $expected.A00:"))
+                check(report.contains("push_origin_signature $expected.<init>()V"))
+                check(report.contains("push_origin_signature $expected.A07("))
+                check(report.contains("push_origin_invoke caller=$expected.A07("))
+                check(report.contains("push_origin_caller caller=LX/OriginCaller;.create()V"))
+                check(report.contains("category=notification"))
+                check(report.contains("category=credential"))
+                for (bad in listOf("PRIVATE", "wrongPackage", "wrongSuffix")) check(!report.contains(bad))
             }
-            println("PASS 1.9.8 shared origin type-ID matching, descriptor forms, case-sensitive near misses and real upstream caller edge")
+            // Multiple matching descriptors are reported separately and keep their
+            // own fields/methods/caller targets, independent of discovery order.
+            val variants = CallerXrefScan(leaseStringTargets)
+            for (file in listOf("origin-owner-case.dex", "origin-owner-exact.dex")) {
+                val meta = DexSourceMetadata()
+                val result = parseDexBytes(File(File(args[0]).parentFile, file).readBytes(),
+                    LinkedHashMap(), System.currentTimeMillis() + 5000, LinkedHashSet(), LongArray(3),
+                    ArrayList(), LinkedHashMap(), variants, meta)
+                check(!result.second && meta.skippedEntries == 0L)
+            }
+            val variantsReport = variants.pushOrigin.report(false, true)
+            check(variantsReport.contains("resolved_descriptor=LX/5Uf;,LX/5uf; candidates=2"))
+            check(variantsReport.contains("fields=2 constructors=2 methods=2"))
+            check(variantsReport.contains("type_refs=2 normalized_type_refs=0 case_only_type_refs=1 method_refs=4 class_defs=2"))
+            for (owner in listOf("LX/5Uf;", "LX/5uf;")) {
+                check(variantsReport.contains("push_origin_field $owner.A00:"))
+                check(variantsReport.contains("push_origin_signature $owner.<init>()V"))
+                check(variantsReport.contains("target=$owner.<init>()V"))
+            }
+            println("PASS 1.9.10 case-insensitive origin resolution, actual descriptors, case/separator counts, distinct identities and real upstream caller edge")
         }
 
         run {
             val originScan = CallerXrefScan(leaseStringTargets)
             val originXrefs = ArrayList<XrefCandidate>()
-            val originOwner = PushOriginScan.owner
+            val originOwner = "LX/5uF;" // Actual type spelling differs from the requested owner.
             for ((index, file) in listOf("push-origin-callers.dex", "push-origin.dex").withIndex()) {
                 val bytes = File(File(args[0]).parentFile, file).readBytes()
                 val meta = DexSourceMetadata()
@@ -1634,9 +1650,10 @@ def prepare(source, work):
                 check(!result.second && meta.skippedEntries == 0L)
                 if (index == 0) {
                     val partial = originScan.pushOrigin.report(false, false)
-                    check(partial.contains("owner=$originOwner observed=0"))
+                    check(partial.contains("owner=${PushOriginScan.owner} observed=0"))
+                    check(partial.contains("resolved_descriptor=$originOwner candidates=1"))
                     check(partial.contains("push_origin_caller caller=LX/PushCaller;"))
-                    check(partial.contains("type_refs=1 normalized_type_refs=0 case_only_type_refs=0 method_refs=7 class_defs=0"))
+                    check(partial.contains("type_refs=1 normalized_type_refs=0 case_only_type_refs=1 method_refs=7 class_defs=0"))
                 }
             }
             check(originXrefs.isEmpty())
@@ -1644,7 +1661,18 @@ def prepare(source, work):
             check(originReport.startsWith("method_dump push_origin_v1 found="))
             check(originReport.contains("read_only=1 values=0 content=0 guest_invocation=0"))
             check(originReport.contains("scan_complete=1 deadline_hit=0"))
-            check(originReport.contains("owner=$originOwner observed=1 fields=3 constructors=2 methods=5"))
+            check(originReport.contains("owner=${PushOriginScan.owner} observed=1 fields=3 constructors=2 methods=5"))
+            check(originReport.contains("resolved_descriptor=$originOwner candidates=1"))
+            // Resolve per DEX even when the defining DEX precedes reverse callers.
+            val reverseScan = CallerXrefScan(leaseStringTargets)
+            for (file in listOf("push-origin.dex", "push-origin-callers.dex")) {
+                val meta = DexSourceMetadata()
+                val result = parseDexBytes(File(File(args[0]).parentFile, file).readBytes(),
+                    LinkedHashMap(), System.currentTimeMillis() + 5000, LinkedHashSet(), LongArray(3),
+                    ArrayList(), LinkedHashMap(), reverseScan, meta)
+                check(!result.second && meta.skippedEntries == 0L)
+            }
+            check(reverseScan.pushOrigin.report(false, true) == originReport)
             for ((field, type, access, static) in listOf(listOf("A00", "Ljava/lang/Object;", "9", "1"),
                     listOf("A01", "I", "1", "0"), listOf("A02", "[Ljava/lang/String;", "1", "0")))
                 check(originReport.contains("push_origin_field $originOwner.$field:$type access=$access static=$static"))
@@ -1681,8 +1709,12 @@ def prepare(source, work):
                 ArrayList(), LinkedHashMap(), expiredOrigin, DexSourceMetadata()).second)
             val emptyOrigin = expiredOrigin.pushOrigin.report(true, false)
             check(emptyOrigin.contains("found=0") && emptyOrigin.contains("scan_complete=0 deadline_hit=1"))
-            check(emptyOrigin.contains("owner=$originOwner observed=0"))
+            check(emptyOrigin.contains("owner=${PushOriginScan.owner} observed=0"))
+            check(emptyOrigin.contains("resolved_descriptor=none candidates=0"))
             val saturatedOrigin = PushOriginScan()
+            for (pkg in listOf("X", "x")) for (u in listOf("u", "U")) for (f in listOf("f", "F"))
+                for (sep in listOf("/", ".")) check(saturatedOrigin.typeReference("L${pkg}${sep}5$u$f;"))
+            check(!saturatedOrigin.typeReference("[LX/5uf;"))
             for (i in 0..300) {
                 val name = "A" + "a".repeat(100) + i
                 saturatedOrigin.rows.add("field", "push_origin_field $originOwner.$name:I access=1 static=0")
@@ -1700,7 +1732,7 @@ def prepare(source, work):
                 saturatedOriginReport.lines().count { it.startsWith("push_origin_") })
             val originReservations = reserve(saturatedOriginReport, 11000) + upstreamReservations
             check(budgetPresenceSection(originReservations + "tail\n".repeat(20000)).startsWith(originReservations))
-            println("PASS 1.9.4 exact push origin fields/methods/invokes, cross-DEX callers, string categories, payloads, malformed recovery, deadlines, privacy and first reservation")
+            println("PASS 1.9.10 case-only origin fields/methods/invokes, both cross-DEX orders, string categories, payloads, malformed recovery, deadlines, privacy and bounded resolution")
         }
 
         val description = describeXrefClasses(PresenceEntryTests::class.java.classLoader, emptyList(), null, 20000)
@@ -1774,10 +1806,11 @@ class `5sf` {
     (work / 'push-handler.dex').write_bytes(push_handler_fixture())
     (work / 'push-handler-callers.dex').write_bytes(push_handler_fixture(callers_only=True))
     (work / 'push-handler-malformed.dex').write_bytes(push_handler_fixture(malformed=True))
-    (work / 'push-origin.dex').write_bytes(push_handler_fixture(handler='LX/5uf;'))
-    (work / 'push-origin-callers.dex').write_bytes(push_handler_fixture(callers_only=True, handler='LX/5uf;'))
-    (work / 'push-origin-malformed.dex').write_bytes(push_handler_fixture(malformed=True, handler='LX/5uf;'))
-    for name, owner in [('exact', 'LX/5uf;'), ('normalized', 'LX.5uf;'), ('case', 'LX/5Uf;')]:
+    (work / 'push-origin.dex').write_bytes(push_handler_fixture(handler='LX/5uF;'))
+    (work / 'push-origin-callers.dex').write_bytes(push_handler_fixture(callers_only=True, handler='LX/5uF;'))
+    (work / 'push-origin-malformed.dex').write_bytes(push_handler_fixture(malformed=True, handler='LX/5uF;'))
+    for name, owner in [('exact', 'LX/5uf;'), ('normalized', 'LX.5uf;'), ('case', 'LX/5Uf;'),
+                        ('package-case', 'Lx/5UF;'), ('normalized-case', 'Lx.5UF;')]:
         upstream = 'LX/7UA;'
         methods = [(owner, '<init>', 'V', ()),
                    (owner, 'A07', 'V', ('LX/3FT;', 'LX/3du;', 'LX/3DS;', 'Ljava/lang/String;',
@@ -1786,7 +1819,7 @@ class `5sf` {
                                             'Ljava/lang/String;', 'Ljava/lang/Object;',
                                             'Ljava/lang/Object;', 'LX/2XS;', 'I')),
                    ('LX/OriginCaller;', 'create', 'V', ()),
-                   ('LX/5uF;', 'wrongCase', 'V', ()),
+                   ('LY/5uF;', 'wrongPackage', 'V', ()),
                    ('LX/5ufExtra;', 'wrongSuffix', 'V', ())]
         (work / f'origin-owner-{name}.dex').write_bytes(build_dex(
             methods, [(owner, 'A00', 'Ljava/lang/Object;')],

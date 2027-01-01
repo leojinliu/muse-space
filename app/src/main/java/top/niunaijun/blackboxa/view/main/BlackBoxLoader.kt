@@ -1333,20 +1333,20 @@ class BlackBoxLoader {
         }
     }
 
-    // 1.9.4: exact push-origin DEX metadata; literals leave only as fixed categories.
+    // 1.9.10: resolve push-origin case from DEX types; literals leave only as fixed categories.
     // Never load, initialize or invoke the origin class, or read runtime field values.
     private class PushOriginScan {
         companion object {
             const val owner = "LX/5uf;"
-            // Obfuscated names are case-sensitive. Accept representation changes,
-            // never a different class (5uF/5Uf), array, suffix or package lookalike.
+            // The device owner differs only in case. Normalize representation for
+            // discovery, then retain the actual type IDs and spelling in every lane.
             fun ownerDescriptor(value: String): String {
                 if (value.startsWith("[")) return value
                 val name = if (value.startsWith("L") && value.endsWith(";"))
                     value.substring(1, value.length - 1) else value
                 return "L" + name.replace('.', '/') + ";"
             }
-            fun matchesOwner(value: String): Boolean = ownerDescriptor(value) == owner
+            fun matchesOwner(value: String): Boolean = ownerDescriptor(value).equals(owner, ignoreCase = true)
             fun stringCategory(value: String): String = PushHandlerScan.stringCategory(value)
         }
         val rows = ProbeRows(listOf("field", "constructor", "method", "invoke", "caller", "string"), 256)
@@ -1366,6 +1366,18 @@ class BlackBoxLoader {
         var caseOnlyTypeRefs = 0L
         var methodRefs = 0L
         var classDefs = 0L
+        // Only fixed-length case/separator variants of owner can enter this set.
+        // Keep all matches explicit; never collapse distinct DEX identities.
+        private val resolvedDescriptors = sortedSetOf<String>()
+        fun typeReference(descriptor: String): Boolean {
+            if (!matchesOwner(descriptor)) return false
+            val normalized = ownerDescriptor(descriptor)
+            resolvedDescriptors.add(descriptor)
+            typeRefs++
+            if (descriptor != normalized) normalizedTypeRefs++
+            if (normalized != owner) caseOnlyTypeRefs++
+            return true
+        }
         fun method(signature: String, name: String, access: Long, code: Boolean) {
             val lane = if (name == "<init>") { constructors++; "constructor" } else { methods++; "method" }
             rows.add(lane, "push_origin_signature $signature access=$access code=${if (code) 1 else 0} kind=$lane")
@@ -1397,7 +1409,8 @@ class BlackBoxLoader {
             append("push_origin_control owner=$owner observed=${if (observed) 1 else 0}")
             append(" fields=$fields constructors=$constructors methods=$methods invokes=$invokes call_sites=$callSites const_strings=$strings\n")
             append("push_origin_match_v1 dex_files=$dexFiles type_refs=$typeRefs normalized_type_refs=$normalizedTypeRefs")
-            append(" case_only_type_refs=$caseOnlyTypeRefs method_refs=$methodRefs class_defs=$classDefs case_sensitive=1\n")
+            append(" case_only_type_refs=$caseOnlyTypeRefs method_refs=$methodRefs class_defs=$classDefs case_sensitive=0\n")
+            append("push_origin_resolution_v1 requested_descriptor=$owner resolved_descriptor=${resolvedDescriptors.joinToString(",").ifEmpty { "none" }} candidates=${resolvedDescriptors.size}\n")
             append(rows.report(byteBudget - 1000))
             append("push_origin_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only\n")
         }
@@ -3122,11 +3135,10 @@ class BlackBoxLoader {
             else -> 1
         }
 
-        // 1.9.8: resolve the origin once in the type lane, then use exactly the
-        // same type IDs for method refs and class definitions. The old separate
-        // string comparisons gave no evidence about which lane failed to match.
-        // Counts distinguish an absent owner, a case-only lookalike and refs
-        // without a definition; raw strings and source paths never leave here.
+        // 1.9.10: resolve case-insensitively from type refs, then use those exact
+        // per-DEX IDs for definitions and callers. Counts retain case/representation
+        // differences, while the report identifies every resolved descriptor.
+        // Instruction strings and source paths never leave here.
         val originTypeIds = HashSet<Long>()
         val origin = callerXrefs.pushOrigin
         origin.dexFiles++
@@ -3136,13 +3148,7 @@ class BlackBoxLoader {
             if (System.currentTimeMillis() >= deadline) return 0L to true
             readDexEntry(metadata, invalidTypes, ti.toInt()) {
                 val descriptor = typeAt(ti)
-                if (PushOriginScan.matchesOwner(descriptor)) {
-                    originTypeIds.add(ti)
-                    origin.typeRefs++
-                    if (descriptor != PushOriginScan.owner) origin.normalizedTypeRefs++
-                } else if (PushOriginScan.ownerDescriptor(descriptor).equals(PushOriginScan.owner, ignoreCase = true)) {
-                    origin.caseOnlyTypeRefs++
-                }
+                if (origin.typeReference(descriptor)) originTypeIds.add(ti)
             }
         }
         for (pi in 0 until protoIdsSize) {
@@ -4737,7 +4743,7 @@ class BlackBoxLoader {
     companion object {
         private val pushOriginProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val PUSH_ORIGIN_SCAN_MODE =
-            "push_origin_scan_v198 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n"
+            "push_origin_scan_v1910 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n"
         private val lifecycleProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val TAG = "BlackBoxLoader"
         private const val MUSE_PKG = "com.facebook.aura"
