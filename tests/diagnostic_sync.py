@@ -1,9 +1,10 @@
 """Run the actual release DiagnosticSync bytecode with a simulated document provider and scheduler."""
 from pathlib import Path
-import tempfile, subprocess, os
+import tempfile, subprocess, os, sys
+from kotlin_harness import compile_kotlin
 root = Path(__file__).resolve().parents[1]
 classes = root / "app/build/tmp/kotlin-classes/release"
-cache = Path(os.environ.get("GRADLE_USER_HOME", Path.home()/".gradle"))
+cache = Path(os.environ.get("GRADLE_USER_HOME", Path.home()/"tools/gradle-cache"))
 stdlib = sorted((cache/"caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib").glob("*/*/kotlin-stdlib-[0-9]*.jar"))[-1]
 host = "top.niunaijun.blackboxa.view.main."
 fixtures = {
@@ -74,6 +75,10 @@ fixtures = {
  }
 }""",
 "android.content.Context": """public class Context {
+ public static final int MODE_PRIVATE=0;
+ public SharedPreferences prefs=new TestPreferences();
+ public SharedPreferences getSharedPreferences(String name,int mode){assert name.equals("diagnostics-nas")&&mode==0;return prefs;}
+ public Context getApplicationContext(){return this;}
  public ContentResolver resolver=new ContentResolver();
  public JobScheduler scheduler=new JobScheduler();
  public ContentResolver getContentResolver(){return resolver;}
@@ -91,6 +96,22 @@ fixtures = {
    return null;
  }
 }""",
+"android.content.SharedPreferences": """public interface SharedPreferences {
+ String getString(String key,String fallback);
+ Editor edit();
+ interface Editor { Editor putString(String key,String value); boolean commit(); }
+}""",
+"android.content.TestPreferences": """public class TestPreferences implements SharedPreferences {
+ public Map<String,String> values=new HashMap<>();
+ public String getString(String key,String fallback){return values.getOrDefault(key,fallback);}
+ public Editor edit(){return new Editor();}
+ public class Editor implements SharedPreferences.Editor {
+  public Editor putString(String key,String value){values.put(key,value);return this;}
+  public boolean commit(){return true;}
+ }
+}""",
+"androidx.annotation.RequiresApi": "public @interface RequiresApi { int value(); }",
+"top.niunaijun.blackboxa.BuildConfig": "public class BuildConfig { public static final String VERSION_NAME=\"1.9.12\"; public static final int VERSION_CODE=592; }",
 "android.content.Intent":"public class Intent {public static final String ACTION_BATTERY_CHANGED=\"battery\"; public int getIntExtra(String key,int fallback){return key.equals(\"level\")?50:key.equals(\"scale\")?100:2;}}",
 "android.content.BroadcastReceiver":"public abstract class BroadcastReceiver {}",
 "android.content.IntentFilter":"public class IntentFilter {public IntentFilter(String action){}}",
@@ -154,6 +175,7 @@ host+"SpaceSessions":"""public class SpaceSessions {
  public String reportForHelp(){return events;}
 }""",
 "top.niunaijun.blackbox.core.system.notification.NotificationChecks":"""public class NotificationChecks {
+ public static final int PRESENCE_CANDIDATE_MAX_BYTES=60000;
  public static String checkinProbeCounters(Context c){return "";}
  public static class Registration {public static String report(Context c,long since){return since>0?"reset_ok":"initial";}}
  public static String diagnostics(Context c){return "resume_bound\\nLast app request (any profile) 2026-01-01T00:00:00.000Z\\n2026-01-01T00:00:00Z  old_push";}
@@ -168,7 +190,39 @@ host+"TestSync":"""public class TestSync {
  static void refused(Uri dest){
    try{sync.enable(ctx,dest);throw new AssertionError();}catch(Exception expected){}
  }
+ static int httpStatus=201, puts;
+ static byte[] nasBytes;
+ static class NasConnection extends java.net.HttpURLConnection {
+   ByteArrayOutputStream body=new ByteArrayOutputStream();
+   NasConnection(java.net.URL url){super(url);}
+   public void connect(){}
+   public boolean usingProxy(){return false;}
+   public void disconnect(){}
+   public OutputStream getOutputStream(){
+     puts++;
+     assert url.getHost().equals("workspace.nobaddays.eu.cc");
+     assert url.getPath().matches("/shared/tasks/diag/diag-[0-9]+-[a-f0-9-]+[.]txt");
+     assert getRequestMethod().equals("PUT") && !getInstanceFollowRedirects();
+     assert getConnectTimeout()==10000 && getReadTimeout()==15000;
+     assert getRequestProperty("User-Agent").equals("MuseSpace/1.9.12");
+     assert getRequestProperty("CF-Access-Client-Id").equals("TEST_ID_1912");
+     assert getRequestProperty("CF-Access-Client-Secret").equals("TEST_SECRET_1912");
+     assert getRequestProperty("Authorization").equals("Bearer TEST_KEY_1912");
+     return body;
+   }
+   public int getResponseCode() throws IOException {
+     nasBytes=body.toByteArray();
+     if(httpStatus==0)throw new java.net.SocketTimeoutException("TEST_SECRET_1912");
+     if(httpStatus==-1)throw new javax.net.ssl.SSLException("TEST_SECRET_1912");
+     if(httpStatus==-2)throw new IOException("TEST_SECRET_1912");
+     return httpStatus;
+   }
+   public InputStream getInputStream(){throw new AssertionError("must not read auth response body");}
+ }
  public static void main(String[] args){
+   java.net.URL.setURLStreamHandlerFactory(protocol -> protocol.equals("https") ? new java.net.URLStreamHandler(){
+     protected java.net.URLConnection openConnection(java.net.URL url){return new NasConnection(url);}
+   } : null);
    var cr=ctx.resolver;
    sync.update(ctx,()->false);
    assert !sync.updateNow(ctx);
@@ -218,7 +272,7 @@ host+"TestSync":"""public class TestSync {
    android.net.ConnectivityManager.state=2;assert sync.report(ctx).contains("data saver exempt");
    android.net.ConnectivityManager.state=1;assert sync.report(ctx).contains("data saver off");
    System.out.println("PASS host limits at export, exempt and unavailable states, no exception contents");
-   assert sync.status(ctx).startsWith("Auto export on") && cr.writes==1;
+   assert sync.status(ctx).contains("Auto export on") && cr.writes==1;
    refused(Uri.parse("content://private/document/OTHER"));
    assert cr.grants.size()==1;
    System.out.println("PASS initial report, private URI omitted, single destination and persistent 15 min job");
@@ -231,7 +285,7 @@ host+"TestSync":"""public class TestSync {
    assert sync.status(ctx).contains("provider is unavailable") && cr.writes==1;
    cr.offline=false;sync.update(ctx,()->false);
    assert cr.writes==2 && cr.output.toString().contains("verified") && !cr.output.toString().contains("task_missing");
-   assert sync.status(ctx).startsWith("Auto export on");
+   assert sync.status(ctx).contains("Auto export on");
    assert cr.output.toString().contains("UTC · scheduled");
    assert !cr.output.toString().contains("Previous file write unknown");
    System.out.println("PASS cancelled tick, provider error then successful overwrite");
@@ -252,7 +306,7 @@ host+"TestSync":"""public class TestSync {
    System.out.println("PASS stop releases write grant, cancels job and prevents stale tick");
    sync.enable(ctx,uri);cr.grants.clear();sync.update(ctx,()->false);
    assert !sync.updateNow(ctx);
-   assert cr.writes==5 && sync.status(ctx).equals("Auto export needs setup");
+   assert cr.writes==5 && sync.status(ctx).contains("Auto export needs setup");
    assert sync.manual(ctx)==DiagnosticSync.Issue.permission;
    assert sync.report(ctx).contains("Last export error permission") && !sync.report(ctx).contains("SECRET");
    System.out.println("PASS revoked access prevents writes");
@@ -329,7 +383,7 @@ host+"TestSync":"""public class TestSync {
    assert sync.manual(ctx)==DiagnosticSync.Issue.incomplete && cr.refreshes==3;
    cr.shortWrite=false;sync.disable(ctx);
    sync.enable(ctx,Uri.parse("content://com.android.providers.downloads.documents/document/SECRET"));
-   assert sync.report(ctx).contains("Destination device") && sync.status(ctx).contains("separate sync");
+   assert sync.report(ctx).contains("Destination device") && sync.status(ctx).contains("device");
    assert cr.refreshes==3 && cr.lastMode.equals("rwt");sync.disable(ctx);
    System.out.println("PASS Drive truncating stream, fallback before write, refresh and local-only distinction");
    SpaceSessions.INSTANCE.events="Earlier process\\n2026-01-01T00:00:00.018Z  old_shortcut";
@@ -351,6 +405,49 @@ host+"TestSync":"""public class TestSync {
    ctx.scheduler.reject=true;refused(uri);
    assert cr.grants.isEmpty() && !sync.enabled(ctx) && ctx.scheduler.pending==null;
    System.out.println("PASS scheduler refusal rolls back local destination and grant");
+   ctx.scheduler.reject=false;
+   var nas=NasDiagnostics.INSTANCE;
+   var credentials=new NasDiagnostics.Credentials("TEST_ID_1912","TEST_SECRET_1912","TEST_KEY_1912");
+   assert !nas.save(ctx,new NasDiagnostics.Credentials("bad\\nheader","TEST_SECRET_1912","TEST_KEY_1912"));
+   assert nas.save(ctx,credentials) && nas.configured(ctx);
+   int driveBefore=cr.writes;
+   assert sync.manual(ctx)==null && puts==1 && cr.writes==driveBefore;
+   assert sync.confirmation(ctx)==null && sync.deliveryMessage(ctx).contains("NAS：上传成功");
+   assert !sync.enabled(ctx) && ctx.scheduler.pending==null;
+   assert !sync.update(ctx,()->false) && puts==1; // stopped/stale scheduled tick cannot upload
+   assert !new String(nasBytes,java.nio.charset.StandardCharsets.UTF_8).contains("TEST_");
+   sync.enable(ctx,uri);
+   assert puts==2 && cr.writes==driveBefore; // setup also prefers NAS
+   assert sync.update(ctx,()->false) && puts==2; // first scheduled tick coalesced
+   int[] statuses={302,401,403,429,500,0,-1,-2};
+   String[] categories={"redirect","authentication","authentication","client_error","server_error","timeout","tls","network"};
+   for(int i=0;i<statuses.length;i++){
+     httpStatus=statuses[i];
+     int oldWrites=cr.writes;
+     assert sync.manual(ctx)==null && cr.writes==oldWrites+1;
+     assert Arrays.equals(nasBytes,cr.output.toByteArray()); // same snapshot, no regenerated log
+     assert sync.deliveryMessage(ctx).contains(categories[i]):sync.deliveryMessage(ctx);
+     assert !sync.deliveryMessage(ctx).contains("TEST_") && !sync.report(ctx).contains("TEST_");
+   }
+   File pending=new File("diagnostics-pending");
+   int retained=pending.listFiles().length;
+   cr.shortWrite=true;
+   assert sync.manual(ctx)==DiagnosticSync.Issue.incomplete;
+   assert pending.listFiles().length==retained+1;
+   assert sync.deliveryMessage(ctx).contains("副本已保留");
+   try { assert Arrays.stream(pending.listFiles()).anyMatch(file -> {
+     try{return Arrays.equals(java.nio.file.Files.readAllBytes(file.toPath()),nasBytes);}
+     catch(IOException e){throw new AssertionError(e);}
+   }); } catch(Exception e){throw new AssertionError(e);}
+   cr.shortWrite=false;
+   int sent=puts;
+   assert nas.save(ctx,new NasDiagnostics.Credentials("","",""));
+   assert sync.manual(ctx)==null && puts==sent && sync.deliveryMessage(ctx).contains("missing_credentials");
+   assert nas.save(ctx,credentials);
+   assert nas.upload(ctx,new byte[]{1},"diag-1-abc.txt",()->true)==NasDiagnostics.Result.cancelled && puts==sent;
+   sync.disable(ctx);
+   assert !sync.update(ctx,()->false) && puts==sent;
+   System.out.println("PASS NAS credentials/header/UA, no redirect, success without Drive, setup priority, same-byte fallback, failure categories, durable snapshots, stop/cancel and privacy");
  }
 }"""
 }
@@ -358,13 +455,36 @@ host+"TestSync":"""public class TestSync {
 for cls in ("GuestFilesInventory", "OfflineDatabaseProbe", "OfflineMessagePoller", "CheckinProbe"):
     fixtures[host+cls]=("public class "+cls+" { public static final "+cls+
         " INSTANCE=new "+cls+"(); public String report(){return getClass().getSimpleName();} }")
+source_mode = "--source" in sys.argv
 with tempfile.TemporaryDirectory() as tmp:
     paths=[]
+    test_path=None
+    objects = {host+name for name in ("SpaceSessions", "GuestFilesInventory", "OfflineDatabaseProbe", "OfflineMessagePoller", "CheckinProbe")}
+    objects.add("top.niunaijun.blackboxa.app.AppManager")
     for name,body in fixtures.items():
+        if source_mode and name in objects:
+            continue
         pkg,_,base=name.rpartition(".")
         file=Path(tmp)/(base+".java")
         file.write_text(f"package {pkg}; import android.content.*; import android.net.Uri; import android.app.job.*; import java.util.*; import java.io.*; import {host}*;\n"+body+"\n")
-        paths.append(str(file))
+        if name == host+"TestSync": test_path=file
+        else: paths.append(str(file))
+    if source_mode:
+        subprocess.run(["javac","-proc:none","-d",tmp,*paths],check=True,cwd=tmp)
+        classes = Path(tmp)/"kotlin"
+        models = []
+        for name in objects:
+            pkg,_,base=name.rpartition(".")
+            body = 'fun report() = "' + base + '"'
+            if base == 'SpaceSessions': body = '@JvmField var events = "task_missing"; fun reportForHelp() = events'
+            if base == 'AppManager': body = '@JvmStatic val mBlackBoxLoader = top.niunaijun.blackboxa.view.main.BlackBoxLoader()'
+            file=Path(tmp)/(base+".kt")
+            file.write_text(f"package {pkg}\nobject {base} {{ {body} }}")
+            models.append(file)
+        sdk = Path(os.environ.get('ANDROID_HOME', Path.home()/'tools/android-sdk'))
+        compile_kotlin([root/'app/src/main/java/top/niunaijun/blackboxa/view/main'/name for name in
+            ('DiagnosticSync.kt', 'NasDiagnostics.kt')] + models, classes,
+            [sdk/'platforms/android-35/android.jar', tmp])
     cp=os.pathsep.join([tmp,str(classes),str(stdlib)])
-    subprocess.run(["javac","-proc:none","-cp",cp,"-d",tmp,*paths],check=True,cwd=tmp)
-    subprocess.run(["java","-ea","-cp",cp,host+"TestSync"],check=True,cwd=tmp)
+    subprocess.run(["javac","-proc:none","-cp",cp,"-d",tmp,*([] if source_mode else paths),str(test_path)],check=True,cwd=tmp)
+    subprocess.run(["java","-ea","-cp",cp,host+"TestSync"],check=True,cwd=tmp,timeout=90)

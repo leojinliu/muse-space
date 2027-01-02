@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.9.11-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.9.12-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='591' versionName='1.9.11'" in info
+assert "package: name='com.local.musespace' versionCode='592' versionName='1.9.12'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -67,7 +67,7 @@ for name in [b"musespace-push-origin-probe",
              b"length(CAST(json AS BLOB))",
              b"json_shape_v1", b"structure_only=1", b"paths_omitted=", b"ORDER BY rowid DESC LIMIT 3",
              b"Ljava/util/zip/GZIPInputStream;", b"Ljava/util/zip/InflaterInputStream;", b"Landroid/util/Base64;",
-             b"checkin-trigger-v1911-", b"6yp", b"A06", b"A03", b"A00",
+             b"checkin-trigger-v1912-", b"6yp", b"A06", b"A03", b"A00",
              b"com.facebook.aura.gateway.service.HatchGatewayServiceManager",
              b"musespace-lifecycle-probe", b"muse-lifecycle-state-v1", b"lifecycle_state_v1 global samples=",
              b"A00-A07=", b"cnf/no_method/null_conn/null_state/access/invoke/other=",
@@ -96,7 +96,7 @@ assert b"guest_lifecycle" in dex
 print('PASS presence A/B markers in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','591'),('VERSION_NAME','"1.9.11"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','592'),('VERSION_NAME','"1.9.12"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -306,10 +306,10 @@ for marker in (b"checkin_probe_v2", b"checkin_control", b"mcs_connection broadca
     assert marker in dex, marker
 for forbidden in (b"musespace-offline-poll", b"musespace-offline:", b"New message"):
     assert forbidden not in dex, forbidden
-assert b"checkin-trigger-v1911-" in dex
-for version in (*range(182, 200), 1910):
+assert b"checkin-trigger-v1912-" in dex
+for version in (*range(182, 200), 1910, 1911):
     assert f"checkin-trigger-v{version}-".encode() not in dex
-print("PASS 1.9.11 polling retired, passive checkin counters and v1911 marker")
+print("PASS 1.9.12 polling retired, passive checkin counters and v1912 marker")
 
 # Origin rows use separate Kotlin interpolation prefixes, never a joined owner/caller string.
 for marker in (b"method_dump push_origin_v1 found=", b"LX/5uf;",
@@ -320,9 +320,18 @@ for marker in (b"method_dump push_origin_v1 found=", b"LX/5uf;",
                b"push_origin_signature ", b"push_origin_invoke caller=",
                b"push_origin_caller caller=", b"push_origin_string caller=",
                b"push_origin_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only",
-               b"push_origin_scan_v1911 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0"):
+               b"push_origin_scan_v1912 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0"):
     assert marker in dex, marker
-print("PASS 1.9.11 resolved push origin descriptors, metadata, invokes, callers and category-only constants")
+for marker in (b"method_dump push_chain_v1912 found=", b"push_chain_resolution requested_descriptor=",
+               b"push_chain_field ", b"push_chain_signature ", b"push_chain_invoke depth=",
+               b"push_chain_coverage sources_completed=", b"push_origin_entry_caller source=",
+               b"push_origin_callers_v1912 scope=static_noarg_void_and_run scan_complete=",
+               b"LX/BGH;", b"LX/DHP;", b"LX/3U8;", b"CF-Access-Client-Id",
+               b"CF-Access-Client-Secret", b"Authorization", b"User-Agent", b"diagnostics-pending"):
+    assert marker in dex, marker
+for resource in ('res/xml/backup_rules.xml', 'res/xml/data_extraction_rules.xml'):
+    assert 'diagnostics-nas.xml' in run('aapt', 'dump', 'xmltree', apk, resource)
+print("PASS 1.9.12 resolved push origin descriptors, metadata, invokes, callers and category-only constants")
 
 for marker in (b"F profile", b"older shortcut rows omitted", b"spaceEvent", b"space_lookup",
                b"home_visible_hint", b"destination_unknown", b"main_chat_hint", b"row_idle",
@@ -340,4 +349,4 @@ for marker in (b"back_flick_recovered", b"back_load_wait", b"back_load_unresolve
                b"resume_back_recovered", b"resume_wait_callback", b"resume_wait_window",
                b"resume_wait_root", b"resume_window_changed", b"resume_owner_invalid"):
     assert marker in dex, marker
-print("PASS 1.9.11 flick and loading guards, task parking, exit history and bounded passive recovery markers")
+print("PASS 1.9.12 flick and loading guards, task parking, exit history and bounded passive recovery markers")

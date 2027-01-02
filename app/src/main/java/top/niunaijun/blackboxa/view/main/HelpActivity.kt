@@ -65,7 +65,7 @@ class HelpActivity : BaseActivity() {
             AlertDialog.Builder(this@HelpActivity)
                 .setTitle("Diagnostics")
                 .setMessage("$status\n\n$text")
-                .setPositiveButton("Export") { _,_ -> export(text,enabled) }
+                .setPositiveButton("Export") { _,_ -> export(text) }
                 .setNeutralButton(if (enabled) "Stop sync" else "Auto export") { _,_ -> configure(enabled) }
                 .setNegativeButton("清空日志") { _,_ -> confirmClear(enabled) }.show()
         }
@@ -119,7 +119,7 @@ class HelpActivity : BaseActivity() {
             }
             val dialog = AlertDialog.Builder(this@HelpActivity)
                 .setTitle("Export diagnostics")
-                .setMessage(issue.message)
+                .setMessage(DiagnosticSync.deliveryMessage(ctx) + "\n\n" + issue.message)
                 .setNegativeButton(android.R.string.cancel,null)
                 .setNeutralButton("Copy") { _,_ ->
                     lifecycleScope.launch {
@@ -127,7 +127,8 @@ class HelpActivity : BaseActivity() {
                         if (text != null) copyReport(text) else toast("Report unavailable")
                     }
                 }
-            if (issue.reconnect) dialog.setPositiveButton("Reconnect file") { _,_ ->
+            if (issue == DiagnosticSync.Issue.destination) dialog.setPositiveButton("设置 Drive 回退文件") { _, _ -> configure(false) }
+            else if (issue.reconnect) dialog.setPositiveButton("Reconnect file") { _,_ ->
                 runCatching {
                     startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
@@ -149,14 +150,14 @@ class HelpActivity : BaseActivity() {
     }
 
     @RequiresApi(34)
-    private fun export(text: String, enabled: Boolean) {
+    private fun export(text: String) {
         val subject = "${DiagnosticSync.TITLE} ${BuildConfig.VERSION_NAME}"
         AlertDialog.Builder(this).setTitle("Export diagnostics")
-            .setItems(if (enabled) arrayOf("Email","Copy","Share","Update file now") else arrayOf("Email","Copy","Share")) { _,which ->
+            .setItems(arrayOf("上传诊断（NAS 优先 / Drive 回退）", "Copy", "Share", "Email")) { _,which ->
                 runCatching {
                     when (which) {
-                        3 -> updateFile()
-                        0 -> {
+                        0 -> updateFile()
+                        3 -> {
                             val uri = Uri.parse("mailto:?subject=${Uri.encode(subject)}&body=${Uri.encode(text)}")
                             startActivity(Intent(Intent.ACTION_SENDTO,uri)
                                 .putExtra(Intent.EXTRA_SUBJECT,subject).putExtra(Intent.EXTRA_TEXT,text))
@@ -174,8 +175,8 @@ class HelpActivity : BaseActivity() {
     private fun configure(enabled: Boolean) {
         AlertDialog.Builder(this)
             .setTitle(if (enabled) "Stop auto export?" else "Auto export")
-            .setMessage(if (enabled) "Stop updating this file and release access. Existing copies stay where you saved them."
-                else "Choose a private file in Drive or on your device. Allow reading this file to check each write. Muse Space will write recent shortcut, share and notification checks with UTC timestamps and timings to one new text file, then replace its contents about every 15 minutes. Android or your provider may delay updates. Anyone with access to the file can read it. This does not send a message to Codex. Return here to stop.")
+            .setMessage(if (enabled) "Stop automatic NAS/Drive exports and release file access. Existing copies stay where you saved them."
+                else "NAS 凭证在 Settings → NAS 诊断导出填写。自动导出约每 15 分钟优先上传 NAS；未配置或失败时更新下方选择的 Drive / 本机回退文件。Choose a private file in Drive or on your device. Allow reading this file to check each write. Muse Space will write recent shortcut, share and notification checks with UTC timestamps and timings to one new text file, then replace its contents about every 15 minutes. Android or your provider may delay updates. Anyone with access to the file can read it. This does not send a message to Codex. Return here to stop.")
             .setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(if (enabled) "Stop" else "Choose file") { _,_ ->
                 if (enabled) change(null)
@@ -213,10 +214,10 @@ class HelpActivity : BaseActivity() {
             }
             busy = false
             toast(when {
-                !ok && uri != null -> "Auto export could not start. Check the file or try Copy."
+                !ok && uri != null -> "Auto export could not start. 最近投递结果：\n" + DiagnosticSync.deliveryMessage(ctx)
                 !ok -> "Check export status and file permissions"
                 uri == null -> "Auto export off"
-                else -> "Auto export on. See Diagnostics for file verification."
+                else -> DiagnosticSync.deliveryMessage(ctx)
             })
         }
     }

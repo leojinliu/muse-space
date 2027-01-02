@@ -5,6 +5,11 @@
     <PreferenceCategory app:title="@string/other">
 
         <Preference
+            app:key="nas_diagnostics"
+            app:persistent="false"
+            app:title="NAS 诊断导出" />
+
+        <Preference
             android:key="gms_manager"
             android:summary="@string/jump_gms"
             android:title="@string/gms_manager" />

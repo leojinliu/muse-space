@@ -1970,6 +1970,7 @@ public final class NotificationChecks {
         // Avoid splitting a surrogate pair when a long line has no newline.
         if (cut > 0 && Character.isHighSurrogate(text.charAt(cut - 1))) cut--;
         return text.substring(0, cut)
+                .replace("scan_complete=1", "scan_complete=0")
                 .replaceFirst("complete=1", "complete=0") + marker;
     }
 
@@ -1991,11 +1992,34 @@ public final class NotificationChecks {
                         if (lock == null) return;
                         String existing = readPresenceCandidates(ctx);
                         if (text.equals(existing)) return;
-                        if (!preservesPushOrigin(existing, text)) return;
+                        String chainMode = "\npush_origin_scan_v1912 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+                        boolean chainReport = text.contains(chainMode);
+                        boolean previousChain = existing != null && existing.contains(chainMode);
+                        // New targets must replace older-version caches even when the old
+                        // origin pass used all its budget. Within this version preserve rows.
+                        if (previousChain && !chainReport) return;
+                        boolean chainUpgrade = chainReport && !previousChain && java.util.regex.Pattern.compile(
+                                "(?m)^push_chain_(field|signature|invoke) ").matcher(text).find();
+                        if (!chainUpgrade && !preservesPushOrigin(existing, text)) return;
+                        if (previousChain && chainReport) {
+                            java.util.Set<String> nextRows = new java.util.HashSet<>(java.util.Arrays.asList(text.split("\\r?\\n")));
+                            for (String row : existing.split("\\r?\\n")) {
+                                if (row.matches("(push_chain_(field|signature|invoke)|push_origin_entry_caller) .*")
+                                        && !nextRows.contains(row)) return;
+                            }
+                            String completePattern = "(?m)^method_dump push_chain_v1912 .* scan_complete=1 ";
+                            if (java.util.regex.Pattern.compile(completePattern).matcher(existing).find()
+                                    && !java.util.regex.Pattern.compile(completePattern).matcher(text).find()) return;
+                            // Caller coverage can be complete while the separate one-hop
+                            // dump is capped. Preserve that independent completeness too.
+                            String callersComplete = "(?m)^push_origin_callers_v1912 .* scan_complete=1 ";
+                            if (java.util.regex.Pattern.compile(callersComplete).matcher(existing).find()
+                                    && !java.util.regex.Pattern.compile(callersComplete).matcher(text).find()) return;
+                        }
                         // 1.9.6 retires every other scan. Their rows/counts must not
                         // prevent an origin-only refresh, even for the same origin rows.
                         // The origin evidence guard above still rejects any lost row.
-                        String originMode = "\npush_origin_scan_v1911 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+                        String originMode = "\npush_origin_scan_v1912 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
                         boolean originOnlyReport = text.contains(originMode);
                         if (existing != null && existing.contains(originMode)) {
                             if (!originOnlyReport) return;

@@ -724,6 +724,29 @@ def push_handler_fixture(callers_only=False, malformed=False,
                      virtual_methods={3, 4, 5, 6}, method_access={2: 8, 5: 1025})
 
 
+def push_chain_fixture(part):
+    # Caller and one-hop body occur in earlier DEX files than their target roots.
+    origin, bgh, dhp, cor = 'LX/5uF;', 'LX/bGh;', 'LX/dHP;', 'LX/3u8;'
+    methods = [(origin, 'A00', 'V', ()), (origin, 'run', 'V', ()),
+               (bgh, '<init>', 'V', (dhp,)), (dhp, 'state', 'V', ()),
+               (cor, 'A04', 'LX/7Kz;', ('LX/4y3;',)),
+               (cor, 'A06', 'V', ('Ljava/util/concurrent/CancellationException;', 'LX/0Xv;')),
+               ('LX/Hop;', 'first', 'V', ()), ('LX/SecondHop;', 'last', 'V', ()),
+               ('LX/Caller;', 'call', 'V', ()), (origin, 'overload', 'V', ('I',)),
+               ('LX/5uFExtra;', 'run', 'V', ())]
+    fields = [(bgh, 'context', dhp), (dhp, 'state', 'I'), (cor, 'singleton', cor)]
+    def bodies(invoke, const, ti):
+        return {0: invoke(1, 0x6e), 1: invoke(2, 0x70) + invoke(4) + invoke(5),
+                2: invoke(6) + const('token=PRIVATE_TOKEN'), 3: [], 4: invoke(6), 5: invoke(6),
+                6: invoke(7), 7: const('PRIVATE_MESSAGE_BODY'),
+                8: invoke(0) + invoke(0, 0x77) + invoke(1, 0x74) + invoke(9) + invoke(10, 0x6e)}
+    owners = {'callers': {'LX/Caller;'}, 'hop': {'LX/Hop;', 'LX/SecondHop;'},
+              'roots': {origin, bgh, dhp, cor}}[part]
+    return build_dex(methods, fields, ['token=PRIVATE_TOKEN', 'PRIVATE_MESSAGE_BODY'], bodies,
+                     {bgh: ([], [0]), dhp: ([], [1]), cor: ([2], [])}, owners,
+                     virtual_methods={1, 3}, method_access={0: 9, 4: 9, 5: 9})
+
+
 def prepare(source, work):
     def section(start, end):
         return start + source.split(start, 1)[1].split(end, 1)[0]
@@ -1286,6 +1309,43 @@ def prepare(source, work):
         check((productionReport + methodReport).toByteArray(Charsets.UTF_8).size <= NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES)
         println("PASS 1.9.6 production scan leaves all legacy collectors uninitialized, reaches late origin DEX and reports only origin within the full budget")
 
+        val chainSources = listOf("chain-callers.dex", "chain-hop.dex", "chain-roots.dex")
+            .map { DexScanSource(File(File(args[0]).parentFile, it).path, DexSourceKind.sourceDir) }
+        val (chainMetadata, chainReport, _) = scanDexMethods(chainSources, ArrayList(), LinkedHashMap())
+        check(chainReport.contains("method_dump push_chain_v1912 found=3"))
+        check(chainReport.contains("sources_completed=3/3"))
+        check(chainReport.contains("class_percent=100"))
+        for ((request, actual) in listOf("LX/BGH;" to "LX/bGh;", "LX/DHP;" to "LX/dHP;", "LX/3U8;" to "LX/3u8;")) {
+            check(chainReport.contains("requested_descriptor=$request resolved_descriptor=$actual defined=1"))
+            check(chainReport.contains("push_chain_field $actual."))
+            check(chainReport.contains("push_chain_signature $actual."))
+        }
+        check(chainReport.contains("push_chain_signature LX/bGh;.<init>(LX/dHP;)V"))
+        check(chainReport.contains("push_chain_signature LX/3u8;.A04(LX/4y3;)LX/7Kz;"))
+        check(chainReport.contains("push_chain_invoke depth=1 caller=LX/Hop;.first()V pc=0 opcode=113 target=LX/SecondHop;.last()V"))
+        check(!chainReport.contains("push_chain_invoke depth=1 caller=LX/SecondHop;"))
+        val entryRows = chainReport.lines().filter { it.startsWith("push_origin_entry_caller ") }
+        check(entryRows.count { "caller=LX/Caller;" in it } == 3) { entryRows }
+        check(entryRows.none { "overload" in it || "5uFExtra" in it })
+        check(entryRows.any { "opcode=119" in it } && entryRows.any { "opcode=116" in it })
+        check(!chainReport.contains("PRIVATE") && !chainReport.contains("token="))
+        check((chainReport + chainMetadata).toByteArray(Charsets.UTF_8).size <= NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES)
+        val cappedChain = PushChainScan()
+        repeat(2500) { cappedChain.callers.add("push_origin_entry_caller caller=LX/C$it;.call()V target=LX/5uF;.run()V") }
+        val cappedReport = cappedChain.report(true, false, 0, 20000)
+        check(cappedReport.contains("scope=static_noarg_void_and_run scan_complete=0 reason=output_budget"))
+        check(cappedReport.toByteArray(Charsets.UTF_8).size <= 20000)
+        val timedChain = CallerXrefScan(leaseStringTargets)
+        val timed = parseDexBytes(File(chainSources.last().path).readBytes(), LinkedHashMap(), 0L,
+            LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), timedChain, DexSourceMetadata())
+        check(timed.second)
+        val timedReport = timedChain.pushChain.report(false, true, 0, 20000)
+        check(timedReport.contains("scan_complete=0 deadline_hit=1 reason=deadline"))
+        check(timedReport.contains("class_percent=0 denominator=known_dex"))
+        val missingSource = scanDexMethods(chainSources + DexScanSource("missing-fixture.dex", DexSourceKind.split), ArrayList(), LinkedHashMap())
+        check(missingSource.second.contains("reason=source_or_parse_error"))
+        println("PASS 1.9.12 three class case resolution, exact prototypes, cross-DEX one hop, all explicit entry caller sites, deadline/output/error completeness and privacy")
+
         val flowScan = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         val flowXrefs = ArrayList<XrefCandidate>()
         for ((index, file) in listOf("notif-flow-callers.dex", "notif-flow.dex").withIndex()) {
@@ -1806,6 +1866,8 @@ class `5sf` {
     (work / 'push-handler.dex').write_bytes(push_handler_fixture())
     (work / 'push-handler-callers.dex').write_bytes(push_handler_fixture(callers_only=True))
     (work / 'push-handler-malformed.dex').write_bytes(push_handler_fixture(malformed=True))
+    for part in ('callers', 'hop', 'roots'):
+        (work / f'chain-{part}.dex').write_bytes(push_chain_fixture(part))
     (work / 'push-origin.dex').write_bytes(push_handler_fixture(handler='LX/5uF;'))
     (work / 'push-origin-callers.dex').write_bytes(push_handler_fixture(callers_only=True, handler='LX/5uF;'))
     (work / 'push-origin-malformed.dex').write_bytes(push_handler_fixture(malformed=True, handler='LX/5uF;'))

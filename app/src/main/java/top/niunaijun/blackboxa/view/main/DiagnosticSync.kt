@@ -340,6 +340,46 @@ internal object DiagnosticSync {
     private fun scheduler(ctx: Context) =
         requireNotNull(ctx.getSystemService(JobScheduler::class.java)).forNamespace("muse-diagnostics")
     fun enabled(ctx: Context) = target(ctx) != null
+
+    @Volatile private var latestDelivery: List<String>? = null
+    private fun deliveryFile(ctx: Context) = AtomicFile(File(ctx.noBackupFilesDir, "diagnostics-delivery"))
+    private fun delivery(ctx: Context): List<String>? = latestDelivery ?: runCatching {
+        deliveryFile(ctx).openRead().use { input ->
+            val row = java.io.DataInputStream(input).readUTF().split(',')
+            require(row.size == 4 && input.read() == -1)
+            NasDiagnostics.Result.valueOf(row[0])
+            require(row[1] in listOf("Drive", "device", "provider", "unset"))
+            require(row[2] in listOf("not_attempted", "checked", "unverified") || Issue.values().any { it.name == row[2] })
+            require(row[3] in listOf("0", "1"))
+            row
+        }
+    }.getOrNull()
+
+    private fun recordDelivery(ctx: Context, nas: NasDiagnostics.Result, uri: Uri?, result: String, retained: Boolean) {
+        // Fixed categories only; no URL, credentials, provider text or exception message.
+        val row = listOf(nas.name, destination(uri), result, if (retained) "1" else "0")
+        latestDelivery = row // UI stays accurate even if persisting status fails.
+        runCatching {
+            val file = deliveryFile(ctx)
+            val out = file.startWrite()
+            try {
+                java.io.DataOutputStream(out).writeUTF(row.joinToString(","))
+                file.finishWrite(out)
+            } catch (e: Exception) { file.failWrite(out); throw e }
+        }
+    }
+
+    fun deliveryMessage(ctx: Context): String {
+        val row = delivery(ctx) ?: return "尚无上传结果"
+        val local = if (row[3] == "1") " · 诊断副本已保留在本机" else ""
+        return if (row[0] == "success") "NAS：上传成功（服务器已接受）$local"
+        else "NAS：${row[0]} → ${if (row[1] == "unset") "Drive" else row[1]}：" + when (row[2]) {
+            "checked" -> "本机文件核对成功，云端同步未确认"
+            "unverified" -> "已写入，未核对"
+            "destination" -> "未连接文件，请设置 Auto export / Drive 回退文件"
+            else -> row[2]
+        } + local
+    }
     // Classify the SAF destination without exporting the authority, path or document ID.
     private fun destination(uri: Uri?) = when (uri?.authority) {
         "com.google.android.apps.docs.storage", "com.google.android.apps.docs.storage.legacy" -> "Drive"
@@ -349,23 +389,25 @@ internal object DiagnosticSync {
         else -> "provider"
     }
 
-    fun checkedMessage(ctx: Context) = when (destination(target(ctx))) {
+    fun checkedMessage(ctx: Context) = if (delivery(ctx) != null) deliveryMessage(ctx) else when (destination(target(ctx))) {
         "device" -> "Local file updated. Drive needs a separate sync."
         "Drive" -> "Drive file checked on this device. Upload not confirmed."
         else -> "File checked on this device. Cloud delivery unknown."
     }
 
     fun status(ctx: Context): String = runCatching {
-        val uri = target(ctx) ?: return "Auto export off"
-        if (!granted(ctx,uri) || scheduler(ctx).getPendingJob(1) == null) return "Auto export needs setup"
-        lastIssue(ctx)?.message ?: if (readable(ctx,uri) && verified(ctx).exists())
+        val last = delivery(ctx)?.let { deliveryMessage(ctx) + "\n" } ?: ""
+        val preferred = if (NasDiagnostics.configured(ctx)) "NAS 优先 · " else "NAS 未配置 · "
+        val uri = target(ctx) ?: return last + preferred + "Auto export off"
+        if ((!granted(ctx,uri) && !NasDiagnostics.configured(ctx)) || scheduler(ctx).getPendingJob(1) == null) return last + preferred + "Auto export needs setup"
+        last + preferred + (lastIssue(ctx)?.message ?: if (readable(ctx,uri) && verified(ctx).exists())
             "Auto export on · " + checkedMessage(ctx)
-        else "Auto export on · file not verified. Reconnect to check updates."
+        else "Auto export on · file not verified. Reconnect to check updates.")
     }.getOrDefault("Export status unavailable")
 
     private fun verified(ctx: Context) = File(ctx.noBackupFilesDir,"diagnostics-verified")
     fun confirmation(ctx: Context): Issue? =
-        if (verified(ctx).exists()) null else Issue.unverified
+        if (delivery(ctx)?.get(0) == "success" || verified(ctx).exists()) null else Issue.unverified
 
     // Open a fresh descriptor after close. Compare the exact UTF-8 stream and
     // EOF, including when replacing a longer report. No provider data is logged.
@@ -391,10 +433,10 @@ internal object DiagnosticSync {
         throw ExportFailure(if (mismatch) Issue.stale else Issue.unreadable)
     }
 
-    private fun write(ctx: Context, uri: Uri, reason: String, cancelled: () -> Boolean = { false }) {
+    private fun write(ctx: Context, uri: Uri, reason: String, cancelled: () -> Boolean = { false },
+        bytes: ByteArray = report(ctx,reason).toByteArray(Charsets.UTF_8)) {
         if (!granted(ctx,uri)) throw ExportFailure(Issue.permission)
         val canRead = readable(ctx,uri)
-        val bytes = report(ctx,reason).toByteArray(Charsets.UTF_8)
         // fitReport bounds the report; this stays as a guard.
         if (bytes.size !in 1..MAX_REPORT_BYTES) throw ExportFailure(Issue.too_large)
         // Drive can expose a locally cached, seekable descriptor. Request a
@@ -447,13 +489,15 @@ internal object DiagnosticSync {
         try {
             connect(ctx,uri)
             marker(ctx).delete()
-            write(ctx,uri,"setup")
+            deliveryFile(ctx).delete()
+            latestDelivery = null
             val file = pointer(ctx)
             val stream = file.startWrite()
             try {
                 java.io.DataOutputStream(stream).writeUTF(uri.toString())
                 file.finishWrite(stream)
             } catch (e: Exception) { file.failWrite(stream); throw e }
+            refresh(ctx,"setup",{ false })?.let { throw ExportFailure(it) }
             schedule(ctx)
             failed(ctx).delete()
             Unit
@@ -483,7 +527,7 @@ internal object DiagnosticSync {
         runCatching {
             synchronized(lock) {
                 val uri = target(ctx) ?: return
-                if (!granted(ctx,uri)) return
+                if (!granted(ctx,uri) && !NasDiagnostics.configured(ctx)) return
                 if (scheduler(ctx).getPendingJob(1) == null) schedule(ctx)
                 val last = maxOf(marker(ctx).lastModified(),failed(ctx).lastModified())
                 if (System.currentTimeMillis() - last !in 0 until PERIOD) {
@@ -504,25 +548,56 @@ internal object DiagnosticSync {
     private fun refresh(ctx: Context, reason: String, cancelled: () -> Boolean, chosen: Uri? = null): Issue? =
         synchronized(lock) {
             if (cancelled()) return@synchronized Issue.destination
-            val uri = target(ctx) ?: return@synchronized Issue.destination
+            val uri = target(ctx)
+            if (uri == null && (chosen != null || reason == "scheduled")) return@synchronized Issue.destination
             if (chosen != null && chosen != uri) return@synchronized Issue.wrong_file
             // Android can run a newly registered periodic job immediately.
             // A successful setup, manual or catch-up write already covers it.
             if (reason == "scheduled" && !failed(ctx).exists() &&
                 System.currentTimeMillis() - marker(ctx).lastModified() in 0L until 60000L &&
-                runCatching { granted(ctx,uri) }.getOrDefault(false)) return@synchronized null
+                (delivery(ctx)?.get(0) == "success" || uri != null &&
+                runCatching { granted(ctx,uri) }.getOrDefault(false))) return@synchronized null
+            var nas = NasDiagnostics.Result.unexpected
+            var pending: File? = null
             val problem = try {
                 if (chosen != null) {
-                    connect(ctx,uri)
+                    connect(ctx,requireNotNull(uri))
                     if (scheduler(ctx).getPendingJob(1) == null) schedule(ctx)
                 }
-                write(ctx,uri,reason,cancelled)
+                val bytes = report(ctx,reason).toByteArray(Charsets.UTF_8)
+                if (bytes.size !in 1..MAX_REPORT_BYTES) throw ExportFailure(Issue.too_large)
+                // Persist the exact snapshot before either delivery attempt. Each failed
+                // export has its own file; later exports cannot overwrite an undelivered log.
+                val directory = File(ctx.noBackupFilesDir, "diagnostics-pending")
+                check(directory.isDirectory || directory.mkdirs())
+                val snapshot = File(directory, "diag-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}.txt")
+                val atomic = AtomicFile(snapshot)
+                val stream = atomic.startWrite()
+                try { stream.write(bytes); atomic.finishWrite(stream) }
+                catch (e: Exception) { atomic.failWrite(stream); throw e }
+                pending = snapshot
+                nas = NasDiagnostics.upload(ctx, bytes, snapshot.name, cancelled)
+                if (nas == NasDiagnostics.Result.success) {
+                    marker(ctx).outputStream().use { it.write(1) }
+                    failed(ctx).delete()
+                    snapshot.delete()
+                    recordDelivery(ctx, nas, uri, "not_attempted", snapshot.exists())
+                    return@synchronized null
+                }
+                if (cancelled()) throw ExportFailure(Issue.destination)
+                if (uri == null) throw ExportFailure(Issue.destination)
+                write(ctx,uri,reason,cancelled,bytes)
                 failed(ctx).delete()
+                if (verified(ctx).exists()) snapshot.delete()
+                recordDelivery(ctx, nas, uri, if (verified(ctx).exists()) "checked" else "unverified", snapshot.exists())
                 return@synchronized null
             } catch (e: ExportFailure) { e.issue }
             catch (_: SecurityException) { Issue.permission }
             catch (_: Exception) { Issue.unexpected }
-            if (!cancelled()) runCatching { failed(ctx).writeText(problem.name) }
+            if (!cancelled()) {
+                runCatching { failed(ctx).writeText(problem.name) }
+                recordDelivery(ctx, nas, uri, problem.name, pending?.exists() == true)
+            }
             problem
         }
 }

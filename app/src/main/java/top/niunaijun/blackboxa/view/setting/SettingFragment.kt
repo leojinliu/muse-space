@@ -1,6 +1,15 @@
 package top.niunaijun.blackboxa.view.setting
 
 import android.content.Intent
+import android.text.InputType
+import android.view.WindowManager
+import android.widget.EditText
+import android.widget.LinearLayout
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import top.niunaijun.blackboxa.view.main.NasDiagnostics
 import android.app.AlertDialog
 import androidx.core.app.NotificationManagerCompat
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks
@@ -24,6 +33,7 @@ class SettingFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.setting, rootKey)
 
+        initNasDiagnostics()
         initGms()
         initBatteryKeepAlive()
         val ctx = requireContext().applicationContext
@@ -71,6 +81,72 @@ class SettingFragment : PreferenceFragmentCompat() {
             val disableFlagSecurePreference: Preference = findPreference("disable_flag_secure")!!
             disableFlagSecurePreference.setDefaultValue(AppManager.mBlackBoxLoader.disableFlagSecure())
             disableFlagSecurePreference
+        }
+    }
+
+    private fun initNasDiagnostics() {
+        val preference = findPreference<Preference>("nas_diagnostics") ?: return
+        preference.isVisible = Build.VERSION.SDK_INT >= 34
+        val ctx = requireContext().applicationContext
+        fun summary() {
+            preference.summary = if (NasDiagnostics.configured(ctx))
+                "凭证已保存 · 诊断优先 NAS，失败回退已连接的 Drive 文件"
+            else "填写 Access Client ID、Client Secret 和工作区钥匙"
+        }
+        summary()
+        preference.setOnPreferenceClickListener {
+            val fields = listOf("Access Client ID", "Client Secret", "工作区钥匙").map { label ->
+                EditText(requireContext()).apply {
+                    hint = label
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    setSingleLine(true)
+                    isSaveEnabled = false
+                    if (Build.VERSION.SDK_INT >= 26) importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+                }
+            }
+            val layout = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.VERTICAL
+                val pad = (20 * resources.displayMetrics.density).toInt()
+                setPadding(pad, 0, pad, 0)
+                fields.forEach { addView(it) }
+            }
+            val dialog = AlertDialog.Builder(requireContext())
+                .setTitle("NAS 诊断导出")
+                .setMessage("凭证只保存在本机应用私有存储，不加入备份或诊断。留空保留已存值；“清除”删除全部凭证。保存后每次上传自动使用。")
+                .setView(layout)
+                .setPositiveButton("保存", null)
+                .setNeutralButton("清除", null)
+                .setNegativeButton(android.R.string.cancel, null).create()
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            dialog.setOnShowListener {
+                fun save(clear: Boolean) {
+                    val old = runCatching { NasDiagnostics.credentials(ctx) }.getOrNull()
+                    if (old == null) { preference.summary = "读取凭证失败：本地存储"; return }
+                    val values = if (clear) listOf("", "", "") else fields.map { it.text.toString().trim() }
+                        .zip(listOf(old.clientId, old.clientSecret, old.workspaceKey)) { entered, saved -> entered.ifEmpty { saved } }
+                    if (values.any { !NasDiagnostics.validValue(it) }) {
+                        fields.forEachIndexed { i, field -> if (!NasDiagnostics.validValue(values[i])) field.error = "仅接受非空白 ASCII 字符，最多 4096 字符" }
+                        return
+                    }
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = false
+                    lifecycleScope.launch {
+                        val saved = withContext(Dispatchers.IO) {
+                            runCatching { NasDiagnostics.save(ctx, NasDiagnostics.Credentials(values[0], values[1], values[2])) }.getOrDefault(false)
+                        }
+                        if (saved) { summary(); dialog.dismiss() }
+                        else {
+                            preference.summary = "保存凭证失败：本地存储"
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = true
+                        }
+                    }
+                }
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { save(false) }
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { save(true) }
+            }
+            dialog.show()
+            true
         }
     }
 

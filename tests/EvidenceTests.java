@@ -275,7 +275,7 @@ public final class EvidenceTests {
         String emptyOrigin = "method_dump push_origin_v1 found=0 targets=1\npush_origin_control observed=0\n";
         assertCandidateRetention(withUpstream, nextEmpty + emptyOrigin, withUpstream);
         assertCandidateRetention(origin, withUpstream + emptyOrigin, origin);
-        String originMode = "push_origin_scan_v1911 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+        String originMode = "push_origin_scan_v1912 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
         String originOnly = origin.replace("guest_invocation=0", "guest_invocation=0 scan_complete=1") + originMode;
         String originOnlyPartial = originOnly.replace("scan_complete=1", "scan_complete=0");
         String originOnlyEmpty = emptyOrigin + originMode;
@@ -288,20 +288,20 @@ public final class EvidenceTests {
         assertCandidateRetention(originOnly, originOnlyEmpty, originOnly);
         assertCandidateRetention(originOnly, withOrigin, originOnly);
         // Scan versions and match counters are controls, not evidence rows.
-        // A v196 report containing real evidence must allow a v1911 refresh.
-        String origin196 = originOnly.replace("push_origin_scan_v1911", "push_origin_scan_v196");
+        // A v196 report containing real evidence must allow a v1912 refresh.
+        String origin196 = originOnly.replace("push_origin_scan_v1912", "push_origin_scan_v196");
         String match1 = "push_origin_match_v1 dex_files=1 type_refs=1 normalized_type_refs=0 case_only_type_refs=0 method_refs=2 class_defs=1 case_sensitive=1\n";
         String match2 = match1.replace("dex_files=1", "dex_files=2");
         assertCandidateRetention(origin196, originOnly + match1, originOnly + match1);
-        String origin197 = originOnly.replace("push_origin_scan_v1911", "push_origin_scan_v197");
+        String origin197 = originOnly.replace("push_origin_scan_v1912", "push_origin_scan_v197");
         assertCandidateRetention(origin197 + match1, originOnly + match2, originOnly + match2);
         assertCandidateRetention(originOnly + match1, originOnly + match2, originOnly + match2);
         assertCandidateRetention(originOnly + match1, originOnlyEmpty + match2, originOnly + match1);
         assertCandidateRetention(emptyOrigin + match1, originOnlyEmpty + match2, originOnlyEmpty + match2);
         // Device v198/v199 report: a case-only type ref, but no origin evidence.
-        // The v1911 report must replace it and retain the actual resolved spelling.
+        // The v1912 report must replace it and retain the actual resolved spelling.
         String oldCaseOnly = (originOnlyEmpty + match1)
-                .replace("push_origin_scan_v1911", "push_origin_scan_v198")
+                .replace("push_origin_scan_v1912", "push_origin_scan_v198")
                 .replace("type_refs=1 normalized", "type_refs=0 normalized")
                 .replace("case_only_type_refs=0 method_refs=2 class_defs=1", "case_only_type_refs=1 method_refs=0 class_defs=0");
         String resolved = originOnly.replace("LX/5uf;", "LX/5uF;")
@@ -310,11 +310,33 @@ public final class EvidenceTests {
         assertCandidateRetention(oldCaseOnly, resolved, resolved);
         assertCandidateRetention(resolved, oldCaseOnly, resolved);
         assertCandidateRetention(resolved, resolved.replace("scan_complete=1", "scan_complete=0"), resolved);
-        // 1.9.11 must refresh local 1.9.10 reports without losing resolved evidence.
-        String previousResolved = resolved.replace("push_origin_scan_v1911", "push_origin_scan_v1910");
+        // 1.9.12 must refresh local 1.9.10 reports without losing resolved evidence.
+        String previousResolved = resolved.replace("push_origin_scan_v1912", "push_origin_scan_v1910");
         assertCandidateRetention(previousResolved, resolved, resolved);
         assertCandidateRetention(resolved, previousResolved, resolved);
         assertCandidateRetention(previousResolved, originOnlyEmpty, previousResolved);
+        String chainHeader = "method_dump push_chain_v1912 found=3 read_only=1 scan_complete=1 reason=none\n";
+        String chainRows = "push_chain_field LX/BGH;.state:LX/DHP; access=1 static=0\n"
+                + "push_chain_signature LX/3U8;.A04(LX/4y3;)LX/7Kz; access=9 code=1\n"
+                + "push_chain_invoke depth=1 caller=LX/Hop;.a()V target=LX/Other;.b()V\n"
+                + "push_origin_entry_caller source=0 dex=1 caller=LX/Caller;.a()V target=LX/5uF;.run()V\n";
+        String chain = resolved + chainHeader + chainRows;
+        assertCandidateRetention(previousResolved, chain, chain);
+        assertCandidateRetention(chain, previousResolved, chain);
+        for (String row : chainRows.split("\n"))
+            assertCandidateRetention(chain, chain.replace(row + "\n", ""), chain);
+        assertCandidateRetention(chain, chain.replace(chainHeader, chainHeader.replace("scan_complete=1", "scan_complete=0")), chain);
+        // Positive new-target evidence is not blocked by a previous-version full origin budget.
+        String partialChain = originOnlyEmpty + chainHeader.replace("scan_complete=1", "scan_complete=0") + chainRows;
+        assertCandidateRetention(previousResolved, partialChain, partialChain);
+        // A capped one-hop dump must not weaken the independent caller coverage guard.
+        String callersComplete = "push_origin_callers_v1912 scope=static_noarg_void_and_run scan_complete=1 reason=none\n";
+        String chainWithCompleteCallers = partialChain + callersComplete;
+        String callersIncomplete = chainWithCompleteCallers.replace(callersComplete,
+                callersComplete.replace("scan_complete=1 reason=none", "scan_complete=0 reason=deadline"));
+        assertCandidateRetention(chainWithCompleteCallers, callersIncomplete, chainWithCompleteCallers);
+        assertCandidateRetention(chainWithCompleteCallers, partialChain, chainWithCompleteCallers);
+        assertCandidateRetention(callersIncomplete, chainWithCompleteCallers, chainWithCompleteCallers);
         for (String line : resolved.split("\n")) {
             if (line.matches("push_origin_(field|signature|invoke|caller|string) .*"))
                 assertCandidateRetention(resolved, resolved.replace(line + "\n", ""), resolved);
