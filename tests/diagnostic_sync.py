@@ -111,7 +111,7 @@ fixtures = {
  }
 }""",
 "androidx.annotation.RequiresApi": "public @interface RequiresApi { int value(); }",
-"top.niunaijun.blackboxa.BuildConfig": "public class BuildConfig { public static final String VERSION_NAME=\"1.9.19\"; public static final int VERSION_CODE=599; }",
+"top.niunaijun.blackboxa.BuildConfig": "public class BuildConfig { public static final String VERSION_NAME=\"1.9.20\"; public static final int VERSION_CODE=600; }",
 "android.content.Intent":"public class Intent {public static final String ACTION_BATTERY_CHANGED=\"battery\"; public int getIntExtra(String key,int fallback){return key.equals(\"level\")?50:key.equals(\"scale\")?100:2;}}",
 "android.content.BroadcastReceiver":"public abstract class BroadcastReceiver {}",
 "android.content.IntentFilter":"public class IntentFilter {public IntentFilter(String action){}}",
@@ -233,7 +233,7 @@ host+"TestSync":"""public class TestSync {
          .matches("path=shared/tasks/diag/diag-[0-9]+-[a-f0-9-]+[.]txt");
      assert getRequestMethod().equals("PUT") && !getInstanceFollowRedirects();
      assert getConnectTimeout()==10000 && getReadTimeout()==15000;
-     assert getRequestProperty("User-Agent").equals("MuseSpace/1.9.19");
+     assert getRequestProperty("User-Agent").equals("MuseSpace/1.9.20");
      assert getRequestProperty("CF-Access-Client-Id").equals("TEST_ID_1912");
      assert getRequestProperty("CF-Access-Client-Secret").equals("TEST_SECRET_1912");
      assert getRequestProperty("Authorization").equals("Bearer TEST_KEY_1912");

@@ -1998,8 +1998,8 @@ public final class NotificationChecks {
                         if (lock == null) return;
                         String existing = readPresenceCandidates(ctx);
                         if (text.equals(existing)) return;
-                        boolean attachReport = text.contains("\nattach_push_v1919 ");
-                        boolean previousAttach = existing != null && existing.contains("\nattach_push_v1919 ");
+                        boolean attachReport = text.contains("\nattach_push_v1920 ");
+                        boolean previousAttach = existing != null && existing.contains("\nattach_push_v1920 ");
                         if (previousAttach && !attachReport) return;
                         boolean attachUpgrade = attachReport && !previousAttach
                                 && java.util.regex.Pattern.compile("(?m)^attach_push_reference ").matcher(text).find();
@@ -2009,17 +2009,17 @@ public final class NotificationChecks {
                                 if (row.matches("attach_push_(reference|argument|signature|invoke|resolution|unresolved|field|method|field_access|control|schedule) .*")
                                         && !nextRows.contains(row)) return;
                             }
-                            for (String lane : new String[]{"a06", "ak5", "73x", "attach"}) {
-                                String full = "(?m)^attach_push_" + lane + "_v1919 scan_complete=1 ";
+                            for (String lane : new String[]{"ak5", "a02", "6v0", "5v1", "a06", "73x", "attach"}) {
+                                String full = "(?m)^attach_push_" + lane + "_v1920 scan_complete=1 ";
                                 if (java.util.regex.Pattern.compile(full).matcher(existing).find()
                                         && !java.util.regex.Pattern.compile(full).matcher(text).find()) return;
                             }
                         }
-                        String chainMode = "\npush_origin_scan_v1919 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+                        String chainMode = "\npush_origin_scan_v1920 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
                         boolean chainReport = text.contains(chainMode);
                         boolean previousChain = existing != null && existing.contains(chainMode);
-                        boolean referenceReport = text.contains("\npush_refs_v1919 ");
-                        boolean previousReferences = existing != null && existing.contains("\npush_refs_v1919 ");
+                        boolean referenceReport = text.contains("\npush_refs_v1920 ");
+                        boolean previousReferences = existing != null && existing.contains("\npush_refs_v1920 ");
                         if (previousReferences && !referenceReport) return;
                         boolean referenceUpgrade = referenceReport && !previousReferences
                                 && java.util.regex.Pattern.compile("(?m)^push_refs_(singleton|upstream)_reference ").matcher(text).find();
@@ -2030,7 +2030,7 @@ public final class NotificationChecks {
                                         && !nextRows.contains(row)) return;
                             }
                             for (String lane : new String[]{"singleton", "upstream"}) {
-                                String full = "(?m)^push_refs_" + lane + "_v1919 scan_complete=1 ";
+                                String full = "(?m)^push_refs_" + lane + "_v1920 scan_complete=1 ";
                                 if (java.util.regex.Pattern.compile(full).matcher(existing).find()
                                         && !java.util.regex.Pattern.compile(full).matcher(text).find()) return;
                             }
@@ -2047,19 +2047,19 @@ public final class NotificationChecks {
                                 if (row.matches("(push_chain_(field|signature|invoke)|push_origin_entry_caller) .*")
                                         && !nextRows.contains(row)) return;
                             }
-                            String completePattern = "(?m)^method_dump push_chain_v1919 .* scan_complete=1 ";
+                            String completePattern = "(?m)^method_dump push_chain_v1920 .* scan_complete=1 ";
                             if (java.util.regex.Pattern.compile(completePattern).matcher(existing).find()
                                     && !java.util.regex.Pattern.compile(completePattern).matcher(text).find()) return;
                             // Caller coverage can be complete while the separate one-hop
                             // dump is capped. Preserve that independent completeness too.
-                            String callersComplete = "(?m)^push_origin_callers_v1919 .* scan_complete=1 ";
+                            String callersComplete = "(?m)^push_origin_callers_v1920 .* scan_complete=1 ";
                             if (java.util.regex.Pattern.compile(callersComplete).matcher(existing).find()
                                     && !java.util.regex.Pattern.compile(callersComplete).matcher(text).find()) return;
                         }
                         // 1.9.6 retires every other scan. Their rows/counts must not
                         // prevent an origin-only refresh, even for the same origin rows.
                         // The origin evidence guard above still rejects any lost row.
-                        String originMode = "\npush_origin_scan_v1919 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+                        String originMode = "\npush_origin_scan_v1920 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
                         boolean originOnlyReport = text.contains(originMode);
                         if (existing != null && existing.contains(originMode)) {
                             if (!originOnlyReport) return;
