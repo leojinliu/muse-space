@@ -1489,7 +1489,7 @@ class BlackBoxLoader {
             if (targetsDropped > 0) reasons.add("one_hop_target_cap")
             val full = complete && omitted == 0L && targetsDropped == 0L
             return buildString {
-                append("method_dump push_chain_v1912 found=${defined.size} read_only=1 values=0 content=0 guest_invocation=0")
+                append("method_dump push_chain_v1913 found=${defined.size} read_only=1 values=0 content=0 guest_invocation=0")
                 append(" scan_complete=${if (full) 1 else 0} deadline_hit=${if (deadline) 1 else 0} reason=${reasons.joinToString(",").ifEmpty { "none" }}\n")
                 append("push_chain_coverage sources_completed=$sourcesFinished/$sourcesTotal classes_scanned=$classesScanned/$classesTotal")
                 append(" class_percent=${if (classesTotal == 0L) 0 else classesScanned * 100 / classesTotal} denominator=known_dex")
@@ -1501,7 +1501,7 @@ class BlackBoxLoader {
                 }
                 append("push_chain_one_hop targets=${targets.size} defined=${targetDefinitions.size} targets_dropped=$targetsDropped lines_omitted=${hop.second + missing.second}\n")
                 append(missing.first).append(hop.first)
-                append("push_origin_callers_v1912 scope=static_noarg_void_and_run scan_complete=${if (complete && calls.second == 0L) 1 else 0}")
+                append("push_origin_callers_v1913 scope=static_noarg_void_and_run scan_complete=${if (complete && calls.second == 0L) 1 else 0}")
                 append(" reason=${if (!complete) (reasons.filter { it != "output_budget" && it != "one_hop_target_cap" } + if (calls.second > 0) listOf("output_budget") else emptyList()).joinToString(",") else if (calls.second > 0) "output_budget" else "none"}")
                 append(" lines_omitted=${calls.second} dispatch=explicit_dex_invokes dynamic_dispatch=not_inferred\n")
                 append(calls.first)
@@ -4879,7 +4879,7 @@ class BlackBoxLoader {
     companion object {
         private val pushOriginProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val PUSH_ORIGIN_SCAN_MODE =
-            "push_origin_scan_v1912 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n"
+            "push_origin_scan_v1913 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n"
         private val lifecycleProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val TAG = "BlackBoxLoader"
         private const val MUSE_PKG = "com.facebook.aura"

@@ -111,7 +111,7 @@ fixtures = {
  }
 }""",
 "androidx.annotation.RequiresApi": "public @interface RequiresApi { int value(); }",
-"top.niunaijun.blackboxa.BuildConfig": "public class BuildConfig { public static final String VERSION_NAME=\"1.9.12\"; public static final int VERSION_CODE=592; }",
+"top.niunaijun.blackboxa.BuildConfig": "public class BuildConfig { public static final String VERSION_NAME=\"1.9.13\"; public static final int VERSION_CODE=593; }",
 "android.content.Intent":"public class Intent {public static final String ACTION_BATTERY_CHANGED=\"battery\"; public int getIntExtra(String key,int fallback){return key.equals(\"level\")?50:key.equals(\"scale\")?100:2;}}",
 "android.content.BroadcastReceiver":"public abstract class BroadcastReceiver {}",
 "android.content.IntentFilter":"public class IntentFilter {public IntentFilter(String action){}}",
@@ -192,6 +192,13 @@ host+"TestSync":"""public class TestSync {
  }
  static int httpStatus=201, puts;
  static byte[] nasBytes;
+ static String reloadDelivery(){
+   try {
+     var field=DiagnosticSync.class.getDeclaredField("latestDelivery");
+     field.setAccessible(true);field.set(null,null);
+     return sync.deliveryMessage(ctx);
+   } catch(ReflectiveOperationException e){throw new AssertionError(e);}
+ }
  static class NasConnection extends java.net.HttpURLConnection {
    ByteArrayOutputStream body=new ByteArrayOutputStream();
    NasConnection(java.net.URL url){super(url);}
@@ -201,10 +208,12 @@ host+"TestSync":"""public class TestSync {
    public OutputStream getOutputStream(){
      puts++;
      assert url.getHost().equals("workspace.nobaddays.eu.cc");
-     assert url.getPath().matches("/shared/tasks/diag/diag-[0-9]+-[a-f0-9-]+[.]txt");
+     assert url.getPath().equals("/v1/file");
+     assert java.net.URLDecoder.decode(url.getQuery(),java.nio.charset.StandardCharsets.UTF_8)
+         .matches("path=shared/tasks/diag/diag-[0-9]+-[a-f0-9-]+[.]txt");
      assert getRequestMethod().equals("PUT") && !getInstanceFollowRedirects();
      assert getConnectTimeout()==10000 && getReadTimeout()==15000;
-     assert getRequestProperty("User-Agent").equals("MuseSpace/1.9.12");
+     assert getRequestProperty("User-Agent").equals("MuseSpace/1.9.13");
      assert getRequestProperty("CF-Access-Client-Id").equals("TEST_ID_1912");
      assert getRequestProperty("CF-Access-Client-Secret").equals("TEST_SECRET_1912");
      assert getRequestProperty("Authorization").equals("Bearer TEST_KEY_1912");
@@ -218,6 +227,7 @@ host+"TestSync":"""public class TestSync {
      return httpStatus;
    }
    public InputStream getInputStream(){throw new AssertionError("must not read auth response body");}
+   public InputStream getErrorStream(){throw new AssertionError("must not read error response body");}
  }
  public static void main(String[] args){
    java.net.URL.setURLStreamHandlerFactory(protocol -> protocol.equals("https") ? new java.net.URLStreamHandler(){
@@ -419,14 +429,16 @@ host+"TestSync":"""public class TestSync {
    sync.enable(ctx,uri);
    assert puts==2 && cr.writes==driveBefore; // setup also prefers NAS
    assert sync.update(ctx,()->false) && puts==2; // first scheduled tick coalesced
-   int[] statuses={302,401,403,429,500,0,-1,-2};
-   String[] categories={"redirect","authentication","authentication","client_error","server_error","timeout","tls","network"};
+   int[] statuses={302,401,403,404,429,500,101,0,-1,-2};
+   String[] categories={"redirect","authentication","authentication","client_error","client_error","server_error","unexpected_status","timeout","tls","network"};
    for(int i=0;i<statuses.length;i++){
      httpStatus=statuses[i];
      int oldWrites=cr.writes;
      assert sync.manual(ctx)==null && cr.writes==oldWrites+1;
      assert Arrays.equals(nasBytes,cr.output.toByteArray()); // same snapshot, no regenerated log
-     assert sync.deliveryMessage(ctx).contains(categories[i]):sync.deliveryMessage(ctx);
+     String expected=categories[i]+(statuses[i]>0?" ("+statuses[i]+")":"")+" →";
+     assert sync.deliveryMessage(ctx).contains(expected):sync.deliveryMessage(ctx);
+     assert reloadDelivery().contains(expected):sync.deliveryMessage(ctx);
      assert !sync.deliveryMessage(ctx).contains("TEST_") && !sync.report(ctx).contains("TEST_");
    }
    File pending=new File("diagnostics-pending");
@@ -444,10 +456,17 @@ host+"TestSync":"""public class TestSync {
    assert nas.save(ctx,new NasDiagnostics.Credentials("","",""));
    assert sync.manual(ctx)==null && puts==sent && sync.deliveryMessage(ctx).contains("missing_credentials");
    assert nas.save(ctx,credentials);
-   assert nas.upload(ctx,new byte[]{1},"diag-1-abc.txt",()->true)==NasDiagnostics.Result.cancelled && puts==sent;
+   assert nas.upload(ctx,new byte[]{1},"diag-1-abc.txt",()->true).getCategory()==NasDiagnostics.Category.cancelled && puts==sent;
    sync.disable(ctx);
    assert !sync.update(ctx,()->false) && puts==sent;
-   System.out.println("PASS NAS credentials/header/UA, no redirect, success without Drive, setup priority, same-byte fallback, failure categories, durable snapshots, stop/cancel and privacy");
+   httpStatus=404;
+   assert sync.manual(ctx)==DiagnosticSync.Issue.destination && puts==sent+1;
+   assert reloadDelivery().contains("client_error (404)") && sync.deliveryMessage(ctx).contains("副本已保留");
+   try(var out=new DataOutputStream(new FileOutputStream("diagnostics-delivery"))){
+     out.writeUTF("client_error,Drive,checked,0");
+   }catch(IOException e){throw new AssertionError(e);}
+   assert reloadDelivery().contains("NAS：client_error → Drive："); // pre-1.9.13 record
+   System.out.println("PASS NAS URL/credentials/header/UA, no redirect, success without Drive, setup priority, same-byte fallback, HTTP error status UI/persistence, legacy records, durable snapshots, stop/cancel and privacy");
  }
 }"""
 }

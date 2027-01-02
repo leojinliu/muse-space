@@ -1992,7 +1992,7 @@ public final class NotificationChecks {
                         if (lock == null) return;
                         String existing = readPresenceCandidates(ctx);
                         if (text.equals(existing)) return;
-                        String chainMode = "\npush_origin_scan_v1912 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+                        String chainMode = "\npush_origin_scan_v1913 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
                         boolean chainReport = text.contains(chainMode);
                         boolean previousChain = existing != null && existing.contains(chainMode);
                         // New targets must replace older-version caches even when the old
@@ -2007,19 +2007,19 @@ public final class NotificationChecks {
                                 if (row.matches("(push_chain_(field|signature|invoke)|push_origin_entry_caller) .*")
                                         && !nextRows.contains(row)) return;
                             }
-                            String completePattern = "(?m)^method_dump push_chain_v1912 .* scan_complete=1 ";
+                            String completePattern = "(?m)^method_dump push_chain_v1913 .* scan_complete=1 ";
                             if (java.util.regex.Pattern.compile(completePattern).matcher(existing).find()
                                     && !java.util.regex.Pattern.compile(completePattern).matcher(text).find()) return;
                             // Caller coverage can be complete while the separate one-hop
                             // dump is capped. Preserve that independent completeness too.
-                            String callersComplete = "(?m)^push_origin_callers_v1912 .* scan_complete=1 ";
+                            String callersComplete = "(?m)^push_origin_callers_v1913 .* scan_complete=1 ";
                             if (java.util.regex.Pattern.compile(callersComplete).matcher(existing).find()
                                     && !java.util.regex.Pattern.compile(callersComplete).matcher(text).find()) return;
                         }
                         // 1.9.6 retires every other scan. Their rows/counts must not
                         // prevent an origin-only refresh, even for the same origin rows.
                         // The origin evidence guard above still rejects any lost row.
-                        String originMode = "\npush_origin_scan_v1912 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+                        String originMode = "\npush_origin_scan_v1913 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
                         boolean originOnlyReport = text.contains(originMode);
                         if (existing != null && existing.contains(originMode)) {
                             if (!originOnlyReport) return;

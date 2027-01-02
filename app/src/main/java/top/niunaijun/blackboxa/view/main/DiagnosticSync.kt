@@ -346,18 +346,20 @@ internal object DiagnosticSync {
     private fun delivery(ctx: Context): List<String>? = latestDelivery ?: runCatching {
         deliveryFile(ctx).openRead().use { input ->
             val row = java.io.DataInputStream(input).readUTF().split(',')
-            require(row.size == 4 && input.read() == -1)
-            NasDiagnostics.Result.valueOf(row[0])
+            require(row.size in 4..5 && input.read() == -1)
+            NasDiagnostics.Category.valueOf(row[0])
             require(row[1] in listOf("Drive", "device", "provider", "unset"))
             require(row[2] in listOf("not_attempted", "checked", "unverified") || Issue.values().any { it.name == row[2] })
             require(row[3] in listOf("0", "1"))
+            require(row.getOrNull(4).isNullOrEmpty() || row[4].toIntOrNull() != null)
             row
         }
     }.getOrNull()
 
     private fun recordDelivery(ctx: Context, nas: NasDiagnostics.Result, uri: Uri?, result: String, retained: Boolean) {
-        // Fixed categories only; no URL, credentials, provider text or exception message.
-        val row = listOf(nas.name, destination(uri), result, if (retained) "1" else "0")
+        // Fixed categories and HTTP status only; no URL, credentials, provider text or exception message.
+        val row = listOf(nas.category.name, destination(uri), result, if (retained) "1" else "0",
+            nas.httpStatus?.toString() ?: "")
         latestDelivery = row // UI stays accurate even if persisting status fails.
         runCatching {
             val file = deliveryFile(ctx)
@@ -372,8 +374,9 @@ internal object DiagnosticSync {
     fun deliveryMessage(ctx: Context): String {
         val row = delivery(ctx) ?: return "尚无上传结果"
         val local = if (row[3] == "1") " · 诊断副本已保留在本机" else ""
+        val httpStatus = row.getOrNull(4)?.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: ""
         return if (row[0] == "success") "NAS：上传成功（服务器已接受）$local"
-        else "NAS：${row[0]} → ${if (row[1] == "unset") "Drive" else row[1]}：" + when (row[2]) {
+        else "NAS：${row[0]}$httpStatus → ${if (row[1] == "unset") "Drive" else row[1]}：" + when (row[2]) {
             "checked" -> "本机文件核对成功，云端同步未确认"
             "unverified" -> "已写入，未核对"
             "destination" -> "未连接文件，请设置 Auto export / Drive 回退文件"
@@ -557,7 +560,7 @@ internal object DiagnosticSync {
                 System.currentTimeMillis() - marker(ctx).lastModified() in 0L until 60000L &&
                 (delivery(ctx)?.get(0) == "success" || uri != null &&
                 runCatching { granted(ctx,uri) }.getOrDefault(false))) return@synchronized null
-            var nas = NasDiagnostics.Result.unexpected
+            var nas = NasDiagnostics.Result(NasDiagnostics.Category.unexpected)
             var pending: File? = null
             val problem = try {
                 if (chosen != null) {
@@ -577,7 +580,7 @@ internal object DiagnosticSync {
                 catch (e: Exception) { atomic.failWrite(stream); throw e }
                 pending = snapshot
                 nas = NasDiagnostics.upload(ctx, bytes, snapshot.name, cancelled)
-                if (nas == NasDiagnostics.Result.success) {
+                if (nas.category == NasDiagnostics.Category.success) {
                     marker(ctx).outputStream().use { it.write(1) }
                     failed(ctx).delete()
                     snapshot.delete()
