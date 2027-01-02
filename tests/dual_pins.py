@@ -1895,6 +1895,14 @@ class Rewrite {
             raise SystemExit(0)
         launch_cases=("LaunchSwitch","LaunchQueued","LaunchDeath","LaunchLive","LaunchCreated",
                       "LaunchAlreadyDead","LaunchRevoked","LaunchUnknown","LaunchRepeat")
+        if os.environ.get("EXIT_LINK_ONLY"):
+            seed=t/"exitSeed";seed.mkdir()
+            run_source(seed,"singleSeed","SourceChecks")
+            for suffix in ("CachedVisible","CachedStopped","CachedRace","CachedLive","Death","LaunchDeath"):
+                folder=t/("exit"+suffix)
+                shutil.copytree(seed,folder)
+                run_source(folder,"singleBoot"+suffix,"SourceChecks")
+            raise SystemExit(0)
         if os.environ.get("LAUNCH_ONLY"):
             seed=t/"launchSeed";seed.mkdir()
             run_source(seed,"singleSeed","SourceChecks")

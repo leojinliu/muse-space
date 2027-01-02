@@ -13,7 +13,7 @@ for sig in ('public ProcessRecord findProcessRecord(', 'public void killPackageA
             'public void killAllByPackageName(', 'boolean prepareTokenProcess(',
             'public ProcessRecord findProcessByPid(', 'boolean canRecoverMuse('):
     start+=method(pm,sig)
-init=method(pm,'private boolean initAppProcessL(')
+init=method(pm,'private static final class ExitEpoch')+method(pm,'private boolean initAppProcessL(')
 remove=method(read('MuseProcesses'),'static boolean removeExact(')
 binder=method(read('BundleCompat'),'public static IBinder getBinder(Bundle bundle')
 provider=method(read('ProviderCall'),'public static Bundle callSafely(')

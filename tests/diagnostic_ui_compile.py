@@ -11,7 +11,7 @@ from kotlin_harness import ROOT, CACHE, compile_kotlin
 
 sources = ROOT/'app/src/main/java/top/niunaijun/blackboxa'
 fixtures = {
- 'top.niunaijun.blackboxa.BuildConfig': 'object BuildConfig { const val VERSION_NAME="1.9.12"; const val VERSION_CODE=592 }',
+ 'top.niunaijun.blackboxa.BuildConfig': 'object BuildConfig { const val VERSION_NAME="1.9.16"; const val VERSION_CODE=596 }',
  'top.niunaijun.blackboxa.app.AppManager': '''object AppManager { val mBlackBoxLoader=Loader() }
  class Loader {
   fun daemonEnable()=false; fun hideRoot()=false; fun presenceEnable()=false; fun disableFlagSecure()=false
@@ -20,7 +20,7 @@ fixtures = {
  }''',
  'top.niunaijun.blackbox.BlackBoxCore': 'object BlackBoxCore { fun get()=this; val isSupportGms=true }',
  'top.niunaijun.blackbox.core.system.notification.NotificationChecks': '''object NotificationChecks {
-  const val PRESENCE_CANDIDATE_MAX_BYTES=60000
+  const val PRESENCE_CANDIDATE_MAX_BYTES=128000
   fun recent(c:android.content.Context)=""; fun diagnostics(c:android.content.Context)=""
   fun checkinProbeCounters(c:android.content.Context)=""
   object Registration { fun report(c:android.content.Context,t:Long)="" }

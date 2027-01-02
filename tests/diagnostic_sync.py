@@ -111,7 +111,7 @@ fixtures = {
  }
 }""",
 "androidx.annotation.RequiresApi": "public @interface RequiresApi { int value(); }",
-"top.niunaijun.blackboxa.BuildConfig": "public class BuildConfig { public static final String VERSION_NAME=\"1.9.12\"; public static final int VERSION_CODE=592; }",
+"top.niunaijun.blackboxa.BuildConfig": "public class BuildConfig { public static final String VERSION_NAME=\"1.9.16\"; public static final int VERSION_CODE=596; }",
 "android.content.Intent":"public class Intent {public static final String ACTION_BATTERY_CHANGED=\"battery\"; public int getIntExtra(String key,int fallback){return key.equals(\"level\")?50:key.equals(\"scale\")?100:2;}}",
 "android.content.BroadcastReceiver":"public abstract class BroadcastReceiver {}",
 "android.content.IntentFilter":"public class IntentFilter {public IntentFilter(String action){}}",
@@ -121,7 +121,18 @@ fixtures = {
  public PackageInfo getPackageInfo(String name,int flags){assert name.equals("host");return new PackageInfo();}
 }""",
 "android.app.ApplicationExitInfo":"""public record ApplicationExitInfo(String getProcessName,long getTimestamp,int getReason,int getStatus) {
- public String getDescription(){throw new AssertionError("description read");}
+ public static Map<Long,String> tags=new HashMap<>();
+ public static int uid=42;
+ public int getRealUid(){return uid;}
+ public int getImportance(){return 100;}
+ public byte[] getProcessStateSummary(){
+  String tag=tags.get(getTimestamp);
+  return tag==null?null:tag.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+ }
+ public String getDescription(){
+  if(getReason!=6)throw new AssertionError("non-ANR description");
+  return getTimestamp==50000 ? "Input dispatching timed out (SECRET)" : "SECRET";
+ }
  public InputStream getTraceInputStream(){throw new AssertionError("trace read");}
 }""",
 "android.app.ActivityManager":"""public class ActivityManager {
@@ -160,6 +171,7 @@ fixtures = {
  public void failWrite(FileOutputStream out)throws IOException{out.close();delete();}
  public void delete(){file.delete();}
 }""",
+"android.os.Process":"public class Process {public static int myUid(){return 42;}}",
 "android.os.Build":"public class Build { public static class VERSION{public static int SDK_INT=34;} }",
 "androidx.core.app.NotificationManagerCompat":"""public class NotificationManagerCompat {
  public static NotificationManagerCompat from(Context ctx){return new NotificationManagerCompat();}
@@ -175,7 +187,7 @@ host+"SpaceSessions":"""public class SpaceSessions {
  public String reportForHelp(){return events;}
 }""",
 "top.niunaijun.blackbox.core.system.notification.NotificationChecks":"""public class NotificationChecks {
- public static final int PRESENCE_CANDIDATE_MAX_BYTES=60000;
+ public static final int PRESENCE_CANDIDATE_MAX_BYTES=128000;
  public static String checkinProbeCounters(Context c){return "";}
  public static class Registration {public static String report(Context c,long since){return since>0?"reset_ok":"initial";}}
  public static String diagnostics(Context c){return "resume_bound\\nLast app request (any profile) 2026-01-01T00:00:00.000Z\\n2026-01-01T00:00:00Z  old_push";}
@@ -192,6 +204,13 @@ host+"TestSync":"""public class TestSync {
  }
  static int httpStatus=201, puts;
  static byte[] nasBytes;
+ static String reloadDelivery(){
+   try {
+     var field=DiagnosticSync.class.getDeclaredField("latestDelivery");
+     field.setAccessible(true);field.set(null,null);
+     return sync.deliveryMessage(ctx);
+   } catch(ReflectiveOperationException e){throw new AssertionError(e);}
+ }
  static class NasConnection extends java.net.HttpURLConnection {
    ByteArrayOutputStream body=new ByteArrayOutputStream();
    NasConnection(java.net.URL url){super(url);}
@@ -201,10 +220,12 @@ host+"TestSync":"""public class TestSync {
    public OutputStream getOutputStream(){
      puts++;
      assert url.getHost().equals("workspace.nobaddays.eu.cc");
-     assert url.getPath().matches("/shared/tasks/diag/diag-[0-9]+-[a-f0-9-]+[.]txt");
+     assert url.getPath().equals("/v1/file");
+     assert java.net.URLDecoder.decode(url.getQuery(),java.nio.charset.StandardCharsets.UTF_8)
+         .matches("path=shared/tasks/diag/diag-[0-9]+-[a-f0-9-]+[.]txt");
      assert getRequestMethod().equals("PUT") && !getInstanceFollowRedirects();
      assert getConnectTimeout()==10000 && getReadTimeout()==15000;
-     assert getRequestProperty("User-Agent").equals("MuseSpace/1.9.12");
+     assert getRequestProperty("User-Agent").equals("MuseSpace/1.9.16");
      assert getRequestProperty("CF-Access-Client-Id").equals("TEST_ID_1912");
      assert getRequestProperty("CF-Access-Client-Secret").equals("TEST_SECRET_1912");
      assert getRequestProperty("Authorization").equals("Bearer TEST_KEY_1912");
@@ -218,6 +239,7 @@ host+"TestSync":"""public class TestSync {
      return httpStatus;
    }
    public InputStream getInputStream(){throw new AssertionError("must not read auth response body");}
+   public InputStream getErrorStream(){throw new AssertionError("must not read error response body");}
  }
  public static void main(String[] args){
    java.net.URL.setURLStreamHandlerFactory(protocol -> protocol.equals("https") ? new java.net.URLStreamHandler(){
@@ -239,6 +261,35 @@ host+"TestSync":"""public class TestSync {
    assert first.contains("Host at export · background restricted on · device idle off · power save mode on · interactive on · battery 50% · charging on · battery optimization exempt off · data saver restricted"):first;
    assert first.contains("No matching exit records"):first;
    var exits=android.app.ActivityManager.rows;
+   String j="J123456789abcdef0P12";
+   String prev="J123456789abcdef1P12";
+   var tags=android.app.ApplicationExitInfo.tags;
+   tags.put(50000L,"MS15/1/muse_main/abcdef/"+j+"/12000");
+   tags.put(50001L,"MS15/1/gms_persistent/abcdef/"+prev+"/50001");
+   tags.put(50002L,"MS15/2/muse_main/abcdef/"+j+"/12000"); // wrong slot
+   tags.put(50003L,"MS15/1/muse_main/abcdef/"+j+"/50004"); // future
+   tags.put(50004L,"MS15/1/muse_main/abcdef/"+j+"/11000 SECRET");
+   tags.put(50005L,"MS15/1/muse_main/abcdef/"+j+"/9999"); // pre-update
+   tags.put(50006L,"SECRET".repeat(50));
+   for(long t=50000;t<=50007;t++)exits.add(new android.app.ApplicationExitInfo("host:p1",t,6,0));
+   String old=SpaceSessions.INSTANCE.events;
+   SpaceSessions.INSTANCE.events="Earlier process\\n1970-01-01T00:00:48Z  F1 S1 death_visible "+prev+
+    "\\nCurrent process\\n1970-01-01T00:00:19Z  F1 S3 back_parked T3 "+j+
+    "\\n1970-01-01T00:00:49Z  F1 S1 death_visible T1 +99ms "+j+
+    "\\n1970-01-01T00:00:50Z  F1 S2 death_background T2 "+j+
+    "\\n1970-01-01T00:00:50.315Z  F1 S1 death_home_hint T1 "+j+
+    "\\n1970-01-01T00:00:51Z  F1 S4 back_yielded T4 "+prev;
+   String linked=sync.report(ctx).split("Shortcuts ·")[0];
+   assert linked.contains("owner=muse_main profile=abcdef "+j+" space30=cur/F1/S1/death_visible@-1000ms,cur/F1/S2/death_background@0ms,cur/F1/S1/death_home_hint@315ms"):linked;
+   assert linked.contains("owner=gms_persistent profile=abcdef "+prev+" anr=unknown"):linked;
+   assert linked.contains("anr=input state=foreground") && !linked.contains("SECRET") && !linked.contains("host:p1"):linked;
+   assert !linked.contains("prev/") && !linked.contains("back_parked") && !linked.contains("back_yielded"):linked;
+   assert linked.lines().filter(line->line.contains("owner=unknown")).count()==6:linked;
+   android.app.ApplicationExitInfo.uid=43;
+   assert !sync.report(ctx).contains("owner=muse_main");
+   android.app.ApplicationExitInfo.uid=42;
+   tags.clear(); exits.clear(); SpaceSessions.INSTANCE.events=old;
+   System.out.println("PASS 1.9.16 same slot, epoch isolation, two Spaces, +/-30s, unknowns, ANR type and privacy");
    exits.add(new android.app.ApplicationExitInfo("host",10000,4,0));
    exits.add(new android.app.ApplicationExitInfo("host",10001,4,0));
    exits.add(new android.app.ApplicationExitInfo("host:black",10002,6,0));
@@ -289,8 +340,8 @@ host+"TestSync":"""public class TestSync {
    assert cr.output.toString().contains("UTC · scheduled");
    assert !cr.output.toString().contains("Previous file write unknown");
    System.out.println("PASS cancelled tick, provider error then successful overwrite");
-   SpaceSessions.INSTANCE.events="界".repeat(41000);
-   assert sync.updateNow(ctx) && cr.writes==3 && cr.output.size()<=112*1024;
+   SpaceSessions.INSTANCE.events="界".repeat(80000);
+   assert sync.updateNow(ctx) && cr.writes==3 && cr.output.size()<=192*1024;
    assert cr.output.toString().contains("diagnostics truncated to fit export limit");
    assert !sync.report(ctx).contains("too_large");
    SpaceSessions.INSTANCE.events="page_check"+"x".repeat(32000);
@@ -419,14 +470,16 @@ host+"TestSync":"""public class TestSync {
    sync.enable(ctx,uri);
    assert puts==2 && cr.writes==driveBefore; // setup also prefers NAS
    assert sync.update(ctx,()->false) && puts==2; // first scheduled tick coalesced
-   int[] statuses={302,401,403,429,500,0,-1,-2};
-   String[] categories={"redirect","authentication","authentication","client_error","server_error","timeout","tls","network"};
+   int[] statuses={302,401,403,404,429,500,101,0,-1,-2};
+   String[] categories={"redirect","authentication","authentication","client_error","client_error","server_error","unexpected_status","timeout","tls","network"};
    for(int i=0;i<statuses.length;i++){
      httpStatus=statuses[i];
      int oldWrites=cr.writes;
      assert sync.manual(ctx)==null && cr.writes==oldWrites+1;
      assert Arrays.equals(nasBytes,cr.output.toByteArray()); // same snapshot, no regenerated log
-     assert sync.deliveryMessage(ctx).contains(categories[i]):sync.deliveryMessage(ctx);
+     String expected=categories[i]+(statuses[i]>0?" ("+statuses[i]+")":"")+" →";
+     assert sync.deliveryMessage(ctx).contains(expected):sync.deliveryMessage(ctx);
+     assert reloadDelivery().contains(expected):sync.deliveryMessage(ctx);
      assert !sync.deliveryMessage(ctx).contains("TEST_") && !sync.report(ctx).contains("TEST_");
    }
    File pending=new File("diagnostics-pending");
@@ -444,10 +497,17 @@ host+"TestSync":"""public class TestSync {
    assert nas.save(ctx,new NasDiagnostics.Credentials("","",""));
    assert sync.manual(ctx)==null && puts==sent && sync.deliveryMessage(ctx).contains("missing_credentials");
    assert nas.save(ctx,credentials);
-   assert nas.upload(ctx,new byte[]{1},"diag-1-abc.txt",()->true)==NasDiagnostics.Result.cancelled && puts==sent;
+   assert nas.upload(ctx,new byte[]{1},"diag-1-abc.txt",()->true).getCategory()==NasDiagnostics.Category.cancelled && puts==sent;
    sync.disable(ctx);
    assert !sync.update(ctx,()->false) && puts==sent;
-   System.out.println("PASS NAS credentials/header/UA, no redirect, success without Drive, setup priority, same-byte fallback, failure categories, durable snapshots, stop/cancel and privacy");
+   httpStatus=404;
+   assert sync.manual(ctx)==DiagnosticSync.Issue.destination && puts==sent+1;
+   assert reloadDelivery().contains("client_error (404)") && sync.deliveryMessage(ctx).contains("副本已保留");
+   try(var out=new DataOutputStream(new FileOutputStream("diagnostics-delivery"))){
+     out.writeUTF("client_error,Drive,checked,0");
+   }catch(IOException e){throw new AssertionError(e);}
+   assert reloadDelivery().contains("NAS：client_error → Drive："); // pre-1.9.13 record
+   System.out.println("PASS NAS URL/credentials/header/UA, no redirect, success without Drive, setup priority, same-byte fallback, HTTP error status UI/persistence, legacy records, durable snapshots, stop/cancel and privacy");
  }
 }"""
 }
@@ -455,7 +515,8 @@ host+"TestSync":"""public class TestSync {
 for cls in ("GuestFilesInventory", "OfflineDatabaseProbe", "OfflineMessagePoller", "CheckinProbe"):
     fixtures[host+cls]=("public class "+cls+" { public static final "+cls+
         " INSTANCE=new "+cls+"(); public String report(){return getClass().getSimpleName();} }")
-source_mode = "--source" in sys.argv
+# Source is the default: verification must not depend on stale release bytecode.
+source_mode = "--release" not in sys.argv
 with tempfile.TemporaryDirectory() as tmp:
     paths=[]
     test_path=None

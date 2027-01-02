@@ -140,9 +140,11 @@ with TemporaryDirectory() as work:
     test = work / 'FieldReaderTests.kt'
     test.write_text('object FieldReaderTests {\n' + constants + '\n' + helpers + fixture + '\n}')
     entry_sources, dexes = prepare(source, work)
-    subprocess.run(['java', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
+    # Compile the accumulated historical probes plus the full 1.9.14 reference
+    # parser/fixtures; the 120s limit was too short for this offline compiler.
+    subprocess.run(['java', '-XX:ActiveProcessorCount=2', '-Xmx1024m', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                     '-no-stdlib', '-no-reflect', '-classpath', os.pathsep.join([stdlib, annotations]),
-                    '-d', str(work / 'classes'), str(test), *map(str, entry_sources)], check=True, timeout=120)
+                    '-d', str(work / 'classes'), str(test), *map(str, entry_sources)], check=True, timeout=300)
     subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'classes'), stdlib]),
                     'FieldReaderTests'], check=True, timeout=20)
     subprocess.run(['java', '-cp', os.pathsep.join([str(work / 'classes'), stdlib]),

@@ -28,7 +28,7 @@ internal object DiagnosticSync {
     private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
     private const val PERIOD = 15L * 60 * 1000
     private val lock = Any()
-    private const val MAX_REPORT_BYTES = 112 * 1024
+    private const val MAX_REPORT_BYTES = 192 * 1024 // Includes the independent 44k attach/upstream probe reservation.
 
     // 1.5.0: never fail export with too_large because
     // our own diagnostics grew (1.4.9 candidate names
@@ -184,7 +184,62 @@ internal object DiagnosticSync {
     // by Muse or Play services. Never infer an F/S/P label from its number.
     // No PID, process name, description, trace, payload or raw status.
     @Suppress("DEPRECATION")
-    private fun processExits(ctx: Context, since: Long): String = runCatching {
+    private val exitTag = Regex(
+        "MS15/([0-9]|[1-4][0-9])/(muse_main|muse_child|gms_main|gms_persistent|gms_unstable|gms_child|play_store|gsf|other_guest)/" +
+            "([0-9a-f]{6})/(J[0-9a-f]{16}P[1-9][0-9]{0,5})/([0-9]{1,13})")
+    private val linkedRow = Regex(
+        """(\S{20,30})  (F[1-9][0-9]? S[1-9][0-9]?) (death_visible|death_background|death_restoring|death_loading|death_unknown|death_home_hint|death_destination_unknown|root_binder_died|guest_died|activity_resumed|activity_restored|activity_created|activity_stopped|activity_lost|back_parked|back_yielded|root_ended|page_check|home_visible_hint)(?: T[1-9][0-9]{0,5}(?: [+][0-9]{1,6}ms)?)? (J[0-9a-f]{16}P[1-9][0-9]{0,5})""")
+
+    // Join only by a process lifetime, never by wall time or an ordinal alone.
+    // Keep host epochs separate even if the guest survived a host restart.
+    private fun window(history: String, link: String, at: Long, cutoff: Long): String {
+        var block = ""
+        val nearby = mutableListOf<Pair<Long,String>>()
+        for (line in history.lineSequence()) {
+            if (line == "Current process") { block = "cur"; continue }
+            if (line == "Earlier process") { block = "prev"; continue }
+            if (block.isEmpty() || line.length > 160 || !line.endsWith(link)) continue
+            val (time, icon, event, key) = linkedRow.matchEntire(line)?.destructured ?: continue
+            if (key != link) continue
+            val t = runCatching { java.time.Instant.parse(time).toEpochMilli() }.getOrNull() ?: continue
+            if (t <= cutoff || t !in (at-30000)..(at+30000)) continue
+            nearby.add(t-at to "$block/${icon.replace(' ','/')}/$event")
+        }
+        if (nearby.isEmpty()) return " space30=unknown"
+        val selected = nearby.sortedWith(compareBy<Pair<Long,String>>(
+            { if ("/death_" in it.second) 0 else 1 }, { kotlin.math.abs(it.first) }
+        )).take(6).sortedBy { it.first }
+        return " space30=" + selected.joinToString(",") { "${it.second}@${it.first}ms" } +
+            if (selected.size < nearby.size) ",more" else ""
+    }
+
+    // No free-form description or trace leaves this classifier. A missing
+    // description is common on OEM builds. Never infer a timeout from duration.
+    private fun anrKind(row: ApplicationExitInfo): String = runCatching {
+        val text = row.description?.take(256)?.trimStart()?.lowercase(java.util.Locale.ROOT)
+            ?.removePrefix("anr in ")?.removePrefix("anr: ") ?: return@runCatching "unknown"
+        when {
+            text.startsWith("input dispatching timed out") -> "input"
+            text.startsWith("executing service ") || text.startsWith("timeout executing service ") -> "service"
+            text.startsWith("broadcast of intent") || text.startsWith("broadcast timeout") -> "broadcast"
+            text.startsWith("contentprovider not responding") -> "provider"
+            else -> "unknown"
+        }
+    }.getOrDefault("unknown")
+
+    private fun owner(row: ApplicationExitInfo, slot: String, updated: Long,
+                      since: Long, shortcuts: String): String = runCatching {
+        val raw = row.processStateSummary ?: return@runCatching " owner=unknown"
+        require(raw.size in 1..128 && raw.all { it.toInt() in 33..126 })
+        val (index, role, profile, link, start) =
+            requireNotNull(exitTag.matchEntire(String(raw, Charsets.US_ASCII))).destructured
+        require(index == slot && start.toLong() in updated..row.timestamp)
+        require(row.realUid == android.os.Process.myUid())
+        " owner=$role profile=$profile $link" +
+            if (role == "muse_main") window(shortcuts,link,row.timestamp,maxOf(updated,since)) else ""
+    }.getOrDefault(" owner=unknown")
+
+    private fun processExits(ctx: Context, since: Long, shortcuts: String): String = runCatching {
         val pkg = ctx.packageName
         val updated = ctx.packageManager.getPackageInfo(pkg, 0).lastUpdateTime
         val now = System.currentTimeMillis()
@@ -194,7 +249,8 @@ internal object DiagnosticSync {
         val rows = am.getHistoricalProcessExitReasons(pkg, 0, 64).mapNotNull { row ->
             val at = row.timestamp
             if (at <= maxOf(updated, since) || at > now) return@mapNotNull null
-            val role = when (val name = row.processName ?: return@mapNotNull null) {
+            val name = row.processName ?: return@mapNotNull null
+            val role = when (name) {
                 pkg -> "host"
                 "$pkg:black" -> "host_service"
                 else -> if (guest.matches(name)) "guest_slot" else return@mapNotNull null
@@ -220,7 +276,20 @@ internal object DiagnosticSync {
                 else -> "exit_other"
             }
             val important = role != "guest_slot" || reason in listOf("exit_crash", "exit_native", "exit_anr")
-            Triple(at, important, "${stamp(at)}  $role $reason")
+            val identity = if (role == "guest_slot" && (important || reason == "exit_memory" ||
+                reason.startsWith("exit_signal") || reason == "exit_dependency"))
+                owner(row,name.substringAfterLast(":p"),updated,since,shortcuts) else ""
+            val kind = if (reason == "exit_anr") " anr=" + anrKind(row) else ""
+            val importance = if (important) runCatching {
+                " state=" + when (row.importance) {
+                    in 1..100 -> "foreground"
+                    in 101..200 -> "visible"
+                    in 201..399 -> "background"
+                    in 400..999 -> "cached"
+                    else -> "unknown"
+                }
+            }.getOrDefault(" state=unknown") else ""
+            Triple(at, important, "${stamp(at)}  $role $reason$identity$kind$importance")
         }.sortedByDescending { it.first }
         // Reserve room for failures even after a burst of routine slot exits.
         val latest = rows.sortedByDescending { it.second }.take(16).sortedByDescending { it.first }
@@ -284,7 +353,8 @@ internal object DiagnosticSync {
             "Previous file write ${stamp(marker(ctx).lastModified())}\n" +
             "Previous local check ${if (verified(ctx).exists()) "matched" else "unverified"} · cloud delivery unknown\n$problem\n" +
             "Android exit history · since update/reset · bounded · guest_slot may include GMS\n" +
-            processExits(ctx, time) + "\n\n" +
+            "exit_link_v1915 J service epoch + P process · space30 ±30s relative to exit · hints only\n" +
+            processExits(ctx, time, shortcuts) + "\n\n" +
             "Shortcuts · newest first · F profile · S icon · T attempt · reset per process\n" +
             "Labels follow first use, not desktop order. Idle row and visible Home are hints only.\n" +
             recentShortcuts(shortcuts) + "\n\n" +
@@ -346,18 +416,20 @@ internal object DiagnosticSync {
     private fun delivery(ctx: Context): List<String>? = latestDelivery ?: runCatching {
         deliveryFile(ctx).openRead().use { input ->
             val row = java.io.DataInputStream(input).readUTF().split(',')
-            require(row.size == 4 && input.read() == -1)
-            NasDiagnostics.Result.valueOf(row[0])
+            require(row.size in 4..5 && input.read() == -1)
+            NasDiagnostics.Category.valueOf(row[0])
             require(row[1] in listOf("Drive", "device", "provider", "unset"))
             require(row[2] in listOf("not_attempted", "checked", "unverified") || Issue.values().any { it.name == row[2] })
             require(row[3] in listOf("0", "1"))
+            require(row.getOrNull(4).isNullOrEmpty() || row[4].toIntOrNull() != null)
             row
         }
     }.getOrNull()
 
     private fun recordDelivery(ctx: Context, nas: NasDiagnostics.Result, uri: Uri?, result: String, retained: Boolean) {
-        // Fixed categories only; no URL, credentials, provider text or exception message.
-        val row = listOf(nas.name, destination(uri), result, if (retained) "1" else "0")
+        // Fixed categories and HTTP status only; no URL, credentials, provider text or exception message.
+        val row = listOf(nas.category.name, destination(uri), result, if (retained) "1" else "0",
+            nas.httpStatus?.toString() ?: "")
         latestDelivery = row // UI stays accurate even if persisting status fails.
         runCatching {
             val file = deliveryFile(ctx)
@@ -372,8 +444,9 @@ internal object DiagnosticSync {
     fun deliveryMessage(ctx: Context): String {
         val row = delivery(ctx) ?: return "尚无上传结果"
         val local = if (row[3] == "1") " · 诊断副本已保留在本机" else ""
+        val httpStatus = row.getOrNull(4)?.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: ""
         return if (row[0] == "success") "NAS：上传成功（服务器已接受）$local"
-        else "NAS：${row[0]} → ${if (row[1] == "unset") "Drive" else row[1]}：" + when (row[2]) {
+        else "NAS：${row[0]}$httpStatus → ${if (row[1] == "unset") "Drive" else row[1]}：" + when (row[2]) {
             "checked" -> "本机文件核对成功，云端同步未确认"
             "unverified" -> "已写入，未核对"
             "destination" -> "未连接文件，请设置 Auto export / Drive 回退文件"
@@ -557,7 +630,7 @@ internal object DiagnosticSync {
                 System.currentTimeMillis() - marker(ctx).lastModified() in 0L until 60000L &&
                 (delivery(ctx)?.get(0) == "success" || uri != null &&
                 runCatching { granted(ctx,uri) }.getOrDefault(false))) return@synchronized null
-            var nas = NasDiagnostics.Result.unexpected
+            var nas = NasDiagnostics.Result(NasDiagnostics.Category.unexpected)
             var pending: File? = null
             val problem = try {
                 if (chosen != null) {
@@ -577,7 +650,7 @@ internal object DiagnosticSync {
                 catch (e: Exception) { atomic.failWrite(stream); throw e }
                 pending = snapshot
                 nas = NasDiagnostics.upload(ctx, bytes, snapshot.name, cancelled)
-                if (nas == NasDiagnostics.Result.success) {
+                if (nas.category == NasDiagnostics.Category.success) {
                     marker(ctx).outputStream().use { it.write(1) }
                     failed(ctx).delete()
                     snapshot.delete()

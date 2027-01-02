@@ -2052,6 +2052,8 @@ public final class SourceChecks {
         else if(kept||manual)TabChecks.tree(g.window.decor,MarkChecks.page(),wanted);
         else TabChecks.tree(g.window.decor,wanted);
         boolean layout=mode.equals("singleBootLayout"),refused=mode.equals("singleBootRefused");
+        if(mode.startsWith("singleBootCached") || mode.equals("singleBootDeath"))
+            DualWatch.exitLink="J123456789abcdef0P12";
         g.window.decor.inLayout=layout;
         wanted.refuseTag=refused;
         DualWatch.event(g,1);DualWatch.event(g,2);
@@ -2097,6 +2099,8 @@ public final class SourceChecks {
             assert !((Map<?,?>)map.get(null)).containsKey(p.target.action);
             assert endpoint.watch==null && (records.load(host,7,p.target.action)!=null)==boot;
             String report=extra.reportForHelp();
+            if(boot) assert report.lines().anyMatch(l -> l.contains("death_visible") &&
+                    l.endsWith(" J123456789abcdef0P12")):report;
             assert report.contains("selection_returned") && report.contains("post_returned") &&
                     report.contains("selection_lt"):report;
             var failures=new SpaceSessions.SelectionFailures();
@@ -2159,6 +2163,10 @@ public final class SourceChecks {
                 android.os.Handler.advance(8);
                 assert !cache.containsKey(p.target.action) && endpoint.watch==null;
                 assert extra.reportForHelp().contains("root_binder_died");
+                String phase=mode.endsWith("Visible")?"death_visible":"death_background";
+                String history=extra.reportForHelp();
+                assert history.lines().filter(l -> l.contains(phase) &&
+                    l.endsWith(" J123456789abcdef0P12")).count()==1:history;
             }
             assert Activity.launched.size()==1 && records.load(host,7,p.target.action).valid(host);
             assert start(p.target).finished && Activity.launched.size()==2 : extra.recentChecks();

@@ -68,11 +68,13 @@ internal object SpaceSessions {
     private val events = java.util.ArrayDeque<String>()
     private fun note(code: String) = note(code,null,-1)
     private fun note(code: String, source: String?, user: Int) = note(code,source,user,null)
-    private fun note(code: String, source: String?, user: Int, trace: ShortcutTrace?) {
+    private fun note(code: String, source: String?, user: Int, trace: ShortcutTrace?) =
+        note(code,source,user,trace,null)
+    private fun note(code: String, source: String?, user: Int, trace: ShortcutTrace?, link: String?) {
         if (!ShortcutHistory.accepts(code)) return
         if (events.size == 12) events.removeFirst()
         events.addLast(code)
-        runCatching { ShortcutHistory.record(code,source,user,trace) }
+        runCatching { ShortcutHistory.record(code,source,user,trace,link) }
         android.util.Log.i("MuseDual","event=space_" + code)
     }
     fun recentChecks(): String = events.joinToString("\n").ifEmpty { "No checks in this process." }
@@ -152,8 +154,50 @@ internal object SpaceSessions {
 
     private class Session(val source: String, val user: Int) {
         var trace: ShortcutTrace? = null
-        private fun note(code: String) = SpaceSessions.note(code,source,user,trace)
-        fun detail(code: String) { runCatching { ShortcutHistory.record(code,source,user,trace) } }
+        private var link: String? = null
+        private var ambiguousLink = false
+        private fun note(code: String) = SpaceSessions.note(code,source,user,trace,link)
+        fun detail(code: String) { runCatching { ShortcutHistory.record(code,source,user,trace,link) } }
+
+        // Called only after DualState accepted both Binder identities.
+        private fun observeLink(event: String, message: Message) {
+            if (ambiguousLink || event !in listOf("created","resumed","restored","stopped")) return
+            val next = message.data.getString("exitLink") ?: return
+            if (!ShortcutHistory.validLink(next) || (link != null && link != next)) {
+                ambiguousLink = true
+                link = null
+                detail("exit_link_conflict")
+            } else link = next
+        }
+
+        // Death of one process may invalidate several documents. Snapshot the
+        // phase of each one before discard. Never promote a parked sibling.
+        private fun exitContext() {
+            runCatching {
+                val phase = state.phase
+                detail(when (phase) {
+                    Phase.VISIBLE -> "death_visible"
+                    Phase.BACKGROUND -> "death_background"
+                    Phase.RESTORING -> "death_restoring"
+                    Phase.CREATED_ONCE, Phase.OPENING -> "death_loading"
+                    else -> "death_unknown"
+                })
+                if (phase == Phase.BACKGROUND || phase == Phase.INVALID || Build.VERSION.SDK_INT < 34) return
+                val at = SystemClock.elapsedRealtime()
+                val original = trace
+                val originalLink = link
+                main.postDelayed({
+                    if (sessions[source] == null && SystemClock.elapsedRealtime()-at in 0L..1500L) {
+                        runCatching { ShortcutHistory.homeHint { result ->
+                            if (sessions[source] == null && SystemClock.elapsedRealtime()-at in 0L..2500L)
+                                runCatching { ShortcutHistory.record(
+                                    if (result == "home_visible_hint") "death_home_hint" else "death_destination_unknown",
+                                    source,user,original,originalLink) }
+                        } }
+                    }
+                },350L)
+            }
+        }
         var predecessor: SessionRecovery.InProcess? = null
         var failedFirst = false
         // A missing record must not turn a previously bound live session
@@ -192,6 +236,7 @@ internal object SpaceSessions {
         fun retireDeadLaunch(): Boolean {
             val token = launchLife ?: return false
             if (sessions[source] !== this || state.phase != Phase.OPENING || token.isBinderAlive) return false
+            exitContext()
             note("launch_process_died")
             discard()
             return true
@@ -213,7 +258,10 @@ internal object SpaceSessions {
             death = GuestWatch.start(endpoint, { main.postDelayed(it,0L) }) {
                 if (sessions[source] === this && state.instance === endpoint &&
                         state.process === process && !endpoint.isBinderAlive) {
-                    if (pending === this) guestDeath() else detail("root_binder_died")
+                    if (pending === this) guestDeath() else {
+                        exitContext()
+                        detail("root_binder_died")
+                    }
                     // No launch from a death callback. The next explicit tap
                     // still needs a valid owner, lifetime, document and grant.
                     discard()
@@ -228,6 +276,7 @@ internal object SpaceSessions {
         }
 
         fun guestDeath() {
+            exitContext()
             note("guest_died")
             val run = runner ?: return
             if (run.selectedAt < 0 || run.outcome != "selection_returned") return
@@ -442,6 +491,7 @@ internal object SpaceSessions {
                 setupResume = null
                 val event = state.accept(message.what,message.arg1,message.arg2,
                     message.data.getBinder("process"),message.data.getBinder("instance"),null)
+                runCatching { observeLink(event, message) }
                 runCatching { observeScreen(event) }
                 if (event == "created" || event == "resumed" || event == "restored") watchRoot()
                 if (pending === this && Build.VERSION.SDK_INT >= 34) {
@@ -1168,6 +1218,8 @@ private object ShortcutHistory {
     )
     fun guestEvent(code: String) = code in guestEvents
     private val vocabulary = setOf(
+        "death_visible", "death_background", "death_restoring", "death_loading", "death_unknown",
+        "exit_link_conflict", "death_home_hint", "death_destination_unknown",
         "space_lookup", "legacy_route", "activity_created", "activity_resumed", "activity_restored",
         "activity_stopped", "activity_lost", "home_visible_hint", "destination_unknown",
         "resume_relay_stale", "resume_record_mismatch", "resume_record_missing", "resume_binding_changed",
@@ -1244,12 +1296,16 @@ private object ShortcutHistory {
     private val liveRows = java.util.ArrayDeque<Pair<Long,String>>()
     private val timed = Regex(""" T[1-9][0-9]{0,5}(?: [+][0-9]{1,6}ms)?$""")
     private val icon = Regex("""(?:F(?:[1-9]|[1-5][0-9]|6[0-4]) )?S(?:[1-9]|[1-5][0-9]|6[0-4])""")
+    private val linkPattern = Regex("J[0-9a-f]{16}P[1-9][0-9]{0,5}")
+    fun validLink(value: String) = linkPattern.matches(value)
     private fun allowedRow(raw: String): Boolean {
-        val row = raw.replace(timed,"")
+        val last = raw.substringAfterLast(' ')
+        val base = if (validLink(last)) raw.dropLast(last.length+1) else raw
+        val row = base.replace(timed,"")
         if (accepts(row)) return true // 447 and non-icon events
         return icon.matches(row.substringBeforeLast(' ')) && accepts(row.substringAfterLast(' '))
     }
-    @Synchronized fun record(code: String, source: String?, user: Int, trace: ShortcutTrace?) {
+    @Synchronized fun record(code: String, source: String?, user: Int, trace: ShortcutTrace?, link: String? = null) {
         if (!accepts(code)) return
         if (pending.size >= KEEP) pending.removeFirst()
         val tag = if (source == null) null else {
@@ -1260,7 +1316,8 @@ private object ShortcutHistory {
             val profile = profiles.getOrPut(user) { profiles.size+1 }
             "F$profile S$tag "
         }
-        val row = System.currentTimeMillis() to (prefix + code + trace?.suffix().orEmpty())
+        val suffix = if (link != null && tag != null && validLink(link)) " $link" else ""
+        val row = System.currentTimeMillis() to (prefix + code + trace?.suffix().orEmpty() + suffix)
         if (liveRows.size >= KEEP) liveRows.removeFirst()
         liveRows.addLast(row)
         pending.addLast(row)

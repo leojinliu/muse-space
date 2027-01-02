@@ -288,6 +288,11 @@ public class BProcessManagerService implements ISystemService {
         return -1;
     }
 
+    // Process labels start at P1 again when the service is recreated.
+    private static final class ExitEpoch {
+        static final String value = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    }
+
     private boolean initAppProcessL(ProcessRecord record) {
         Log.d(TAG, "initProcess: " + record.processName);
         AppConfig appConfig = record.getClientConfig();
@@ -295,6 +300,8 @@ public class BProcessManagerService implements ISystemService {
         bundle.putParcelable(AppConfig.KEY, appConfig);
         bundle.putInt("_ms_process_number", record.diagnosticNumber);
         bundle.putString("_ms_trace_label", NotificationChecks.profileLabel(record.userId));
+        try { bundle.putString("_ms_exit_epoch", ExitEpoch.value); }
+        catch (RuntimeException | LinkageError ignored) { }
         Bundle init = ProviderCall.callSafely(record.getProviderAuthority(), "_Black_|_init_process_", null, bundle);
         if (init == null) return false;
         IBinder appThread = BundleCompat.getBinder(init, "_Black_|_client_");

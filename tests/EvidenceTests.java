@@ -275,7 +275,7 @@ public final class EvidenceTests {
         String emptyOrigin = "method_dump push_origin_v1 found=0 targets=1\npush_origin_control observed=0\n";
         assertCandidateRetention(withUpstream, nextEmpty + emptyOrigin, withUpstream);
         assertCandidateRetention(origin, withUpstream + emptyOrigin, origin);
-        String originMode = "push_origin_scan_v1912 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+        String originMode = "push_origin_scan_v1916 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
         String originOnly = origin.replace("guest_invocation=0", "guest_invocation=0 scan_complete=1") + originMode;
         String originOnlyPartial = originOnly.replace("scan_complete=1", "scan_complete=0");
         String originOnlyEmpty = emptyOrigin + originMode;
@@ -288,20 +288,20 @@ public final class EvidenceTests {
         assertCandidateRetention(originOnly, originOnlyEmpty, originOnly);
         assertCandidateRetention(originOnly, withOrigin, originOnly);
         // Scan versions and match counters are controls, not evidence rows.
-        // A v196 report containing real evidence must allow a v1912 refresh.
-        String origin196 = originOnly.replace("push_origin_scan_v1912", "push_origin_scan_v196");
+        // A v196 report containing real evidence must allow a v1916 refresh.
+        String origin196 = originOnly.replace("push_origin_scan_v1916", "push_origin_scan_v196");
         String match1 = "push_origin_match_v1 dex_files=1 type_refs=1 normalized_type_refs=0 case_only_type_refs=0 method_refs=2 class_defs=1 case_sensitive=1\n";
         String match2 = match1.replace("dex_files=1", "dex_files=2");
         assertCandidateRetention(origin196, originOnly + match1, originOnly + match1);
-        String origin197 = originOnly.replace("push_origin_scan_v1912", "push_origin_scan_v197");
+        String origin197 = originOnly.replace("push_origin_scan_v1916", "push_origin_scan_v197");
         assertCandidateRetention(origin197 + match1, originOnly + match2, originOnly + match2);
         assertCandidateRetention(originOnly + match1, originOnly + match2, originOnly + match2);
         assertCandidateRetention(originOnly + match1, originOnlyEmpty + match2, originOnly + match1);
         assertCandidateRetention(emptyOrigin + match1, originOnlyEmpty + match2, originOnlyEmpty + match2);
         // Device v198/v199 report: a case-only type ref, but no origin evidence.
-        // The v1912 report must replace it and retain the actual resolved spelling.
+        // The v1916 report must replace it and retain the actual resolved spelling.
         String oldCaseOnly = (originOnlyEmpty + match1)
-                .replace("push_origin_scan_v1912", "push_origin_scan_v198")
+                .replace("push_origin_scan_v1916", "push_origin_scan_v198")
                 .replace("type_refs=1 normalized", "type_refs=0 normalized")
                 .replace("case_only_type_refs=0 method_refs=2 class_defs=1", "case_only_type_refs=1 method_refs=0 class_defs=0");
         String resolved = originOnly.replace("LX/5uf;", "LX/5uF;")
@@ -311,11 +311,11 @@ public final class EvidenceTests {
         assertCandidateRetention(resolved, oldCaseOnly, resolved);
         assertCandidateRetention(resolved, resolved.replace("scan_complete=1", "scan_complete=0"), resolved);
         // 1.9.12 must refresh local 1.9.10 reports without losing resolved evidence.
-        String previousResolved = resolved.replace("push_origin_scan_v1912", "push_origin_scan_v1910");
+        String previousResolved = resolved.replace("push_origin_scan_v1916", "push_origin_scan_v1910");
         assertCandidateRetention(previousResolved, resolved, resolved);
         assertCandidateRetention(resolved, previousResolved, resolved);
         assertCandidateRetention(previousResolved, originOnlyEmpty, previousResolved);
-        String chainHeader = "method_dump push_chain_v1912 found=3 read_only=1 scan_complete=1 reason=none\n";
+        String chainHeader = "method_dump push_chain_v1916 found=3 read_only=1 scan_complete=1 reason=none\n";
         String chainRows = "push_chain_field LX/BGH;.state:LX/DHP; access=1 static=0\n"
                 + "push_chain_signature LX/3U8;.A04(LX/4y3;)LX/7Kz; access=9 code=1\n"
                 + "push_chain_invoke depth=1 caller=LX/Hop;.a()V target=LX/Other;.b()V\n"
@@ -330,13 +330,57 @@ public final class EvidenceTests {
         String partialChain = originOnlyEmpty + chainHeader.replace("scan_complete=1", "scan_complete=0") + chainRows;
         assertCandidateRetention(previousResolved, partialChain, partialChain);
         // A capped one-hop dump must not weaken the independent caller coverage guard.
-        String callersComplete = "push_origin_callers_v1912 scope=static_noarg_void_and_run scan_complete=1 reason=none\n";
+        String callersComplete = "push_origin_callers_v1916 scope=static_noarg_void_and_run scan_complete=1 reason=none\n";
         String chainWithCompleteCallers = partialChain + callersComplete;
         String callersIncomplete = chainWithCompleteCallers.replace(callersComplete,
                 callersComplete.replace("scan_complete=1 reason=none", "scan_complete=0 reason=deadline"));
         assertCandidateRetention(chainWithCompleteCallers, callersIncomplete, chainWithCompleteCallers);
         assertCandidateRetention(chainWithCompleteCallers, partialChain, chainWithCompleteCallers);
         assertCandidateRetention(callersIncomplete, chainWithCompleteCallers, chainWithCompleteCallers);
+        String referenceHeader = "push_refs_singleton_v1916 scan_complete=1 reason=none\n"
+                + "push_refs_upstream_v1916 scan_complete=1 reason=none\n";
+        String referenceRows = "push_refs_singleton_reference caller=LX/Scheduler;.a()V target=LX/5uF;.a00:LX/5uF;\n"
+                + "push_refs_singleton_invoke depth=0 caller=LX/Scheduler;.a()V target=LX/Executor;.execute()V\n"
+                + "push_refs_upstream_reference caller=LX/Other;.b()V target=LX/7UA;.entry()V branch=other_entry\n";
+        String referenceMode = "push_refs_v1916 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+        String references = originOnlyEmpty + referenceHeader + referenceRows + referenceMode;
+        // New reference evidence must migrate a full previous-version origin report.
+        String previous1913 = chain.replace("v1916", "v1913");
+        assertCandidateRetention(previous1913, references, references);
+        assertCandidateRetention(references, previous1913, references);
+        for (String row : referenceRows.split("\n"))
+            assertCandidateRetention(references, references.replace(row + "\n", ""), references);
+        for (String lane : new String[]{"singleton", "upstream"}) {
+            String partial = references.replace("push_refs_" + lane + "_v1916 scan_complete=1",
+                    "push_refs_" + lane + "_v1916 scan_complete=0");
+            assertCandidateRetention(references, partial, references);
+            assertCandidateRetention(partial, references, references);
+        }
+        String attachHeader = "attach_push_aura_v1916 scan_complete=1 reason=none\n"
+                + "attach_push_attach_v1916 scan_complete=1 reason=none\n";
+        String attachRows = "attach_push_reference lane=aura kind=handler_invoke caller=LX/Receiver;.run()V\n"
+                + "attach_push_argument lane=attach arg=0 origin=parameter:0\n"
+                + "attach_push_signature lane=attach caller=LX/HatchNodeClientAttachment;.a01()V\n"
+                + "attach_push_invoke lane=aura caller=LX/Receiver;.run()V target=LX/Hop;.run()V\n"
+                + "attach_push_resolution lane=aura requested=LX/73x; resolved=LX/73X;\n"
+                + "attach_push_unresolved lane=attach target=LX/External;.run()V\n";
+        String attachMode = "attach_push_v1916 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+        String attach = references + attachHeader + attachRows + attachMode;
+        assertCandidateRetention(references, attach, attach);
+        for (String version : new String[]{"v1914", "v1915"}) {
+            String previousAttachVersion = chain.replace("v1916", version);
+            assertCandidateRetention(previousAttachVersion, attach, attach);
+            assertCandidateRetention(attach, previousAttachVersion, attach);
+        }
+        assertCandidateRetention(attach, references, attach);
+        for (String row : attachRows.split("\n"))
+            assertCandidateRetention(attach, attach.replace(row + "\n", ""), attach);
+        for (String lane : new String[]{"aura", "attach"}) {
+            String partial = attach.replace("attach_push_" + lane + "_v1916 scan_complete=1",
+                    "attach_push_" + lane + "_v1916 scan_complete=0");
+            assertCandidateRetention(attach, partial, attach);
+            assertCandidateRetention(partial, attach, attach);
+        }
         for (String line : resolved.split("\n")) {
             if (line.matches("push_origin_(field|signature|invoke|caller|string) .*"))
                 assertCandidateRetention(resolved, resolved.replace(line + "\n", ""), resolved);
@@ -588,29 +632,30 @@ public final class EvidenceTests {
         int room = NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES
                 - complete.getBytes(utf8).length - tail.getBytes(utf8).length;
         String full = complete + "界".repeat(room / 3) + "x".repeat(room % 3) + tail;
-        assert full.getBytes(utf8).length == 60000;
+        assert full.getBytes(utf8).length == NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES;
         java.nio.file.Files.delete(file);
         NotificationChecks.recordPresenceCandidates(full);
         NotificationChecks.WRITER.submit(() -> {}).get();
         assert java.nio.file.Files.readString(file).equals(full);
         assert NotificationChecks.diagnostics(context).contains(full.trim());
-        // Multibyte overflow is explicitly partial, valid UTF-8 and <=60k,
+        // Multibyte overflow is explicitly partial, valid UTF-8 and within the storage budget,
         // including the footer. It must not be measured in Java chars.
         java.nio.file.Files.delete(file);
-        NotificationChecks.recordPresenceCandidates(complete + "界😀\n".repeat(12000));
+        String oversizedRows = "界😀\n".repeat(NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES / 8 + 1);
+        NotificationChecks.recordPresenceCandidates(complete + oversizedRows);
         NotificationChecks.WRITER.submit(() -> {}).get();
         byte[] bytes = java.nio.file.Files.readAllBytes(file);
-        assert bytes.length <= 60000;
+        assert bytes.length <= NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES;
         String capped = utf8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
         assert capped.contains("complete=0") && !capped.contains("complete=1");
         assert capped.endsWith("\n... truncated\n");
         // Old oversized files receive a visible export marker as well.
-        java.nio.file.Files.writeString(file, complete + "界😀\n".repeat(12000));
+        java.nio.file.Files.writeString(file, complete + oversizedRows);
         var summary = NotificationChecks.class.getDeclaredMethod(
                 "presenceCandidatesForSummary", android.content.Context.class);
         summary.setAccessible(true);
         String exported = (String) summary.invoke(null, context);
-        assert exported.getBytes(utf8).length <= 60000;
+        assert exported.getBytes(utf8).length <= NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES;
         assert exported.contains("candidate report truncated for export");
         assert exported.contains("complete=0");
         java.nio.file.Files.delete(file);

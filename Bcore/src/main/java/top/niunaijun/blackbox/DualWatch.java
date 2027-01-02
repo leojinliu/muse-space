@@ -1778,11 +1778,16 @@ public final class DualWatch {
         }, confirmIdle ? 500L : 420L);
     }
 
+    // One local process lifetime. Diagnostic metadata only.
+    public static volatile String exitLink;
     private Message message(int id, int phase) {
         Message m = Message.obtain(null, phase, id, BActivityThread.getUserId());
         if (phase == RESUMED) m.getData().putBinder("resume", resume);
         m.getData().putBinder("instance", instance);
         m.getData().putBinder("process", process);
+        String link = exitLink;
+        if (link != null && (phase == CREATED || phase == RESUMED || phase == STOPPED))
+            m.getData().putString("exitLink", link);
         return m;
     }
 

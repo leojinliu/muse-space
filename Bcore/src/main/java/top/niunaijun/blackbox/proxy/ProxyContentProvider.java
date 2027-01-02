@@ -34,6 +34,8 @@ public class ProxyContentProvider extends ContentProvider {
             top.niunaijun.blackbox.ShareLaunch.setProcessNumber(extras.getInt("_ms_process_number",0));
             NotificationChecks.identify(appConfig.packageName,extras.getInt("_ms_process_number",0),extras.getString("_ms_trace_label"));
 
+            try { ExitStamp.attach(getContext(), appConfig, extras); }
+            catch (RuntimeException | LinkageError ignored) { }
             Bundle bundle = new Bundle();
             BundleCompat.putBinder(bundle, "_Black_|_client_", BlackBoxCore.currentActivityThread());
             // Expose only a process lifetime, never the guest's activity thread.
