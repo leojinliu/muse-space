@@ -1484,7 +1484,7 @@ class BlackBoxLoader {
                 hopClassesScanned == classesTotal
             val status = failures.render(1000)
             return buildString {
-                append("push_refs_coverage_v1918 classes_scanned=$classesScanned/$classesTotal")
+                append("push_refs_coverage_v1919 classes_scanned=$classesScanned/$classesTotal")
                 append(" class_percent=${if (classesTotal == 0L) 0 else classesScanned * 100 / classesTotal} denominator=known_dex")
                 append(" source_inventory_complete=${if (inventoryComplete) 1 else 0} sources_completed=${sourcesFinished[0]}/$sourcesTotal")
                 append(" hop_sources_completed=${sourcesFinished[1]}/$sourcesTotal hop_classes_scanned=$hopClassesScanned/$classesTotal")
@@ -1499,7 +1499,7 @@ class BlackBoxLoader {
                     if (rows.longLineDropped > 0) reasons.add("line_byte_cap")
                     if (rendered.second > rows.rowCapDropped + rows.longLineDropped || status.second > 0) reasons.add("output_budget")
                     if (lane == "singleton" && targetsDropped > 0) reasons.add("one_hop_target_cap")
-                    append("push_refs_${lane}_v1918 scan_complete=${if (reasons.isEmpty()) 1 else 0}")
+                    append("push_refs_${lane}_v1919 scan_complete=${if (reasons.isEmpty()) 1 else 0}")
                     append(" deadline_hit=${if (deadlineHit) 1 else 0} reason=${reasons.joinToString(",").ifEmpty { "none" }}")
                     append(" reference_sites=${if (lane == "singleton") singletonSites else upstreamSites}")
                     append(" lines_omitted=${rendered.second} row_cap_dropped=${rows.rowCapDropped} line_byte_dropped=${rows.longLineDropped}\n")
@@ -1509,36 +1509,55 @@ class BlackBoxLoader {
                 append(" unresolved=${targets.count { it !in targetDefinitions }} depth_limit=1\n")
                 append(status.first)
                 append("push_refs_status lines_omitted=${status.second} reason=${if (status.second > 0) "output_budget" else "none"}\n")
-                append("push_refs_v1918 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0")
+                append("push_refs_v1919 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0")
                 append(" dispatch=explicit_dex_references dynamic_dispatch=not_inferred zero_hits=not_proof_of_absence\n")
             }
         }
     }
 
-    // 1.9.18: exact Aura lanes run and render before broad attach/origin probes.
+    // 1.9.19: exact Aura identities, priority definitions and bounded upstream lanes.
     // Ak5 is a method, not permission to expand every use of its owner interface.
     private class AttachUpstreamScan(val activeLane: String? = null) {
         companion object {
             const val REPORT_BYTES = 44000
             const val HANDLER = "Lcom/facebook/aura/notifications/push/AuraPushHandler;"
             const val MODEL = "LX/73x;"
+            const val PUSH_MODEL = "LX/6V0;"
+            const val A06 = "$HANDLER.A06(LX/6V0;LX/6Ba;Ljava/lang/String;ZZ)V"
+            const val A02 = "$HANDLER.A02(LX/6Uw;$HANDLER$PUSH_MODEL" + "LX/6Ba;Ljava/lang/String;LX/2XT;)V"
             const val EVENT = "Lcom/facebook/aura/gateway/connection/ConnectionEvent\$LifecycleChanged;"
             val lanes = listOf("a06", "ak5", "73x", "attach")
-            fun same(actual: String, requested: String) =
-                PushOriginScan.ownerDescriptor(actual).equals(requested, ignoreCase = true)
+            fun same(actual: String, requested: String) = actual == requested
             fun simple(actual: String, requested: String) =
-                PushOriginScan.ownerDescriptor(actual).substringAfterLast('/').removeSuffix(";").equals(requested, true)
+                actual.substringAfterLast('/').removeSuffix(";") == requested
+            fun modelLane(type: String): String? = when (type) { MODEL -> "73x"; PUSH_MODEL -> "a06"; else -> null }
+            fun json(type: String) = type == "Lcom/google/gson/JsonObject;" || type == "Lorg/json/JSONObject;"
+            // Owner, name, parameter order and return type are all case-sensitive.
+            fun ak5(owner: String, name: String, params: List<String>, result: String) =
+                owner == HANDLER && name == "Ak5" && result == "V" && params.size == 3 &&
+                    simple(params[0], "PushInfraMetaData") && params[1] == "Ljava/lang/String;" && params[2] == "Lorg/json/JSONObject;"
             fun attachment(actual: String) = simple(actual, "HatchNodeClientAttachment")
             fun function(actual: String) = same(actual, "Lkotlin/jvm/functions/Function0;") ||
                 same(actual, "Lkotlin/jvm/functions/Function1;")
             fun constructorType(actual: String) = same(actual, "LX/5u0;") || same(actual, "LX/5v1;")
-            val attachOwners = listOf("LX/5uf;", "LX/BGH;", "LX/3U8;", "LX/6LX;", "LX/5u0;", "LX/5v1;")
+            val attachOwners = listOf("LX/5uF;", "LX/6LX;", "LX/6LY;", "LX/5u0;", "LX/5v1;")
             fun attachOwner(actual: String) = attachment(actual) || attachOwners.any { same(actual, it) }
             fun release(name: String) = name.lowercase(java.util.Locale.ROOT) in
-                listOf("release", "detach", "close", "dispose", "cancel", "oncleared")
+                listOf("release", "detach", "close", "dispose", "cancel", "oncleared", "unregister", "unregistercallback", "unregisterlistener", "removecallbacks")
+            fun scheduling(owner: String, name: String) = owner == "LX/6LX;" && name == "A6S"
+            fun attachMethod(owner: String, name: String) = owner == "LX/5v1;" || scheduling(owner, name) ||
+                attachOwner(owner) && release(name) || owner == "LX/5uF;" && name == "run"
+            fun priorityOwner(owner: String, lane: String?) = when (lane) {
+                "a06" -> owner == HANDLER || owner == PUSH_MODEL
+                "ak5" -> owner == HANDLER
+                "73x" -> owner == MODEL
+                "attach" -> attachOwner(owner)
+                else -> owner == HANDLER || modelLane(owner) != null || attachOwner(owner)
+            }
             fun request(actual: String): String? = when {
                 same(actual, HANDLER) -> HANDLER
                 same(actual, MODEL) -> MODEL
+                same(actual, PUSH_MODEL) -> PUSH_MODEL
                 same(actual, EVENT) -> EVENT
                 attachOwners.any { same(actual, it) } -> attachOwners.first { same(actual, it) }
                 attachment(actual) -> "HatchNodeClientAttachment"
@@ -1551,14 +1570,16 @@ class BlackBoxLoader {
         val dumps = lanes.associateWith { ExactProbeRows() }
         val resolutions = lanes.associateWith { ExactProbeRows() }
         val details = lanes.associateWith { ExactProbeRows() }
-        val attachRoots = listOf("run", "schedule", "handles", "release").associateWith { ExactProbeRows() }
+        val attachRoots = listOf("run", "schedule", "fields", "handles", "release").associateWith { ExactProbeRows() }
+        val upstreamRoots = listOf("callers", "a02", "model", "json").associateWith { ExactProbeRows() }
         val sites = lanes.associateWith { longArrayOf(0) }
         val targets = lanes.associateWith { linkedSetOf<String>() }
         val definitions = lanes.associateWith { linkedSetOf<String>() }
         val targetsDropped = lanes.associateWith { longArrayOf(0) }
         // Identity sets never cap silently: table acquisition has its own deadline.
-        val callbackOwners = linkedSetOf<String>()
-        val modelFactories = linkedSetOf<String>()
+        val priorityMethods = hashSetOf<String>()
+        val seenSites = hashSetOf<String>()
+        val factoryLanes = linkedMapOf<String, String>()
         val inventoriedDex = linkedSetOf<String>()
         val failures = ExactProbeRows()
         var pass = 0
@@ -1571,29 +1592,38 @@ class BlackBoxLoader {
         var deadlineHit = false
         var inventoryComplete = true
         fun enabled(lane: String) = activeLane == null || activeLane == lane
-        // DHP is a generic callback interface. Its fields/arguments are not
-        // evidence of an Aura registration; keep only concrete Ak5 provenance.
-        fun callback(type: String) = !same(type, "LX/DHP;") && callbackOwners.any { same(type, it) }
+        fun referenceRows(lane: String, caller: String, target: String, kind: String): ExactProbeRows = when {
+            lane == "a06" && kind == "upstream_invoke" -> upstreamRoots.getValue("callers")
+            kind == "model_definition" -> details.getValue(lane)
+            lane == "a06" && (target == A02 || caller == A02) -> upstreamRoots.getValue("a02")
+            lane == "a06" && kind.startsWith("json_model") -> upstreamRoots.getValue("json")
+            lane == "a06" && (target == PUSH_MODEL || target.startsWith("$PUSH_MODEL.") || caller.startsWith("$PUSH_MODEL.")) -> upstreamRoots.getValue("model")
+            lane == "attach" && (release(caller.substringAfter(";.").substringBefore('(')) || kind.startsWith("release")) -> attachRoots.getValue("release")
+            lane == "attach" && (caller.startsWith("LX/5v1;.") || target.startsWith("LX/5v1;.")) -> attachRoots.getValue("handles")
+            lane == "attach" && (kind.startsWith("scheduling") || caller.startsWith("LX/6LX;.A6S(")) -> attachRoots.getValue("schedule")
+            else -> references.getValue(lane)
+        }
         fun dump(lane: String, caller: String, line: String) {
             val owner = caller.substringBefore(";.") + ";"
             val name = caller.substringAfter(";.").substringBefore('(')
             val group = if (lane != "attach") null else when {
-                same(owner, "LX/5uf;") && name.equals("run", true) -> "run"
-                same(owner, "LX/6LX;") && name.equals("A6S", true) -> "schedule"
+                same(owner, "LX/5uF;") && name == "run" -> "run"
+                scheduling(owner, name) -> "schedule"
                 release(name) -> "release"
-                constructorType(owner) || same(owner, "LX/BGH;") || same(owner, "LX/3U8;") -> "handles"
+                same(owner, "LX/5v1;") -> "handles"
                 else -> null
             }
-            (if (group == null) dumps.getValue(lane) else attachRoots.getValue(group)).add(line)
+            (if (group != null) attachRoots.getValue(group) else if (lane == "a06" && caller == A02) upstreamRoots.getValue("a02")
+                else if (lane == "a06" && owner == PUSH_MODEL) upstreamRoots.getValue("model") else dumps.getValue(lane)).add(line)
         }
         fun recordInvoke(lane: String, location: String, caller: String, target: String, pc: Int, op: Int) {
             if (!enabled(lane)) return
-            dump(lane, caller, "attach_push_invoke lane=$lane $location depth=${pass - 1} caller=$caller pc=$pc opcode=$op target=$target")
+            dump(lane, caller, "attach_push_invoke lane=$lane $location depth=${(pass - 1).coerceAtLeast(0)} caller=$caller pc=$pc opcode=$op target=$target")
             val set = targets.getValue(lane)
             val owner = target.substringBefore(";.") + ";"
-            val exactHop = lane == "attach" || lane == "a06" && same(owner, HANDLER) ||
-                lane == "73x" && (same(owner, MODEL) || modelFactories.any { target.equals(it, true) })
-            if (pass == 1 && exactHop && target.startsWith("L") && target !in set) {
+            val exactHop = lane == "attach" || lane == "a06" && (same(owner, HANDLER) || same(owner, PUSH_MODEL) || factoryLanes[target] == lane) ||
+                lane == "73x" && (same(owner, MODEL) || factoryLanes[target] == lane)
+            if (pass <= 1 && exactHop && target.startsWith("L") && target !in set) {
                 if (set.size < 128 && target.length <= 1024) set.add(target) else targetsDropped.getValue(lane)[0]++
             }
         }
@@ -1601,17 +1631,18 @@ class BlackBoxLoader {
             val complete = !deadlineHit && errors == 0L && inventoryComplete && dexFiles > 0 &&
                 sourcesFinished.all { it == sourcesTotal } && classesScanned.all { it == classesTotal }
             val status = failures.render(300)
-            append("attach_push_coverage_v1918 classes_scanned=${classesScanned[1]}/$classesTotal")
+            append("attach_push_coverage_v1919 classes_scanned=${classesScanned[1]}/$classesTotal")
             append(" class_percent=${if (classesTotal == 0L) 0 else classesScanned[1] * 100 / classesTotal} denominator=known_dex")
             append(" inventory_classes_scanned=${classesScanned[0]}/$classesTotal hop_classes_scanned=${classesScanned[2]}/$classesTotal")
             append(" sources_completed=${sourcesFinished[1]}/$sourcesTotal inventory_sources_completed=${sourcesFinished[0]}/$sourcesTotal")
             append(" hop_sources_completed=${sourcesFinished[2]}/$sourcesTotal source_inventory_complete=${if (inventoryComplete) 1 else 0}")
             append(" dex_files=$dexFiles errors=$errors acquisition_complete=${if (complete) 1 else 0} lane=${activeLane ?: "all"}\n")
             for (lane in lanes.filter { enabled(it) }) {
-                val roots = if (lane == "attach") attachRoots.values.toList() else emptyList()
+                val roots = if (lane == "attach") attachRoots.values.toList() else if (lane == "a06") upstreamRoots.values.toList() else emptyList()
                 val rows = listOf(references.getValue(lane), details.getValue(lane)) + roots +
                     listOf(dumps.getValue(lane), resolutions.getValue(lane))
-                val limits = if (lane == "attach") listOf(4500, 3000, 2000, 2000, 2000, 2000, 2500, 1000) else listOf(2400, 600, 1600, 600)
+                val limits = if (lane == "attach") listOf(1200, 600, 1800, 2400, 1600, 2200, 3000, 1000, 600)
+                    else if (lane == "a06") listOf(1500, 600, 1200, 1800, 2000, 2000, 1400, 600) else listOf(2400, 600, 1600, 600)
                 val rendered = rows.zip(limits).map { (r, limit) -> r.render(limit) }
                 val omitted = rendered.sumOf { it.second }
                 val rowCap = rows.sumOf { it.rowCapDropped }
@@ -1624,7 +1655,7 @@ class BlackBoxLoader {
                 if (byteCap > 0) reasons.add("line_byte_cap")
                 if (omitted > rowCap + byteCap || status.second > 0) reasons.add("output_budget")
                 if (targetsDropped.getValue(lane)[0] > 0) reasons.add("one_hop_target_cap")
-                append("attach_push_${lane}_v1918 scan_complete=${if (reasons.isEmpty()) 1 else 0} deadline_hit=${if (deadlineHit) 1 else 0}")
+                append("attach_push_${lane}_v1919 scan_complete=${if (reasons.isEmpty()) 1 else 0} deadline_hit=${if (deadlineHit) 1 else 0}")
                 append(" reason=${reasons.joinToString(",").ifEmpty { "none" }} reference_sites=${sites.getValue(lane)[0]}")
                 append(" lines_omitted=$omitted row_cap_dropped=$rowCap line_byte_dropped=$byteCap\n")
                 rendered.forEach { append(it.first) }
@@ -1633,7 +1664,7 @@ class BlackBoxLoader {
             }
             append(status.first)
             append("attach_push_status lines_omitted=${status.second} reason=${if (status.second > 0) "output_budget" else "none"}\n")
-            append("attach_push_v1918 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0")
+            append("attach_push_v1919 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0")
             append(" provenance=basic_block_static registration=argument_reference_only dynamic_dispatch=not_inferred zero_hits=not_proof_of_absence\n")
         }
     }
@@ -1691,7 +1722,7 @@ class BlackBoxLoader {
             if (targetsDropped > 0) reasons.add("one_hop_target_cap")
             val full = complete && omitted == 0L && targetsDropped == 0L
             return buildString {
-                append("method_dump push_chain_v1918 found=${defined.size} read_only=1 values=0 content=0 guest_invocation=0")
+                append("method_dump push_chain_v1919 found=${defined.size} read_only=1 values=0 content=0 guest_invocation=0")
                 append(" scan_complete=${if (full) 1 else 0} deadline_hit=${if (deadline) 1 else 0} reason=${reasons.joinToString(",").ifEmpty { "none" }}\n")
                 append("push_chain_coverage sources_completed=$sourcesFinished/$sourcesTotal classes_scanned=$classesScanned/$classesTotal")
                 append(" class_percent=${if (classesTotal == 0L) 0 else classesScanned * 100 / classesTotal} denominator=known_dex")
@@ -1703,7 +1734,7 @@ class BlackBoxLoader {
                 }
                 append("push_chain_one_hop targets=${targets.size} defined=${targetDefinitions.size} targets_dropped=$targetsDropped lines_omitted=${hop.second + missing.second}\n")
                 append(missing.first).append(hop.first)
-                append("push_origin_callers_v1918 scope=static_noarg_void_and_run scan_complete=${if (complete && calls.second == 0L) 1 else 0}")
+                append("push_origin_callers_v1919 scope=static_noarg_void_and_run scan_complete=${if (complete && calls.second == 0L) 1 else 0}")
                 append(" reason=${if (!complete) (reasons.filter { it != "output_budget" && it != "one_hop_target_cap" } + if (calls.second > 0) listOf("output_budget") else emptyList()).joinToString(",") else if (calls.second > 0) "output_budget" else "none"}")
                 append(" lines_omitted=${calls.second} dispatch=explicit_dex_invokes dynamic_dispatch=not_inferred\n")
                 append(calls.first)
@@ -2914,7 +2945,7 @@ class BlackBoxLoader {
         return scan.report()
     }
 
-    private fun scanAttachUpstream(sources: List<DexScanSource>, budgetMs: Long = 60000): String {
+    private fun scanAttachUpstream(sources: List<DexScanSource>, budgetMs: Long = 32000): String {
         // Separate clocks and output pools: a generic callback/attach flood
         // cannot consume A06, Ak5 registration or 73x acquisition or rows.
         return AttachUpstreamScan.lanes.joinToString("") { lane ->
@@ -2937,8 +2968,8 @@ class BlackBoxLoader {
         }
         for (pass in 0..2) {
             scan.pass = pass
-            // Inventory and one-hop work cannot starve direct references.
-            deadline = System.currentTimeMillis() + budgetMs * (if (pass == 1) 6 else 2) / 10
+            // Key definitions, callers and one-hop work have independent clocks.
+            deadline = System.currentTimeMillis() + budgetMs * (when (pass) { 0 -> 3; 1 -> 6; else -> 1 }) / 10
             passDeadlineHit = false
             for ((sourceIndex, source) in unique.withIndex()) {
                 if (expired()) { if (pass == 0) scan.inventoryComplete = false; break }
@@ -3627,11 +3658,17 @@ class BlackBoxLoader {
             data class Method(val owner: String, val name: String, val params: List<String>, val result: String, val full: String)
             val methods = HashMap<Long, Method>()
             fun methodAt(index: Long): Method = methods.getOrPut(index) {
-                validateMethod(index)
+                require(index in 0 until methodIdsSize)
                 val base = methodIdsOff + (index * 8).toInt()
-                val owner = typeAt(u16(base).toLong())
                 val (params, result) = protoAt(u16(base + 2).toLong())
-                Method(owner, stringAt(u32(base + 4)), params, result, "$owner.${methodSignature(index)}")
+                validateMethod(index)
+                val owner = typeAt(u16(base).toLong())
+                Method(owner, stringAt(u32(base + 4)), params, result, "$owner.${methodSignature(index)}").also { m ->
+                    // Resolve typed JSON factories on demand, including references in
+                    // an earlier DEX. Inventory never walks unrelated method tables.
+                    val lane = AttachUpstreamScan.modelLane(result)
+                    if (lane != null && params.any { AttachUpstreamScan.json(it) }) scan.factoryLanes[m.full] = lane
+                }
             }
             fun fieldAt(index: Long): Triple<String, String, String> {
                 require(index in 0 until fieldIdsSize)
@@ -3643,9 +3680,12 @@ class BlackBoxLoader {
                 return Triple(owner, name, type)
             }
             fun resolution(lane: String, request: String, actual: String) {
-                if (scan.enabled(lane)) scan.resolutions.getValue(lane).add("attach_push_resolution lane=$lane $location requested=$request resolved=$actual case_sensitive=0")
+                if (!scan.enabled(lane)) return
+                val rows = if (lane == "a06" && request.startsWith("JsonObject->")) scan.upstreamRoots.getValue("json")
+                    else scan.resolutions.getValue(lane)
+                rows.add("attach_push_resolution lane=$lane $location requested=$request resolved=$actual case_sensitive=1")
             }
-            for (pi in 0 until protoIdsSize) {
+            for (pi in 0 until if (scan.pass == 1) protoIdsSize else 0L) {
                 if (System.currentTimeMillis() >= deadline) return 0L to true
                 readDexEntry(metadata, invalidProtos, pi.toInt()) { protoAt(pi) }
             }
@@ -3657,52 +3697,11 @@ class BlackBoxLoader {
                         AttachUpstreamScan.request(actual)?.let { request ->
                             if (request == "JsonObject") return@let // Retain only model-linked JSON parsing below.
                             resolution(when {
-                                AttachUpstreamScan.same(actual, AttachUpstreamScan.HANDLER) -> "a06"
+                                AttachUpstreamScan.same(actual, AttachUpstreamScan.HANDLER) || actual == AttachUpstreamScan.PUSH_MODEL -> "a06"
                                 AttachUpstreamScan.same(actual, AttachUpstreamScan.MODEL) || AttachUpstreamScan.simple(actual, "JsonObject") -> "73x"
                                 else -> "attach"
                             }, request, actual)
                         }
-                    }
-                }
-                for (mi in 0 until methodIdsSize) {
-                    if (System.currentTimeMillis() >= deadline) return 0L to true
-                    readDexEntry(metadata, invalidMethods, mi.toInt()) {
-                        val m = methodAt(mi)
-                        when {
-                            m.name.equals("Ak5", true) && !AttachUpstreamScan.same(m.owner, "LX/DHP;") -> {
-                                scan.callbackOwners.add(m.owner)
-                                resolution("ak5", "*.Ak5", m.full)
-                            }
-                            AttachUpstreamScan.same(m.owner, AttachUpstreamScan.HANDLER) && m.name.equals("A06", true) ->
-                                resolution("a06", "${AttachUpstreamScan.HANDLER}.A06", m.full)
-                            AttachUpstreamScan.attachment(m.owner) && m.name.equals("A01", true) ->
-                                resolution("attach", "HatchNodeClientAttachment.A01", m.full)
-                        }
-                        if (m.name.equals("<init>", true)) {
-                            AttachUpstreamScan.request(m.owner)?.let { requested ->
-                                if (requested == "JsonObject" || requested == "Function0/Function1") return@let
-                                resolution(if (AttachUpstreamScan.same(m.owner, AttachUpstreamScan.MODEL)) "73x"
-                                    else if (AttachUpstreamScan.same(m.owner, AttachUpstreamScan.HANDLER)) "a06" else "attach",
-                                    "$requested.<init>", m.full)
-                            }
-                        }
-                        if (AttachUpstreamScan.same(m.result, AttachUpstreamScan.MODEL) &&
-                            m.params.any { AttachUpstreamScan.simple(it, "JsonObject") }) {
-                            scan.modelFactories.add(m.full)
-                            resolution("73x", "JsonObject->${AttachUpstreamScan.MODEL}", m.full)
-                        }
-                    }
-                }
-                for (fi in 0 until fieldIdsSize) {
-                    if (System.currentTimeMillis() >= deadline) return 0L to true
-                    readDexEntry(metadata, invalidFields, fi.toInt()) {
-                        val (owner, name, type) = fieldAt(fi)
-                        val requested = AttachUpstreamScan.request(owner) ?: AttachUpstreamScan.request(type)
-                        if (requested == "JsonObject" || requested == "Function0/Function1") return@readDexEntry
-                        if (requested != null) resolution(if (AttachUpstreamScan.attachOwner(owner) ||
-                            AttachUpstreamScan.attachOwner(type) || AttachUpstreamScan.same(type, AttachUpstreamScan.EVENT)) "attach"
-                            else if (AttachUpstreamScan.same(owner, AttachUpstreamScan.HANDLER) || AttachUpstreamScan.same(type, AttachUpstreamScan.HANDLER)) "a06" else "73x",
-                            "$requested.*", "$owner.$name:$type") // All field names, preserving the actual DEX spelling.
                     }
                 }
             }
@@ -3714,9 +3713,10 @@ class BlackBoxLoader {
                     val base = classDefsOff + (ci * 32).toInt()
                     val owner = typeAt(u32(base))
                     require(owner.startsWith("L"))
-                    // A06/Ak5/attach inventory needs tables only. Only 73x must
-                    // discover parsers whose return type is erased.
-                    if (scan.pass == 0 && !scan.enabled("73x")) return@attachClass
+                    // Reserve the first pass for known definitions. Full caller scans
+                    // cannot crowd out the handler, models, 5v1 or release methods.
+                    val priorityOwner = AttachUpstreamScan.priorityOwner(owner, scan.activeLane)
+                    if (scan.pass == 0 && !priorityOwner) return@attachClass
                     val data = u32(base + 24)
                     if (data == 0L) return@attachClass
                     require(data >= 112L && data < b.size.toLong())
@@ -3735,8 +3735,8 @@ class BlackBoxLoader {
                             readDexEntry(metadata, invalidFields, index.toInt()) {
                                 val (fo, fn, ft) = fieldAt(index)
                                 require(fo == owner)
-                                if (scan.pass == 1 && scan.enabled("attach") && AttachUpstreamScan.attachOwner(owner))
-                                    scan.details.getValue("attach").add("attach_push_field lane=attach $location owner=$owner field=$fo.$fn:$ft access=$fieldAccess static=${if (fieldAccess and 8L != 0L) 1 else 0} values=0")
+                                if (scan.pass == 0 && scan.enabled("attach") && owner == "LX/5v1;")
+                                    scan.attachRoots.getValue("fields").add("attach_push_field lane=attach $location owner=$owner field=$fo.$fn:$ft access=$fieldAccess static=${if (fieldAccess and 8L != 0L) 1 else 0} values=0")
                             }
                         }
                     }
@@ -3752,37 +3752,45 @@ class BlackBoxLoader {
                                 val m = methodAt(index)
                                 require(m.owner == owner)
                                 val caller = m.full
+                                val priorityMethod = scan.enabled("a06") && (caller == AttachUpstreamScan.A06 || caller == AttachUpstreamScan.A02 || owner == AttachUpstreamScan.PUSH_MODEL) ||
+                                    scan.enabled("ak5") && AttachUpstreamScan.ak5(owner, m.name, m.params, m.result) ||
+                                    scan.enabled("73x") && owner == AttachUpstreamScan.MODEL ||
+                                    scan.enabled("attach") && AttachUpstreamScan.attachMethod(owner, m.name)
+                                if (scan.pass == 0 && !priorityMethod) return@attachMethod
+                                if (scan.pass == 1 && "$location $caller" in scan.priorityMethods) return@attachMethod
                                 val matched = linkedSetOf<String>()
                                 val wholeMethod = linkedSetOf<String>()
                                 val directSites = AttachUpstreamScan.lanes.associateWith { HashSet<Int>() }
                                 if (scan.pass == 2) for (lane in AttachUpstreamScan.lanes) {
-                                    for (requested in scan.targets.getValue(lane)) if (caller.equals(requested, true)) {
+                                    for (requested in scan.targets.getValue(lane)) if (caller == requested) {
                                         matched.add(lane); scan.definitions.getValue(lane).add(requested)
                                         resolution(lane, requested, caller)
                                     }
                                 }
                                 if (scan.pass == 2 && matched.isEmpty()) return@attachMethod
                                 fun reference(lane: String, kind: String, target: String, pc: Int = -1, op: Int = -1) {
-                                    if (scan.pass != 1 || !scan.enabled(lane)) return
-                                    matched.add(lane); scan.sites.getValue(lane)[0]++
+                                    if (scan.pass > 1 || !scan.enabled(lane)) return
+                                    matched.add(lane)
+                                    if (scan.seenSites.add("$lane $location $caller $kind $pc $target")) scan.sites.getValue(lane)[0]++
                                     if (op in 0x6e..0x72 || op in 0x74..0x78 || op == 0xfa || op == 0xfb) directSites.getValue(lane).add(pc)
-                                    if (lane == "attach" || AttachUpstreamScan.same(owner, AttachUpstreamScan.HANDLER) ||
-                                        AttachUpstreamScan.same(owner, AttachUpstreamScan.MODEL) || scan.modelFactories.any { caller.equals(it, true) }) wholeMethod.add(lane)
-                                    scan.references.getValue(lane).add("attach_push_reference lane=$lane $location kind=$kind owner=$owner caller=$caller pc=$pc opcode=$op target=$target")
+                                    if (AttachUpstreamScan.attachMethod(owner, m.name) || owner == AttachUpstreamScan.HANDLER ||
+                                        AttachUpstreamScan.modelLane(owner) == lane || scan.factoryLanes[caller] == lane) wholeMethod.add(lane)
+                                    scan.referenceRows(lane, caller, target, kind).add("attach_push_reference lane=$lane $location kind=$kind owner=$owner caller=$caller pc=$pc opcode=$op target=$target")
                                 }
-                                if (AttachUpstreamScan.attachment(owner) && m.name.equals("A01", true))
-                                    reference("attach", "attach_entry", caller)
                                 // Definitions have a separate small metadata pool. Reserve
                                 // Ak5 reference rows for actual invoke/registration sites.
-                                if (scan.pass == 1 && scan.enabled("ak5") && m.name.equals("Ak5", true) && !AttachUpstreamScan.same(owner, "LX/DHP;"))
+                                if (scan.pass <= 1 && scan.enabled("ak5") && AttachUpstreamScan.ak5(owner, m.name, m.params, m.result)) {
+                                    matched.add("ak5"); wholeMethod.add("ak5")
+                                    resolution("ak5", caller, caller)
                                     scan.details.getValue("ak5").add("attach_push_signature lane=ak5 $location kind=callback_definition owner=$owner caller=$caller access=$access code=${if (codeOff == 0L) 0 else 1}")
-                                if (scan.modelFactories.any { it.equals(caller, true) }) reference("73x", "json_model_builder", caller)
-                                if (AttachUpstreamScan.same(owner, AttachUpstreamScan.HANDLER) && m.name.equals("A06", true)) reference("a06", "handler_definition", caller)
-                                if (AttachUpstreamScan.same(owner, AttachUpstreamScan.MODEL)) reference("73x", "model_definition", caller)
-                                val runEntry = AttachUpstreamScan.same(owner, "LX/5uf;") && m.name.equals("run", true) && m.params.isEmpty() && m.result == "V"
-                                val scheduling = AttachUpstreamScan.same(owner, "LX/6LX;") && m.name.equals("A6S", true)
-                                val attachRoot = AttachUpstreamScan.attachOwner(owner) &&
-                                    (!AttachUpstreamScan.same(owner, "LX/5uf;") || runEntry)
+                                }
+                                scan.factoryLanes[caller]?.let { reference(it, "json_model_builder", caller) }
+                                if (caller == AttachUpstreamScan.A06) reference("a06", "handler_definition", caller)
+                                if (caller == AttachUpstreamScan.A02) reference("a06", "upstream_definition", caller)
+                                AttachUpstreamScan.modelLane(owner)?.let { reference(it, "model_definition", caller) }
+                                val runEntry = owner == "LX/5uF;" && m.name == "run" && m.params.isEmpty() && m.result == "V"
+                                val scheduling = AttachUpstreamScan.scheduling(owner, m.name)
+                                val attachRoot = AttachUpstreamScan.attachMethod(owner, m.name)
                                 if (attachRoot) {
                                     reference("attach", when {
                                         runEntry -> "run_definition"
@@ -3790,7 +3798,7 @@ class BlackBoxLoader {
                                         AttachUpstreamScan.release(m.name) -> "release_definition"
                                         else -> "attach_definition"
                                     }, caller)
-                                    if (scan.pass == 1 && scan.enabled("attach")) scan.details.getValue("attach").add(
+                                    if (scan.pass <= 1 && scan.enabled("attach")) scan.dump("attach", caller,
                                         "attach_push_method lane=attach $location caller=$caller access=$access code=${if (codeOff == 0L) 0 else 1}")
                                 }
                                 if (codeOff != 0L) {
@@ -3834,28 +3842,24 @@ class BlackBoxLoader {
                                         if (isInvoke(op)) {
                                             val target = methodAt(operand)
                                             relevant = relevant ||
-                                                scan.enabled("a06") && AttachUpstreamScan.same(target.owner, AttachUpstreamScan.HANDLER) && target.name.equals("A06", true) ||
-                                                scan.enabled("73x") && (AttachUpstreamScan.same(target.owner, AttachUpstreamScan.MODEL) || scan.modelFactories.any { target.full.equals(it, true) }) ||
-                                                scan.enabled("ak5") && (target.name.equals("Ak5", true) || scan.callback(target.result) || target.params.any { scan.callback(it) }) ||
-                                                scan.enabled("attach") && (AttachUpstreamScan.attachOwner(target.owner) || AttachUpstreamScan.same(target.owner, AttachUpstreamScan.EVENT) || target.params.any { AttachUpstreamScan.same(it, AttachUpstreamScan.EVENT) })
+                                                scan.enabled("a06") && (target.full == AttachUpstreamScan.A06 || target.full == AttachUpstreamScan.A02) ||
+                                                (AttachUpstreamScan.modelLane(target.owner)?.let { scan.enabled(it) } == true || scan.factoryLanes[target.full]?.let { scan.enabled(it) } == true) ||
+                                                scan.enabled("ak5") && (AttachUpstreamScan.ak5(target.owner, target.name, target.params, target.result)) ||
+                                                scan.enabled("attach") && AttachUpstreamScan.attachMethod(target.owner, target.name)
                                         } else if (op == 0x22) {
                                             val type = typeAt(operand)
-                                            relevant = relevant || scan.enabled("73x") && AttachUpstreamScan.same(type, AttachUpstreamScan.MODEL) ||
-                                                scan.enabled("ak5") && scan.callback(type) ||
-                                                scan.enabled("attach") && (AttachUpstreamScan.attachOwner(type) || AttachUpstreamScan.same(type, AttachUpstreamScan.EVENT))
+                                            relevant = relevant || AttachUpstreamScan.modelLane(type)?.let { scan.enabled(it) } == true ||
+                                                scan.enabled("attach") && type == "LX/5v1;"
                                         } else if (op in 0x52..0x6d) {
-                                            val (fo, _, ft) = fieldAt(operand)
-                                            relevant = relevant || scan.enabled("ak5") && scan.callback(ft) ||
-                                                scan.enabled("attach") && (AttachUpstreamScan.attachOwner(fo) || AttachUpstreamScan.attachOwner(ft) || AttachUpstreamScan.same(ft, AttachUpstreamScan.EVENT))
-                                        } else if (scan.enabled("attach") && (op == 0x1a || op == 0x1b)) {
-                                            relevant = relevant || stringAt(if (op == 0x1b) u32(p + 2) else operand) == "presence_surface"
+                                            val (fo, _, _) = fieldAt(operand)
+                                            relevant = relevant || scan.enabled("attach") && fo == "LX/5v1;"
                                         }
                                     }) return 0L to true
                                     if (!relevant) return@attachMethod
                                     val joins = HashSet<Int>()
                                     // Stop symbolic origins at control-flow joins. Do not guess across
                                     // exception edges; those bodies explicitly report unknown origins.
-                                    if (scan.pass == 1 && !walk { p, pc, op, unit ->
+                                    if (scan.pass <= 1 && !walk { p, pc, op, unit ->
                                         if (scan.enabled("attach") && (runEntry || scheduling || attachRoot && AttachUpstreamScan.release(m.name)) &&
                                             (op in 0x28..0x2c || op in 0x32..0x3d || op in 0x0e..0x11 || op in 0x1d..0x1e)) {
                                             val branch = when (op) {
@@ -3893,8 +3897,8 @@ class BlackBoxLoader {
                                         parameterRegister += if (type == "J" || type == "D") 2 else 1
                                     }
                                     var result: ProbeValue? = null
-                                    var buildsModel = false
-                                    var readsJson = m.params.any { AttachUpstreamScan.simple(it, "JsonObject") }
+                                    val buildsModels = linkedSetOf<String>()
+                                    var readsJson = m.params.any { AttachUpstreamScan.json(it) }
                                     if (scan.pass < 2 && !walk { p, pc, op, unit ->
                                         if (pc in joins || u16(code + 6) != 0) { registers.clear(); result = null }
                                         val operand = if (opcodeLen(op) >= 2) u16(p + 2).toLong() else -1L
@@ -3922,11 +3926,9 @@ class BlackBoxLoader {
                                             }
                                             op == 0x22 -> {
                                                 val type = typeAt(operand); put(a, ProbeValue(type, "new_instance:pc$pc:$type"))
-                                                if (AttachUpstreamScan.same(type, AttachUpstreamScan.MODEL)) {
-                                                    buildsModel = true; reference("73x", "model_new", type, pc, op)
+                                                AttachUpstreamScan.modelLane(type)?.let {
+                                                    buildsModels.add(type); reference(it, "model_new", type, pc, op)
                                                 }
-                                                if (AttachUpstreamScan.constructorType(type)) reference("attach", "constructor_new", type, pc, op)
-                                                if (AttachUpstreamScan.same(type, AttachUpstreamScan.EVENT)) reference("attach", "lifecycle_new", type, pc, op)
                                             }
                                             op == 0x1f -> { typeAt(operand); /* Keep the original origin through a cast. */ }
                                             op in 0x52..0x6d -> {
@@ -3938,34 +3940,34 @@ class BlackBoxLoader {
                                                         put(dest, ProbeValue(ft, "field:$target"))
                                                         if (op == 0x53 || op == 0x61) registers.remove(dest + 1)
                                                     }
-                                                    if (AttachUpstreamScan.attachOwner(ft) || AttachUpstreamScan.attachOwner(fo) ||
-                                                        AttachUpstreamScan.same(ft, AttachUpstreamScan.EVENT)) reference("attach", "field", target, pc, op)
-                                                    if (scan.pass == 1 && scan.enabled("attach") && attachRoot)
+                                                    // 6LX.A01 is a ubiquitous scope field, not an attach call site.
+                                                    if (fo == "LX/5v1;") reference("attach", "field", target, pc, op)
+                                                    if (scan.pass <= 1 && scan.enabled("attach") && attachRoot)
                                                         scan.dump("attach", caller, "attach_push_field_access lane=attach $location caller=$caller pc=$pc opcode=$op target=$target values=0")
                                                 }
                                             }
                                             op == 0x1a || op == 0x1b -> {
-                                                val text = stringAt(if (op == 0x1b) u32(p + 2) else operand)
-                                                if (text == "presence_surface") reference("attach", "presence_surface", "presence_surface", pc, op)
+                                                stringAt(if (op == 0x1b) u32(p + 2) else operand)
                                                 put(a, ProbeValue("Ljava/lang/String;", "constant:redacted"))
                                             }
                                             isInvoke(op) -> {
                                                 readDexEntry(metadata, invalidMethods, operand.toInt()) {
                                                     val target = methodAt(operand)
-                                                    val init = target.name.equals("<init>", true)
-                                                    val handler = AttachUpstreamScan.same(target.owner, AttachUpstreamScan.HANDLER) && target.name.equals("A06", true)
+                                                    val init = target.name == "<init>"
+                                                    val handler = target.full == AttachUpstreamScan.A06 || target.full == AttachUpstreamScan.A02
                                                     if (handler)
-                                                        reference("a06", "handler_invoke", target.full, pc, op)
-                                                    if (AttachUpstreamScan.same(target.owner, AttachUpstreamScan.MODEL) && init) {
-                                                        buildsModel = true; reference("73x", "model_constructor", target.full, pc, op)
+                                                        reference("a06", if (target.full == AttachUpstreamScan.A02) "upstream_invoke" else "handler_invoke", target.full, pc, op)
+                                                    val modelLane = AttachUpstreamScan.modelLane(target.owner)
+                                                    if (modelLane != null && init) {
+                                                        buildsModels.add(target.owner); reference(modelLane, "model_constructor", target.full, pc, op)
                                                     }
-                                                    if (scan.modelFactories.any { it.equals(target.full, true) }) reference("73x", "json_model_factory", target.full, pc, op)
-                                                    if (target.name.equals("Ak5", true)) reference("ak5", "callback_invoke", target.full, pc, op)
-                                                    val scheduleCall = AttachUpstreamScan.same(target.owner, "LX/6LX;") && target.name.equals("A6S", true)
+                                                    scan.factoryLanes[target.full]?.let { reference(it, "json_model_factory", target.full, pc, op) }
+                                                    if (AttachUpstreamScan.ak5(target.owner, target.name, target.params, target.result)) reference("ak5", "callback_invoke", target.full, pc, op)
+                                                    val scheduleCall = AttachUpstreamScan.scheduling(target.owner, target.name)
                                                     val releaseCall = AttachUpstreamScan.release(target.name) && (attachRoot || AttachUpstreamScan.attachOwner(target.owner))
                                                     if (scheduleCall) reference("attach", "scheduling_invoke", target.full, pc, op)
                                                     if (releaseCall) reference("attach", "release_invoke", target.full, pc, op)
-                                                    if (scan.pass == 1 && scan.enabled("attach") && scheduling) {
+                                                    if (scan.pass <= 1 && scan.enabled("attach") && scheduling) {
                                                         val kind = when (target.name.lowercase(java.util.Locale.ROOT)) {
                                                             "post", "postdelayed", "postattime" -> "handler_enqueue"
                                                             "execute", "submit", "schedule" -> "executor_enqueue"
@@ -3976,15 +3978,9 @@ class BlackBoxLoader {
                                                         }
                                                         scan.dump("attach", caller, "attach_push_schedule lane=attach $location caller=$caller pc=$pc opcode=$op target=${target.full} kind=$kind semantics=declared_api_only")
                                                     }
-                                                    val ctor = init && AttachUpstreamScan.constructorType(target.owner)
-                                                    if (ctor) reference("attach", if (target.params.any { AttachUpstreamScan.function(it) })
-                                                        "function_constructor" else "constructor", target.full, pc, op)
-                                                    if (AttachUpstreamScan.same(target.owner, AttachUpstreamScan.EVENT) ||
-                                                        target.params.any { AttachUpstreamScan.same(it, AttachUpstreamScan.EVENT) })
-                                                        reference("attach", if (init) "lifecycle_constructor" else "lifecycle_dispatch", target.full, pc, op)
-                                                    if (AttachUpstreamScan.attachment(target.owner) && target.name.equals("A01", true))
-                                                        reference("attach", "attach_invoke", target.full, pc, op)
-                                                    if (AttachUpstreamScan.simple(target.owner, "JsonObject") || AttachUpstreamScan.simple(target.result, "JsonObject")) readsJson = true
+                                                    val ctor = init && target.owner == "LX/5v1;"
+                                                    if (ctor) reference("attach", "constructor", target.full, pc, op)
+                                                    if (AttachUpstreamScan.json(target.owner) || AttachUpstreamScan.json(target.result)) readsJson = true
                                                     val range = op in 0x74..0x78 || op == 0xfb
                                                     val wordCount = if (range) a else a ushr 4
                                                     require(range || wordCount <= 5)
@@ -4000,15 +3996,11 @@ class BlackBoxLoader {
                                                         val value = reg?.let { registers[it] }
                                                         val source = value?.source ?: if (u16(code + 6) != 0) "unknown_exception_flow" else "unknown"
                                                         val actualType = value?.type ?: "unknown"
-                                                        val callback = scan.callback(type) || (value != null && scan.callback(value.type))
-                                                        val event = AttachUpstreamScan.same(type, AttachUpstreamScan.EVENT) ||
-                                                            (value != null && AttachUpstreamScan.same(value.type, AttachUpstreamScan.EVENT))
-                                                        if (callback && !target.name.equals("Ak5", true)) reference("ak5", "callback_argument", target.full, pc, op)
-                                                        if (event && !init) reference("attach", "lifecycle_dispatch", target.full, pc, op)
-                                                        val lane = if (ctor || event || scheduling || scheduleCall || releaseCall) "attach" else if (handler) "a06" else if (callback) "ak5" else "73x"
-                                                        if (scan.pass == 1 && scan.enabled(lane) && (ctor || event || scheduling || scheduleCall || releaseCall || handler || callback || (init && AttachUpstreamScan.same(target.owner, AttachUpstreamScan.MODEL)))) {
+                                                        val ak5Call = AttachUpstreamScan.ak5(target.owner, target.name, target.params, target.result)
+                                                        val lane = if (ctor || scheduling || scheduleCall || releaseCall) "attach" else if (handler) "a06" else if (ak5Call) "ak5" else modelLane
+                                                        if (scan.pass <= 1 && lane != null && scan.enabled(lane) && (ctor || scheduling || scheduleCall || releaseCall || handler || ak5Call || init && modelLane != null)) {
                                                             val row = "attach_push_argument lane=$lane $location caller=$caller pc=$pc target=${target.full} arg=$arg declared_type=$type register=${reg ?: -1} source_type=$actualType origin=$source"
-                                                            if (scheduling) scan.dump(lane, caller, row) else scan.references.getValue(lane).add(row)
+                                                            if (scheduling) scan.dump(lane, caller, row) else scan.referenceRows(lane, caller, target.full, "argument").add(row)
                                                         }
                                                         word += if (type == "J" || type == "D") 2 else 1
                                                     }
@@ -4020,9 +4012,11 @@ class BlackBoxLoader {
                                             op !in 0x32..0x3d && op !in listOf(0x00, 0x0e, 0x0f, 0x10, 0x11, 0x1d, 0x1e) -> registers.clear()
                                         }
                                     }) return 0L to true
-                                    if (scan.pass == 0 && buildsModel && readsJson) {
-                                        scan.modelFactories.add(caller)
-                                        resolution("73x", "JsonObject->${AttachUpstreamScan.MODEL}", caller)
+                                    if (scan.pass <= 1 && readsJson) for (model in buildsModels) {
+                                        val lane = AttachUpstreamScan.modelLane(model) ?: continue
+                                        scan.factoryLanes[caller] = lane
+                                        resolution(lane, "JsonObject->$model", caller)
+                                        reference(lane, "json_model_builder", caller)
                                     }
                                     if (matched.isNotEmpty() && !walk { p, pc, op, _ ->
                                         if (isInvoke(op)) readDexEntry(metadata, invalidMethods, u16(p + 2)) {
@@ -4035,7 +4029,8 @@ class BlackBoxLoader {
                                         }
                                     }) return 0L to true
                                 }
-                                for (lane in matched) scan.dump(lane, caller, "attach_push_signature lane=$lane $location depth=${scan.pass - 1} owner=$owner caller=$caller access=$access code=${if (codeOff == 0L) 0 else 1}")
+                                if (scan.pass == 0) scan.priorityMethods.add("$location $caller")
+                                for (lane in matched) scan.dump(lane, caller, "attach_push_signature lane=$lane $location depth=${(scan.pass - 1).coerceAtLeast(0)} owner=$owner caller=$caller access=$access code=${if (codeOff == 0L) 0 else 1}")
                             }
                         }
                     }
@@ -5884,7 +5879,7 @@ class BlackBoxLoader {
     companion object {
         private val pushOriginProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val PUSH_ORIGIN_SCAN_MODE =
-            "push_origin_scan_v1918 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n"
+            "push_origin_scan_v1919 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n"
         private val lifecycleProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val TAG = "BlackBoxLoader"
         private const val MUSE_PKG = "com.facebook.aura"

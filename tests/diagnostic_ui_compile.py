@@ -11,7 +11,7 @@ from kotlin_harness import ROOT, CACHE, compile_kotlin
 
 sources = ROOT/'app/src/main/java/top/niunaijun/blackboxa'
 fixtures = {
- 'top.niunaijun.blackboxa.BuildConfig': 'object BuildConfig { const val VERSION_NAME="1.9.18"; const val VERSION_CODE=598 }',
+ 'top.niunaijun.blackboxa.BuildConfig': 'object BuildConfig { const val VERSION_NAME="1.9.19"; const val VERSION_CODE=599 }',
  'top.niunaijun.blackboxa.app.AppManager': '''object AppManager { val mBlackBoxLoader=Loader() }
  class Loader {
   fun daemonEnable()=false; fun hideRoot()=false; fun presenceEnable()=false; fun disableFlagSecure()=false
