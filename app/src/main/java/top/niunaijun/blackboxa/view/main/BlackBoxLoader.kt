@@ -217,7 +217,8 @@ class BlackBoxLoader {
                 } catch (ignored: Throwable) {
                     NotificationChecks.recordPresenceCandidates(
                         "method_dump push_origin_v1 found=0 targets=1 read_only=1 values=0 content=0 guest_invocation=0 scan_complete=0\n" +
-                            PUSH_ORIGIN_SCAN_MODE + "method_scan source_failure kind=sourceDir category=other\n")
+                            PUSH_ORIGIN_SCAN_MODE + "method_scan source_failure kind=sourceDir category=other\n" +
+                            PushReferenceScan().apply { errors = 1; inventoryComplete = false }.report())
                 }
             }, "musespace-push-origin-probe").apply { isDaemon = true }.start()
         } catch (ignored: Throwable) {
@@ -1421,9 +1422,12 @@ class BlackBoxLoader {
     private class ExactProbeRows {
         private val rows = linkedSetOf<String>()
         private var dropped = 0L
+        var rowCapDropped = 0L; private set
+        var longLineDropped = 0L; private set
         fun add(line: String) {
             if (line in rows) return
-            if (rows.size >= 2048 || line.toByteArray(Charsets.UTF_8).size > 1536) { dropped++; return }
+            if (rows.size >= 2048) { dropped++; rowCapDropped++; return }
+            if (line.toByteArray(Charsets.UTF_8).size > 1536) { dropped++; longLineDropped++; return }
             rows.add(line)
         }
         fun render(budget: Int): Pair<String, Long> {
@@ -1435,6 +1439,79 @@ class BlackBoxLoader {
                 if (bytes > remaining) omitted++ else { body.append(line).append('\n'); remaining -= bytes }
             }
             return body.toString() to omitted
+        }
+    }
+
+    // Independent from the retained origin/chain collectors, including acquisition time.
+    // These are static references, not proof of scheduling or runtime reachability.
+    private class PushReferenceScan {
+        companion object {
+            const val REPORT_BYTES = 24000
+            fun upstreamType(value: String) = PushOriginScan.ownerDescriptor(value.trimStart('['))
+                .equals("LX/7UA;", ignoreCase = true)
+            fun singletonField(owner: String, name: String) =
+                PushOriginScan.matchesOwner(owner) && name.equals("A00", ignoreCase = true)
+        }
+        val singleton = ExactProbeRows()
+        val upstream = ExactProbeRows()
+        val failures = ExactProbeRows()
+        val targets = linkedSetOf<String>()
+        val targetDefinitions = linkedSetOf<String>()
+        var targetsDropped = 0L
+        var singletonSites = 0L
+        var upstreamSites = 0L
+        var classesTotal = 0L
+        var classesScanned = 0L
+        var hopClassesScanned = 0L
+        var sourcesTotal = 0
+        val sourcesFinished = IntArray(2)
+        var dexFiles = 0L
+        var errors = 0L
+        var deadlineHit = false
+        var inventoryComplete = true
+        var pass = 0
+
+        fun recordInvoke(location: String, caller: String, target: String, pc: Int, op: Int) {
+            singleton.add("push_refs_singleton_invoke $location depth=$pass caller=$caller pc=$pc opcode=$op target=$target")
+            if (pass == 0 && target.startsWith("L") && target !in targets) {
+                if (targets.size < 128 && target.length <= 1024) targets.add(target) else targetsDropped++
+            }
+        }
+
+        fun report(): String {
+            val acquisitionComplete = !deadlineHit && errors == 0L && inventoryComplete && dexFiles > 0 &&
+                sourcesFinished.all { it == sourcesTotal } && classesScanned == classesTotal &&
+                hopClassesScanned == classesTotal
+            val status = failures.render(1000)
+            return buildString {
+                append("push_refs_coverage_v1914 classes_scanned=$classesScanned/$classesTotal")
+                append(" class_percent=${if (classesTotal == 0L) 0 else classesScanned * 100 / classesTotal} denominator=known_dex")
+                append(" source_inventory_complete=${if (inventoryComplete) 1 else 0} sources_completed=${sourcesFinished[0]}/$sourcesTotal")
+                append(" hop_sources_completed=${sourcesFinished[1]}/$sourcesTotal hop_classes_scanned=$hopClassesScanned/$classesTotal")
+                append(" dex_files=$dexFiles errors=$errors acquisition_complete=${if (acquisitionComplete) 1 else 0}\n")
+                for ((lane, rows) in listOf("singleton" to singleton, "upstream" to upstream)) {
+                    val rendered = rows.render(9000)
+                    val reasons = mutableListOf<String>()
+                    if (deadlineHit) reasons.add("deadline")
+                    if (errors > 0) reasons.add("source_or_parse_error")
+                    if (!acquisitionComplete && !deadlineHit && errors == 0L) reasons.add("source_incomplete")
+                    if (rows.rowCapDropped > 0) reasons.add("row_cap")
+                    if (rows.longLineDropped > 0) reasons.add("line_byte_cap")
+                    if (rendered.second > rows.rowCapDropped + rows.longLineDropped || status.second > 0) reasons.add("output_budget")
+                    if (lane == "singleton" && targetsDropped > 0) reasons.add("one_hop_target_cap")
+                    append("push_refs_${lane}_v1914 scan_complete=${if (reasons.isEmpty()) 1 else 0}")
+                    append(" deadline_hit=${if (deadlineHit) 1 else 0} reason=${reasons.joinToString(",").ifEmpty { "none" }}")
+                    append(" reference_sites=${if (lane == "singleton") singletonSites else upstreamSites}")
+                    append(" lines_omitted=${rendered.second} row_cap_dropped=${rows.rowCapDropped} line_byte_dropped=${rows.longLineDropped}\n")
+                    append(rendered.first)
+                }
+                append("push_refs_one_hop targets=${targets.size} defined=${targetDefinitions.size} targets_dropped=$targetsDropped")
+                append(" unresolved=${targets.count { it !in targetDefinitions }} depth_limit=1\n")
+                append(status.first)
+                append("push_refs_status lines_omitted=${status.second} reason=${if (status.second > 0) "output_budget" else "none"}\n")
+                append("push_refs_v1914 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0")
+                append(" dispatch=explicit_dex_references dynamic_dispatch=not_inferred zero_hits=not_proof_of_absence\n")
+            }
         }
     }
 
@@ -1489,7 +1566,7 @@ class BlackBoxLoader {
             if (targetsDropped > 0) reasons.add("one_hop_target_cap")
             val full = complete && omitted == 0L && targetsDropped == 0L
             return buildString {
-                append("method_dump push_chain_v1913 found=${defined.size} read_only=1 values=0 content=0 guest_invocation=0")
+                append("method_dump push_chain_v1914 found=${defined.size} read_only=1 values=0 content=0 guest_invocation=0")
                 append(" scan_complete=${if (full) 1 else 0} deadline_hit=${if (deadline) 1 else 0} reason=${reasons.joinToString(",").ifEmpty { "none" }}\n")
                 append("push_chain_coverage sources_completed=$sourcesFinished/$sourcesTotal classes_scanned=$classesScanned/$classesTotal")
                 append(" class_percent=${if (classesTotal == 0L) 0 else classesScanned * 100 / classesTotal} denominator=known_dex")
@@ -1501,7 +1578,7 @@ class BlackBoxLoader {
                 }
                 append("push_chain_one_hop targets=${targets.size} defined=${targetDefinitions.size} targets_dropped=$targetsDropped lines_omitted=${hop.second + missing.second}\n")
                 append(missing.first).append(hop.first)
-                append("push_origin_callers_v1913 scope=static_noarg_void_and_run scan_complete=${if (complete && calls.second == 0L) 1 else 0}")
+                append("push_origin_callers_v1914 scope=static_noarg_void_and_run scan_complete=${if (complete && calls.second == 0L) 1 else 0}")
                 append(" reason=${if (!complete) (reasons.filter { it != "output_budget" && it != "one_hop_target_cap" } + if (calls.second > 0) listOf("output_budget") else emptyList()).joinToString(",") else if (calls.second > 0) "output_budget" else "none"}")
                 append(" lines_omitted=${calls.second} dispatch=explicit_dex_invokes dynamic_dispatch=not_inferred\n")
                 append(calls.first)
@@ -2017,7 +2094,8 @@ class BlackBoxLoader {
     // Separate from XrefCandidate: diagnostic callers must never enter tries.
     // 1.9.6: all non-origin probes are opt-in only for historical JVM fixtures.
     // Production never enables them: origin owns the entire scan/report budget.
-    private class CallerXrefScan(leaseTargets: Set<String>, val legacyProbes: Boolean = false) {
+    private class CallerXrefScan(leaseTargets: Set<String>, val legacyProbes: Boolean = false,
+                               val referenceProbe: PushReferenceScan? = null) {
         val pushOrigin = PushOriginScan()
         val pushChain = PushChainScan()
         val pushUpstream by lazy { PushUpstreamScan() }
@@ -2633,6 +2711,83 @@ class BlackBoxLoader {
         }
     }
 
+    private fun scanPushReferences(sources: List<DexScanSource>, budgetMs: Long = 60000): String {
+        val scan = PushReferenceScan()
+        val refs = CallerXrefScan(emptySet(), referenceProbe = scan)
+        val unique = sources.distinctBy { it.path }
+        scan.sourcesTotal = unique.size
+        val deadline = System.currentTimeMillis() + budgetMs
+        fun expired(): Boolean {
+            if (System.currentTimeMillis() < deadline) return false
+            scan.deadlineHit = true
+            return true
+        }
+        for (pass in 0..1) {
+            scan.pass = pass
+            for ((sourceIndex, source) in unique.withIndex()) {
+                if (expired()) { if (pass == 0) scan.inventoryComplete = false; break }
+                var sourceOk = true
+                var dexIndex = 0
+                fun failure(category: String) {
+                    sourceOk = false
+                    scan.errors++
+                    if (pass == 0) scan.inventoryComplete = false
+                    scan.failures.add("push_refs_failure pass=$pass source=$sourceIndex dex=$dexIndex category=$category")
+                }
+                fun parse(input: java.io.InputStream) {
+                    val metadata = DexSourceMetadata().also { it.sourceIndex = sourceIndex; it.dexIndex = dexIndex }
+                    try {
+                        val out = java.io.ByteArrayOutputStream()
+                        val chunk = ByteArray(65536)
+                        while (!expired()) {
+                            val count = input.read(chunk)
+                            if (count < 0) break
+                            require(out.size().toLong() + count <= 67108864L)
+                            out.write(chunk, 0, count)
+                        }
+                        if (scan.deadlineHit) { sourceOk = false; if (pass == 0) scan.inventoryComplete = false; return }
+                        val result = parseDexBytes(out.toByteArray(), LinkedHashMap(), deadline, LinkedHashSet(),
+                            LongArray(3), ArrayList(), LinkedHashMap(), refs, metadata)
+                        if (result.second) { scan.deadlineHit = true; sourceOk = false }
+                    } catch (ignored: Exception) {
+                        failure("read_or_parse_error")
+                    } finally {
+                        if (metadata.skippedEntries > 0) {
+                            sourceOk = false
+                            scan.errors += metadata.skippedEntries
+                            scan.failures.add("push_refs_failure pass=$pass source=$sourceIndex dex=$dexIndex category=invalid_entries count=${metadata.skippedEntries}")
+                        }
+                    }
+                }
+                try {
+                    var file = File(source.path)
+                    if (!file.isFile && source.path.contains(":")) file = File(source.path.substringBeforeLast(":"))
+                    when (sourceHeader(file)) {
+                        DexHeader.dex_magic -> { dexIndex++; file.inputStream().use { parse(it) } }
+                        DexHeader.zip_pk -> java.util.zip.ZipFile(file).use { zip ->
+                            val entries = zip.entries()
+                            while (entries.hasMoreElements()) {
+                                if (expired()) { sourceOk = false; if (pass == 0) scan.inventoryComplete = false; break }
+                                val entry = entries.nextElement()
+                                // Include nonstandard/nested DEX entries, not only classesN.dex.
+                                if (entry.isDirectory || !entry.name.endsWith(".dex", ignoreCase = true)) continue
+                                dexIndex++
+                                try { zip.getInputStream(entry).use { parse(it) } }
+                                catch (ignored: Exception) { failure("dex_unreadable") }
+                            }
+                        }
+                        else -> failure("unsupported_source")
+                    }
+                    if (dexIndex == 0 && !scan.deadlineHit) failure("no_dex")
+                } catch (ignored: Exception) { failure("source_unreadable") }
+                if (sourceOk && !scan.deadlineHit) scan.sourcesFinished[pass]++
+            }
+        }
+        for (target in scan.targets) if (target !in scan.targetDefinitions)
+            scan.singleton.add("push_refs_singleton_unresolved target=$target reason=external_or_missing_or_unscanned")
+        return scan.report()
+    }
+
     private fun scanDexMethods(
         sources: List<DexScanSource>,
         xrefCandidates: MutableList<XrefCandidate>,
@@ -2874,13 +3029,13 @@ class BlackBoxLoader {
         // No legacy report reservations: only acquisition metadata shares the 60k cap.
         if (!callerXrefs.legacyProbes) {
             val metadata = PUSH_ORIGIN_SCAN_MODE + sb.toString()
-            val originBudget = NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES -
+            val originBudget = NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES - PushReferenceScan.REPORT_BYTES -
                 metadata.toByteArray(Charsets.UTF_8).size
             val complete = !methodDeadlineHit && errors == 0 && skippedEntries == 0L &&
                 callerXrefs.pushChain.sourcesFinished == unique.size && dexParsed > 0
             return Triple(metadata, callerXrefs.pushOrigin.report(methodDeadlineHit, complete, 14000) +
                 callerXrefs.pushChain.report(complete, methodDeadlineHit, errors + skippedEntries,
-                    originBudget - 14000), emptyList())
+                    originBudget - 14000) + scanPushReferences(unique), emptyList())
         }
         var omitted = 0
         var sectionBytes = sb.toString()
@@ -3239,6 +3394,207 @@ class BlackBoxLoader {
             0xfa, 0xfb -> 4
             0x18 -> 5
             else -> 1
+        }
+
+        callerXrefs.referenceProbe?.let { scan ->
+            if (scan.pass == 0) { scan.classesTotal += classDefsSize; scan.dexFiles++ }
+            val location = "source=${metadata.sourceIndex} dex=${metadata.dexIndex}"
+            for (pi in 0 until protoIdsSize) {
+                if (System.currentTimeMillis() >= deadline) return 0L to true
+                readDexEntry(metadata, invalidProtos, pi.toInt()) { protoAt(pi) }
+            }
+            val singletonFields = HashSet<Long>()
+            val upstreamFields = HashSet<Long>()
+            val upstreamMethods = HashSet<Long>()
+            val upstreamTypes = HashSet<Long>()
+            fun fieldAt(index: Long): Triple<String, String, String> {
+                require(index in 0 until fieldIdsSize)
+                val base = fieldIdsOff + (index * 8).toInt()
+                val owner = typeAt(u16(base).toLong())
+                val type = typeAt(u16(base + 2).toLong())
+                val name = stringAt(u32(base + 4))
+                require(owner.startsWith("L") && type != "V" && name.isNotEmpty())
+                return Triple(owner, name, type)
+            }
+            for (ti in 0 until typeIdsSize) {
+                if (System.currentTimeMillis() >= deadline) return 0L to true
+                readDexEntry(metadata, invalidTypes, ti.toInt()) {
+                    val type = typeAt(ti)
+                    if (PushReferenceScan.upstreamType(type)) {
+                        upstreamTypes.add(ti)
+                        if (scan.pass == 0) scan.upstream.add("push_refs_upstream_resolution $location requested_descriptor=LX/7UA; resolved_descriptor=$type")
+                    }
+                }
+            }
+            for (fi in 0 until fieldIdsSize) {
+                if (System.currentTimeMillis() >= deadline) return 0L to true
+                readDexEntry(metadata, invalidFields, fi.toInt()) {
+                    val (owner, name, type) = fieldAt(fi)
+                    if (PushReferenceScan.singletonField(owner, name)) {
+                        singletonFields.add(fi)
+                        if (scan.pass == 0) scan.singleton.add("push_refs_singleton_resolution $location requested_descriptor=LX/5uf; requested_field=A00 resolved_field=$owner.$name:$type case_sensitive=0")
+                    }
+                    if (PushReferenceScan.upstreamType(owner) || PushReferenceScan.upstreamType(type)) upstreamFields.add(fi)
+                }
+            }
+            for (mi in 0 until methodIdsSize) {
+                if (System.currentTimeMillis() >= deadline) return 0L to true
+                readDexEntry(metadata, invalidMethods, mi.toInt()) {
+                    validateMethod(mi)
+                    val base = methodIdsOff + (mi * 8).toInt()
+                    val (params, result) = protoAt(u16(base + 2).toLong())
+                    if (PushReferenceScan.upstreamType(typeAt(u16(base).toLong())) ||
+                        PushReferenceScan.upstreamType(result) || params.any { PushReferenceScan.upstreamType(it) }) upstreamMethods.add(mi)
+                }
+            }
+            for (ci in 0 until classDefsSize) {
+                if (System.currentTimeMillis() >= deadline) return 0L to true
+                val before = metadata.skippedEntries
+                metadata.stage = DexFailureStage.class_defs
+                val scanned = readDexEntry(metadata, invalidClasses, ci.toInt()) referenceClass@{
+                    val base = classDefsOff + (ci * 32).toInt()
+                    val owner = typeAt(u32(base))
+                    require(owner.startsWith("L"))
+                    if (scan.pass == 0) {
+                        val parent = u32(base + 8)
+                        val parents = typeList(u32(base + 12)).toMutableList()
+                        if (parent != 0xffffffffL) parents.add(typeAt(parent))
+                        for (type in parents) if (PushReferenceScan.upstreamType(type)) {
+                            scan.upstreamSites++
+                            scan.upstream.add("push_refs_upstream_reference $location kind=supertype owner=$owner target=$type")
+                        }
+                    }
+                    val data = u32(base + 24)
+                    if (data == 0L) return@referenceClass
+                    require(data >= 112L && data < b.size.toLong())
+                    var off = data.toInt()
+                    val (sf, o1) = uleb(off); off = o1
+                    val (inf, o2) = uleb(off); off = o2
+                    val (dm, o3) = uleb(off); off = o3
+                    val (vm, o4) = uleb(off); off = o4
+                    for (count in longArrayOf(sf, inf)) {
+                        var index = 0L
+                        for (i in 0 until count) {
+                            if (System.currentTimeMillis() >= deadline) return 0L to true
+                            val (diff, n1) = uleb(off); off = n1; index += diff
+                            val (_, n2) = uleb(off); off = n2
+                            require(index in 0 until fieldIdsSize)
+                            readDexEntry(metadata, invalidFields, index.toInt()) {
+                                val (fieldOwner, name, type) = fieldAt(index)
+                                require(fieldOwner == owner)
+                                if (scan.pass == 0 && PushReferenceScan.upstreamType(type)) {
+                                    scan.upstreamSites++
+                                    scan.upstream.add("push_refs_upstream_reference $location kind=field_declaration owner=$owner field=$name:$type")
+                                }
+                            }
+                        }
+                    }
+                    for (count in longArrayOf(dm, vm)) {
+                        var index = 0L
+                        for (i in 0 until count) {
+                            if (System.currentTimeMillis() >= deadline) return 0L to true
+                            val (diff, n1) = uleb(off); off = n1; index += diff
+                            val (access, n2) = uleb(off); off = n2
+                            val (codeOff, n3) = uleb(off); off = n3
+                            if (index !in 0 until methodIdsSize) { metadata.skippedEntries++; continue }
+                            readDexEntry(metadata, invalidMethods, index.toInt()) referenceMethod@{
+                                require(typeAt(u16(methodIdsOff + (index * 8).toInt()).toLong()) == owner)
+                                val signature = methodSignature(index)
+                                val caller = "$owner.$signature"
+                                val hop = scan.pass == 1 && caller in scan.targets
+                                if (scan.pass == 1 && !hop) return@referenceMethod
+                                val branch = if (signature.substringBefore('(').equals("Ak5", true)) "Ak5_callback" else "other_entry"
+                                fun upstream(kind: String, target: String, pc: Int = -1, op: Int = -1) {
+                                    scan.upstreamSites++
+                                    scan.upstream.add("push_refs_upstream_reference $location kind=$kind owner=$owner caller=$caller access=$access pc=$pc opcode=$op target=$target branch=$branch")
+                                }
+                                if (scan.pass == 0 && index in upstreamMethods) upstream("signature", caller)
+                                if (hop) {
+                                    scan.targetDefinitions.add(caller)
+                                    scan.singleton.add("push_refs_singleton_signature $location depth=1 owner=$owner caller=$caller access=$access code=${if (codeOff == 0L) 0 else 1}")
+                                }
+                                if (codeOff == 0L) return@referenceMethod
+                                require(codeOff >= 112L && codeOff % 4L == 0L && codeOff <= b.size.toLong() - 16)
+                                val code = codeOff.toInt()
+                                val size = u32(code + 12)
+                                require(size <= (b.size.toLong() - code - 16) / 2)
+                                val end = code + 16 + (size * 2).toInt()
+                                fun walk(visit: (Int, Int, Int) -> Unit): Boolean {
+                                    var p = code + 16
+                                    while (p < end) {
+                                        if (System.currentTimeMillis() >= deadline) return false
+                                        val unit = u16(p)
+                                        val op = unit and 0xff
+                                        if (op == 0 && unit != 0) {
+                                            require(p <= end - 4)
+                                            val bytes = when (unit) {
+                                                0x0100 -> (u16(p + 2) * 2L + 4) * 2
+                                                0x0200 -> (u16(p + 2) * 4L + 2) * 2
+                                                0x0300 -> {
+                                                    require(p <= end - 8)
+                                                    ((u32(p + 4) * u16(p + 2) + 1) / 2 + 4) * 2
+                                                }
+                                                else -> throw IllegalArgumentException()
+                                            }
+                                            require(bytes <= end - p)
+                                            p += bytes.toInt(); continue
+                                        }
+                                        val length = opcodeLen(op)
+                                        require(length * 2 <= end - p)
+                                        visit((p - code - 16) / 2, op, if (length >= 2) u16(p + 2) else -1)
+                                        p += length * 2
+                                    }
+                                    return true
+                                }
+                                var singletonReader = false
+                                if (scan.pass == 0 && !walk { pc, op, operand ->
+                                    val ref = operand.toLong()
+                                    if (op in 0x52..0x6d) {
+                                        require(ref in 0 until fieldIdsSize)
+                                        readDexEntry(metadata, invalidFields, operand) {
+                                            val (fo, fn, ft) = fieldAt(ref)
+                                            val target = "$fo.$fn:$ft"
+                                            // sget/sget-wide/sget-object and primitive variants only.
+                                            if (op in 0x60..0x66 && ref in singletonFields) {
+                                                singletonReader = true; scan.singletonSites++
+                                                scan.singleton.add("push_refs_singleton_reference $location owner=$owner caller=$caller access=$access pc=$pc opcode=$op target=$target")
+                                            }
+                                            if (ref in upstreamFields) upstream("field", target, pc, op)
+                                        }
+                                    }
+                                    if (op in listOf(0x1c, 0x1f, 0x20, 0x22, 0x23, 0x24, 0x25)) {
+                                        val type = typeAt(ref)
+                                        if (ref in upstreamTypes) upstream("type", type, pc, op)
+                                    }
+                                    if (op in 0x6e..0x72 || op in 0x74..0x78 || op == 0xfa || op == 0xfb) {
+                                        require(ref in 0 until methodIdsSize)
+                                        if (ref in upstreamMethods) readDexEntry(metadata, invalidMethods, operand) {
+                                            val target = typeAt(u16(methodIdsOff + operand * 8).toLong()) + "." + methodSignature(ref)
+                                            upstream("invoke", target, pc, op)
+                                        }
+                                    }
+                                }) return 0L to true
+                                if (singletonReader) scan.singleton.add("push_refs_singleton_signature $location depth=0 owner=$owner caller=$caller access=$access code=1")
+                                // Rewalk only matched bodies so invokes before the sget are included,
+                                // without retaining unbounded method instructions in memory.
+                                if ((singletonReader || hop) && !walk { pc, op, operand ->
+                                    if (op in 0x6e..0x72 || op in 0x74..0x78 || op == 0xfa || op == 0xfb) {
+                                        require(operand.toLong() in 0 until methodIdsSize)
+                                        readDexEntry(metadata, invalidMethods, operand) {
+                                            val target = typeAt(u16(methodIdsOff + operand * 8).toLong()) + "." + methodSignature(operand.toLong())
+                                            scan.recordInvoke(location, caller, target, pc, op)
+                                        }
+                                    } else if (op == 0xfc || op == 0xfd) scan.recordInvoke(location, caller, "dynamic_call_site:$operand", pc, op)
+                                }) return 0L to true
+                            }
+                        }
+                    }
+                }
+                if (scanned != null && metadata.skippedEntries == before) {
+                    if (scan.pass == 0) scan.classesScanned++ else scan.hopClassesScanned++
+                }
+            }
+            return methodIdsSize to false
         }
 
         // 1.9.10: resolve case-insensitively from type refs, then use those exact
@@ -4879,7 +5235,7 @@ class BlackBoxLoader {
     companion object {
         private val pushOriginProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val PUSH_ORIGIN_SCAN_MODE =
-            "push_origin_scan_v1913 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n"
+            "push_origin_scan_v1914 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n"
         private val lifecycleProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val TAG = "BlackBoxLoader"
         private const val MUSE_PKG = "com.facebook.aura"

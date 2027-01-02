@@ -111,7 +111,7 @@ fixtures = {
  }
 }""",
 "androidx.annotation.RequiresApi": "public @interface RequiresApi { int value(); }",
-"top.niunaijun.blackboxa.BuildConfig": "public class BuildConfig { public static final String VERSION_NAME=\"1.9.13\"; public static final int VERSION_CODE=593; }",
+"top.niunaijun.blackboxa.BuildConfig": "public class BuildConfig { public static final String VERSION_NAME=\"1.9.14\"; public static final int VERSION_CODE=594; }",
 "android.content.Intent":"public class Intent {public static final String ACTION_BATTERY_CHANGED=\"battery\"; public int getIntExtra(String key,int fallback){return key.equals(\"level\")?50:key.equals(\"scale\")?100:2;}}",
 "android.content.BroadcastReceiver":"public abstract class BroadcastReceiver {}",
 "android.content.IntentFilter":"public class IntentFilter {public IntentFilter(String action){}}",
@@ -175,7 +175,7 @@ host+"SpaceSessions":"""public class SpaceSessions {
  public String reportForHelp(){return events;}
 }""",
 "top.niunaijun.blackbox.core.system.notification.NotificationChecks":"""public class NotificationChecks {
- public static final int PRESENCE_CANDIDATE_MAX_BYTES=60000;
+ public static final int PRESENCE_CANDIDATE_MAX_BYTES=84000;
  public static String checkinProbeCounters(Context c){return "";}
  public static class Registration {public static String report(Context c,long since){return since>0?"reset_ok":"initial";}}
  public static String diagnostics(Context c){return "resume_bound\\nLast app request (any profile) 2026-01-01T00:00:00.000Z\\n2026-01-01T00:00:00Z  old_push";}
@@ -213,7 +213,7 @@ host+"TestSync":"""public class TestSync {
          .matches("path=shared/tasks/diag/diag-[0-9]+-[a-f0-9-]+[.]txt");
      assert getRequestMethod().equals("PUT") && !getInstanceFollowRedirects();
      assert getConnectTimeout()==10000 && getReadTimeout()==15000;
-     assert getRequestProperty("User-Agent").equals("MuseSpace/1.9.13");
+     assert getRequestProperty("User-Agent").equals("MuseSpace/1.9.14");
      assert getRequestProperty("CF-Access-Client-Id").equals("TEST_ID_1912");
      assert getRequestProperty("CF-Access-Client-Secret").equals("TEST_SECRET_1912");
      assert getRequestProperty("Authorization").equals("Bearer TEST_KEY_1912");
@@ -299,8 +299,8 @@ host+"TestSync":"""public class TestSync {
    assert cr.output.toString().contains("UTC · scheduled");
    assert !cr.output.toString().contains("Previous file write unknown");
    System.out.println("PASS cancelled tick, provider error then successful overwrite");
-   SpaceSessions.INSTANCE.events="界".repeat(41000);
-   assert sync.updateNow(ctx) && cr.writes==3 && cr.output.size()<=112*1024;
+   SpaceSessions.INSTANCE.events="界".repeat(60000);
+   assert sync.updateNow(ctx) && cr.writes==3 && cr.output.size()<=144*1024;
    assert cr.output.toString().contains("diagnostics truncated to fit export limit");
    assert !sync.report(ctx).contains("too_large");
    SpaceSessions.INSTANCE.events="page_check"+"x".repeat(32000);

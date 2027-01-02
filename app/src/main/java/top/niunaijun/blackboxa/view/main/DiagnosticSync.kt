@@ -28,7 +28,7 @@ internal object DiagnosticSync {
     private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
     private const val PERIOD = 15L * 60 * 1000
     private val lock = Any()
-    private const val MAX_REPORT_BYTES = 112 * 1024
+    private const val MAX_REPORT_BYTES = 144 * 1024 // Includes the independent 1.9.14 probe reservation.
 
     // 1.5.0: never fail export with too_large because
     // our own diagnostics grew (1.4.9 candidate names

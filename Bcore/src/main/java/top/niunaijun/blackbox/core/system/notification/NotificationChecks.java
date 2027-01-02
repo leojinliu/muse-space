@@ -1840,8 +1840,8 @@ public final class NotificationChecks {
                 "presence-candidates-v1");
     }
     // 1.5.8: producer, storage and summary share one UTF-8 budget.
-    // DiagnosticSync preserves this plus its small section heading in 80 KiB.
-    public static final int PRESENCE_CANDIDATE_MAX_BYTES = 60000;
+    // 1.9.14 adds 24k for reference probes without reducing the existing 60k.
+    public static final int PRESENCE_CANDIDATE_MAX_BYTES = 84000;
 
     // 1.6.1: only positive counts on scan summary lines are DEX evidence.
     // A marker, source denominator, class count or error count is not evidence.
@@ -1992,13 +1992,30 @@ public final class NotificationChecks {
                         if (lock == null) return;
                         String existing = readPresenceCandidates(ctx);
                         if (text.equals(existing)) return;
-                        String chainMode = "\npush_origin_scan_v1913 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+                        String chainMode = "\npush_origin_scan_v1914 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
                         boolean chainReport = text.contains(chainMode);
                         boolean previousChain = existing != null && existing.contains(chainMode);
+                        boolean referenceReport = text.contains("\npush_refs_v1914 ");
+                        boolean previousReferences = existing != null && existing.contains("\npush_refs_v1914 ");
+                        if (previousReferences && !referenceReport) return;
+                        boolean referenceUpgrade = referenceReport && !previousReferences
+                                && java.util.regex.Pattern.compile("(?m)^push_refs_(singleton|upstream)_reference ").matcher(text).find();
+                        if (previousReferences && referenceReport) {
+                            java.util.Set<String> nextRows = new java.util.HashSet<>(java.util.Arrays.asList(text.split("\\r?\\n")));
+                            for (String row : existing.split("\\r?\\n")) {
+                                if (row.matches("push_refs_(singleton|upstream)_(reference|signature|invoke|resolution|unresolved) .*")
+                                        && !nextRows.contains(row)) return;
+                            }
+                            for (String lane : new String[]{"singleton", "upstream"}) {
+                                String full = "(?m)^push_refs_" + lane + "_v1914 scan_complete=1 ";
+                                if (java.util.regex.Pattern.compile(full).matcher(existing).find()
+                                        && !java.util.regex.Pattern.compile(full).matcher(text).find()) return;
+                            }
+                        }
                         // New targets must replace older-version caches even when the old
                         // origin pass used all its budget. Within this version preserve rows.
                         if (previousChain && !chainReport) return;
-                        boolean chainUpgrade = chainReport && !previousChain && java.util.regex.Pattern.compile(
+                        boolean chainUpgrade = referenceUpgrade || chainReport && !previousChain && java.util.regex.Pattern.compile(
                                 "(?m)^push_chain_(field|signature|invoke) ").matcher(text).find();
                         if (!chainUpgrade && !preservesPushOrigin(existing, text)) return;
                         if (previousChain && chainReport) {
@@ -2007,19 +2024,19 @@ public final class NotificationChecks {
                                 if (row.matches("(push_chain_(field|signature|invoke)|push_origin_entry_caller) .*")
                                         && !nextRows.contains(row)) return;
                             }
-                            String completePattern = "(?m)^method_dump push_chain_v1913 .* scan_complete=1 ";
+                            String completePattern = "(?m)^method_dump push_chain_v1914 .* scan_complete=1 ";
                             if (java.util.regex.Pattern.compile(completePattern).matcher(existing).find()
                                     && !java.util.regex.Pattern.compile(completePattern).matcher(text).find()) return;
                             // Caller coverage can be complete while the separate one-hop
                             // dump is capped. Preserve that independent completeness too.
-                            String callersComplete = "(?m)^push_origin_callers_v1913 .* scan_complete=1 ";
+                            String callersComplete = "(?m)^push_origin_callers_v1914 .* scan_complete=1 ";
                             if (java.util.regex.Pattern.compile(callersComplete).matcher(existing).find()
                                     && !java.util.regex.Pattern.compile(callersComplete).matcher(text).find()) return;
                         }
                         // 1.9.6 retires every other scan. Their rows/counts must not
                         // prevent an origin-only refresh, even for the same origin rows.
                         // The origin evidence guard above still rejects any lost row.
-                        String originMode = "\npush_origin_scan_v1913 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+                        String originMode = "\npush_origin_scan_v1914 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
                         boolean originOnlyReport = text.contains(originMode);
                         if (existing != null && existing.contains(originMode)) {
                             if (!originOnlyReport) return;
@@ -2265,7 +2282,7 @@ public final class NotificationChecks {
         try {
             File file = presenceCandidatesFile(ctx);
             if (!file.isFile()) return null;
-            byte[] buf = new byte[65536];
+            byte[] buf = new byte[PRESENCE_CANDIDATE_MAX_BYTES + 1024];
             int total = 0;
             // AtomicFile.openRead recovers the backup if a
             // write was interrupted mid-replace.
