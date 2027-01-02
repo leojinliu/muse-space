@@ -91,14 +91,21 @@ public class InnerReceiverDelegate extends IIntentReceiver.Stub {
                 }
                 perIntent = proxyBroadcastRecord.mIntent;
                 boolean registration = NotificationChecks.registrationBroadcast(perIntent.getAction());
-                if (registration || NotificationChecks.isPush(perIntent.getAction())) {
-                    String local = BActivityThread.getAppPackageName();
+                // The outer package is the same for every virtual user. Only
+                // enforce guest routing on wrapped traffic, never raw OS intents.
+                boolean push = registration || NotificationChecks.isPush(perIntent.getAction());
+                String local = BActivityThread.getAppPackageName();
+                String gms = "com.google.android.gms";
+                boolean play = gms.equals(local) || gms.equals(perIntent.getPackage()) ||
+                        (perIntent.getComponent() != null && gms.equals(perIntent.getComponent().getPackageName()));
+                if (push || play) {
                     if (local == null || intent.getIntExtra("_B_|_user_id_", -1) < 0 ||
                             proxyBroadcastRecord.mUserId != BActivityThread.getUserId() ||
                             (perIntent.getPackage() != null && !local.equals(perIntent.getPackage())) ||
                             (perIntent.getComponent() != null && !local.equals(perIntent.getComponent().getPackageName()))) {
                         NotificationChecks.client(registration ? NotificationChecks.Client.registration_profile_blocked :
-                                NotificationChecks.Client.push_profile_blocked);
+                                push ? NotificationChecks.Client.push_profile_blocked :
+                                NotificationChecks.Client.gms_bc_shadow_blocked);
                         if (ordered) {
                             boolean done = PendingResultData.finishFiltered(resultCode, data, extras, sticky,
                                     asBinder(), sendingUser, intent.getFlags());
@@ -107,6 +114,7 @@ public class InnerReceiverDelegate extends IIntentReceiver.Stub {
                         }
                         return;
                     }
+                    if (!push) NotificationChecks.client(NotificationChecks.Client.gms_bc_shadow_local);
                 }
             } else {
                 perIntent = intent;

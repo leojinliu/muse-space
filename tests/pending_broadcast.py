@@ -9,6 +9,8 @@ manager = (core/'core/system/am/BroadcastManager.java').read_text()
 data = data[data.index('public class PendingResultData'):].replace('public class PendingResultData','class PendingResultData').replace('android.os.Build','Build')
 timer = manager[manager.index('    private final Map<String, PendingResultData>'):manager.index('    public static BroadcastManager startSystem')]
 timer += manager[manager.index('    public void sendBroadcast('):manager.index('    @Override\n    public void onPackageUninstalled')]
+registration = manager[manager.index('    private void registerPackage('):manager.index('    public void sendBroadcast(')]
+registration += manager[manager.index('    @Override\n    public void onPackageUninstalled'):manager.rindex('}')].replace('@Override','')
 stub = """
 import java.util.*;
 interface Parcelable {
@@ -25,7 +27,22 @@ class Parcel {
 }
 class Bundle {}
 class IBinder {}
-class Build {static class VERSION{static int SDK_INT;}}
+class Build {static class VERSION{static int SDK_INT;}static class VERSION_CODES{static int O=26;}}
+class ProxyBroadcastReceiver extends BroadcastReceiver {}
+class Context {
+ static final int RECEIVER_EXPORTED=2;
+ Set<BroadcastReceiver> live=new HashSet<>();
+ void registerReceiver(BroadcastReceiver r,Object filter,int... flags){assert live.add(r);}
+ void unregisterReceiver(BroadcastReceiver r){assert live.remove(r);}
+}
+class BlackBoxCore {static Context context=new Context();static Context getContext(){return context;}}
+class BPackage {
+ String packageName="com.google.android.gms";
+ static class ActivityIntentInfo {Object intentFilter=new Object();}
+ static class Activity {List<ActivityIntentInfo> intents=List.of(new ActivityIntentInfo(),new ActivityIntentInfo());}
+ List<Activity> receivers=List.of(new Activity());
+}
+class BPackageSettings {BPackage pkg=new BPackage();BPackageSettings getBPackageSetting(String name){return this;}}
 class BuildCompat {static boolean isM(){return Build.VERSION.SDK_INT>=23;}}
 class BroadcastReceiver {
  static class PendingResult {
@@ -76,6 +93,9 @@ class Handler {
 }
 class Run {
  static final int MSG_TIME_OUT=1,TIMEOUT=9000;static final String TAG="Test";
+ final Map<String,List<BroadcastReceiver>> mReceivers=new HashMap<>();
+ final BPackageSettings mPms=new BPackageSettings();
+ REGISTRATION
  TIMER
  public static void main(String[] args){
   int shape=Integer.parseInt(args[0]);Build.VERSION.SDK_INT=switch(shape){case 8->21;case 9->31;case 11->34;default->37;};
@@ -99,6 +119,16 @@ class Run {
   BroadcastReceiver.PendingResult.fail=false;
   System.out.println("PASS filtered acknowledgment never replayed shape "+shape);
   var server=new Run();
+  String gms=server.mPms.pkg.packageName;
+  for(int u=0;u<4;u++)server.onPackageInstalled(gms,u);
+  Context ctx=BlackBoxCore.getContext();
+  System.out.println("GMS host registrations for 4 installs, 2 filters: "+ctx.live.size());
+  assert ctx.live.size()==2 && ctx.live.containsAll(server.mReceivers.get(gms));
+  server.onPackageUninstalled(gms,false,1);assert ctx.live.size()==2;
+  server.mPms.pkg.receivers.get(0).intents=List.of(new BPackage.ActivityIntentInfo());
+  server.onPackageInstalled(gms,0);assert ctx.live.size()==1;
+  server.onPackageUninstalled(gms,true,0);assert ctx.live.isEmpty();
+  System.out.println("PASS GMS shared registration, profile removal, filter update and final unregister");
   server.sendBroadcast(wire);server.sendBroadcast(new PendingResultData(src));
   Message old=server.mHandler.pending.get(0);
   server.finishBroadcast(clone);server.finishBroadcast(clone);
@@ -118,6 +148,6 @@ for shape in [8,9,11,12]:
           this(c,d,e,type,ordered,sticky,t,user,flags);assert uid==-1 && pkg==null;shape=SHAPE;SAVE
         }""".replace('ASSUMED','boolean assumed,' if shape==12 else '').replace('SHAPE',str(shape)).replace('SAVE','mAssumeDelivered=assumed;' if shape==12 else '')
     with tempfile.TemporaryDirectory() as d:
-        Path(d,'Run.java').write_text(stub.replace('MODERN',modern).replace('TIMER',timer)+data)
+        Path(d,'Run.java').write_text(stub.replace('MODERN',modern).replace('TIMER',timer).replace('REGISTRATION',registration)+data)
         subprocess.run(['javac','Run.java'],cwd=d,check=True)
         subprocess.run(['java','-ea','Run',str(shape)],cwd=d,check=True,timeout=10)

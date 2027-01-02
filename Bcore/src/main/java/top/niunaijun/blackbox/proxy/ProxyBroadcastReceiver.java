@@ -30,6 +30,14 @@ public class ProxyBroadcastReceiver extends BroadcastReceiver {
         if (record.mIntent == null) {
             return;
         }
+        // A host-scoped implicit shadow already visits dynamic receivers.
+        // Only an explicit proxy needs a dynamic copy. Never schedule the
+        // manifest a second time when that copy comes back via a filter.
+        String gms = "com.google.android.gms";
+        boolean play = gms.equals(record.mIntent.getPackage()) ||
+                (record.mIntent.getComponent() != null && gms.equals(record.mIntent.getComponent().getPackageName()));
+        if (play && (intent.getIntExtra("_B_|_user_id_", -1) < 0 ||
+                intent.getBooleanExtra(DYNAMIC_SENT, false))) return;
         // 1.3.92: alarm PendingIntent fired back into guest.
         // Checkin-ish target category only; action/class never
         // recorded.
@@ -54,13 +62,13 @@ public class ProxyBroadcastReceiver extends BroadcastReceiver {
         if (intent.getBooleanExtra(DYNAMIC_SENT, false)) {
             NotificationChecks.probeBroadcastLoopGuard();
         } else if (record.mIntent.getComponent() == null && record.mIntent.getAction() != null &&
-                (!push || intent.getComponent() != null)) {
+                ((!push && !play) || intent.getComponent() != null)) {
             try {
                 Intent dynamicShadow = new Intent(record.mIntent.getAction());
                 dynamicShadow.setPackage(BlackBoxCore.getHostPkg());
                 ProxyBroadcastRecord.saveStub(dynamicShadow, record.mIntent, record.mUserId);
                 dynamicShadow.putExtra(DYNAMIC_SENT, true);
-                if (push) dynamicShadow.putExtra(DYNAMIC_ONLY, true);
+                if (push || play) dynamicShadow.putExtra(DYNAMIC_ONLY, true);
                 context.sendBroadcast(dynamicShadow);
             } catch (Throwable ignored) {
             }

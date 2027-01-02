@@ -50,6 +50,24 @@ final class NativeSummary {
             for(int i=0;i<val.length();i++)if(data[at+i]!=val.charAt(i))return false;
             return true;
         }
+        // Tombstone.signal_info (10), Signal.number (1). Ignore text, fault
+        // address and sender. Never infer a signal from the stack or status.
+        Event signal() throws IOException {
+            while(pos<end){
+                int k=number();
+                if(k!=8){skip(k);continue;}
+                switch(number()){
+                    case 4: return Event.native_sig_ill;
+                    case 5: return Event.native_sig_trap;
+                    case 6: return Event.native_sig_abrt;
+                    case 7: return Event.native_sig_bus;
+                    case 8: return Event.native_sig_fpe;
+                    case 11: return Event.native_sig_segv;
+                    default: return Event.native_sig_other;
+                }
+            }
+            return Event.native_sig_unknown;
+        }
         Event frame() throws IOException {
             while(pos<end){
                 int k=number();
@@ -58,6 +76,8 @@ final class NativeSummary {
                 if(file.matches("/libblackbox.so",true))return Event.native_container;
                 if(file.matches("/libhwui.so",true)||file.matches("/libEGL.so",true)||
                         file.matches("/libGLESv2.so",true))return Event.native_graphics;
+                if(file.matches("/libc.so",true) &&
+                        (file.matches("/apex/",false)||file.matches("/system/",false)))return Event.native_top_libc;
                 if(file.matches("/libart.so",true))return Event.native_runtime;
                 if(file.matches("/data/app/",false))return Event.native_app;
                 if(file.matches("/apex/",false)||file.matches("/system/",false))return Event.native_system;
@@ -65,26 +85,58 @@ final class NativeSummary {
             }
             return Event.native_other;
         }
-        Event thread() throws IOException {
-            Event first=Event.native_other;
+        Event thread(Event[] where) throws IOException {
+            Event first=Event.native_other, primary=null, top=null, deeper=null;
             int frames=0;
+            // Keep the previous first useful family. The top frame and first
+            // deeper app/graphics/container frame are separate evidence.
             while(pos<end && frames<8){
-                int k=number();
-                if(k!=34){skip(k);continue;}
-                Event next=bytes().frame();
-                if(frames++==0)first=next;
-                if(next==Event.native_container || next==Event.native_graphics ||
-                        next==Event.native_app || next==Event.native_runtime)return next;
+                Event next;
+                try {
+                    int k=number();
+                    if(k!=34){skip(k);continue;}
+                    next=bytes().frame();
+                } catch(IOException malformed) {
+                    if(primary==null)throw malformed;
+                    break;
+                }
+                if(frames++==0){
+                    first=next==Event.native_top_libc?Event.native_system:next;
+                    switch(next){
+                        case native_top_libc: top=Event.native_top_libc; break;
+                        case native_container: top=Event.native_top_container; break;
+                        case native_graphics: top=Event.native_top_graphics; break;
+                        case native_runtime: top=Event.native_top_runtime; break;
+                        case native_app: top=Event.native_top_app; break;
+                        case native_system: top=Event.native_top_system; break;
+                        default: top=Event.native_top_other;
+                    }
+                }else if(deeper==null && next!=first){
+                    if(next==Event.native_container)deeper=Event.native_stack_container;
+                    if(next==Event.native_graphics)deeper=Event.native_stack_graphics;
+                    if(next==Event.native_app)deeper=Event.native_stack_app;
+                }
+                if(primary==null && (next==Event.native_container || next==Event.native_graphics ||
+                        next==Event.native_app || next==Event.native_runtime))primary=next;
             }
-            return first;
+            if(where!=null && where.length>=4){
+                where[2]=top;
+                where[3]=deeper;
+            }
+            return primary!=null?primary:first;
         }
         Event inspect(int pid,int uid,Event[] where) throws IOException {
+            Event signal=Event.native_sig_unknown;
             int process=-1,owner=-1,tid=-1;
             while(pos<end){
                 int k=number();
                 if(k==40)process=number();
                 else if(k==48)tid=number();
                 else if(k==56)owner=number();
+                else if(k==82){
+                    Cursor info=bytes();
+                    try {signal=info.signal();} catch(IOException ignored){signal=Event.native_sig_unknown;}
+                }
                 else if(k==130 && process==pid && owner==uid && tid>0){
                     Cursor pair=bytes(),thread=null;
                     int id=0;
@@ -95,8 +147,9 @@ final class NativeSummary {
                         else pair.skip(field);
                     }
                     if(id==tid && thread!=null){
-                        Event result=thread.thread();
-                        if(where!=null)where[0]=tid==pid?Event.native_main_thread:Event.native_worker_thread;
+                        Event result=thread.thread(where);
+                        if(where!=null && where.length>1)where[1]=signal;
+                        if(where!=null && where.length>0)where[0]=tid==pid?Event.native_main_thread:Event.native_worker_thread;
                         return result;
                     }
                 }else skip(k);
@@ -109,7 +162,7 @@ final class NativeSummary {
         return read(input,pid,uid,null);
     }
     static Event read(InputStream input,int pid,int uid,Event[] where) {
-        if(where!=null)where[0]=null;
+        if(where!=null)Arrays.fill(where,null);
         if(input==null || pid<=0 || uid<=0)return Event.native_unavailable;
         byte[] prefix=new byte[LIMIT];
         try {

@@ -284,6 +284,15 @@ public class Replay {
   r.scheduleBroadcastReceiver(token,new PendingResultData(),7);
   r.sendBroadcast(token,null,7);
   assert provider.delivered==1 && events.contains(Event.token_queued) && events.contains(Event.token_running);
+  int beforeSelf=provider.bound;
+  Binder.caller=provider.pid;
+  Intent internal=new Intent("com.google.android.gms.test").setPackage(gms);
+  r.sendBroadcast(internal,null,7);
+  assert provider.bound==beforeSelf && provider.delivered==1;
+  Binder.caller=main.pid;
+  r.sendBroadcast(internal,null,7);
+  assert provider.bound==beforeSelf+1;
+  System.out.println("PASS no synchronous GMS bind to its own sender, cross-process bind preserved");
   pm.onProcessDie(provider);r.scheduleBroadcastReceiver(token,new PendingResultData(),7);
   assert PendingResultData.finishes==4 && BroadcastManager.sends==3;
   System.out.println("PASS no owner finishes immediately and live receivers retain async ownership");

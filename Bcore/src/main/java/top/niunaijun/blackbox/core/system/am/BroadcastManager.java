@@ -84,6 +84,11 @@ public class BroadcastManager implements PackageMonitor {
 
     private void registerPackage(BPackage bPackage) {
         synchronized (mReceivers) {
+            // A package shares one host registration set across virtual users.
+            // Startup can also race with the package monitor.
+            if ("com.google.android.gms".equals(bPackage.packageName)) {
+                unregisterLocked(bPackage.packageName);
+            }
             Slog.d(TAG, "register: " + bPackage.packageName + ", size: " + bPackage.receivers.size());
             for (BPackage.Activity receiver : bPackage.receivers) {
                 List<BPackage.ActivityIntentInfo> intents = receiver.intents;
@@ -127,21 +132,23 @@ public class BroadcastManager implements PackageMonitor {
         }
     }
 
+    private void unregisterLocked(String packageName) {
+        List<BroadcastReceiver> receivers = mReceivers.remove(packageName);
+        if (receivers == null) return;
+        for (BroadcastReceiver receiver : receivers) {
+            try {
+                BlackBoxCore.getContext().unregisterReceiver(receiver);
+            } catch (Throwable ignored) {
+                // As on removal, continue releasing the remaining filters.
+            }
+        }
+    }
+
     @Override
     public void onPackageUninstalled(String packageName, boolean removeApp, int userId) {
         if (removeApp) {
             synchronized (mReceivers) {
-                List<BroadcastReceiver> broadcastReceivers = mReceivers.get(packageName);
-                if (broadcastReceivers != null) {
-                    Slog.d(TAG, "unregisterReceiver Package: " + packageName + ", size: " + broadcastReceivers.size());
-                    for (BroadcastReceiver broadcastReceiver : broadcastReceivers) {
-                        try {
-                            BlackBoxCore.getContext().unregisterReceiver(broadcastReceiver);
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                }
-                mReceivers.remove(packageName);
+                unregisterLocked(packageName);
             }
         }
     }
@@ -149,7 +156,9 @@ public class BroadcastManager implements PackageMonitor {
     @Override
     public void onPackageInstalled(String packageName, int userId) {
         synchronized (mReceivers) {
-            mReceivers.remove(packageName);
+            // Keep the previous GMS handles until the replacement can
+            // unregister them. Dropping the list alone leaks every filter.
+            if (!"com.google.android.gms".equals(packageName)) mReceivers.remove(packageName);
             BPackageSettings bPackageSetting = mPms.getBPackageSetting(packageName);
             if (bPackageSetting != null) {
                 registerPackage(bPackageSetting.pkg);

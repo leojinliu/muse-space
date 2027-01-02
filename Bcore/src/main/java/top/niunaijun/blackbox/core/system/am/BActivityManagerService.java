@@ -219,6 +219,14 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
             if (processRecord == null) {
                 continue;
             }
+            // During GMS startup its main thread can be waiting here for
+            // sendBroadcast to return. A synchronous bind back to that same
+            // PID can wait on the blocked main looper. Actual delivery still
+            // checks isInit() in BActivityThread.scheduleReceiver.
+            if ("com.google.android.gms".equals(resolve.activityInfo.packageName) &&
+                    processRecord.pid > 0 && processRecord.pid == Binder.getCallingPid()) {
+                continue;
+            }
             try {
                 processRecord.bActivityThread.bindApplication();
             } catch (RemoteException e) {

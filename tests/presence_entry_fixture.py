@@ -814,8 +814,19 @@ def attach_upstream_fixture(part):
         ('LX/Factories;', 'callback', callback, ()),          # 24
         ('LX/Decoy;', 'unrelated', 'V', (obj,)),               # 25
         ('LX/FunctionImpl;', '<init>', 'V', ()),               # 26
+        ('LX/5uF;', 'run', 'V', ()),                          # 27
+        ('LX/bGh;', 'A04', 'V', ()),                          # 28
+        ('LX/3u8;', 'A06', 'V', ()),                          # 29
+        ('LX/6lX;', 'a6s', 'V', ('Ljava/lang/Runnable;', 'J')), # 30
+        ('Landroid/os/Handler;', 'postDelayed', 'Z', ('Ljava/lang/Runnable;', 'J')), # 31
+        ('LX/5U0;', 'release', 'V', ()),                      # 32
+        ('LX/5V1;', 'detach', 'V', ()),                       # 33
+        ('LX/Disposable;', 'dispose', 'V', ()),               # 34
+        ('LX/Detacher;', 'call', 'V', ()),                    # 35
     ]
-    fields = [('LX/Fields;', 'cAlLbAcK', callback), ('LX/Fields;', 'fUnCtIoN0', f0)]
+    fields = [('LX/Fields;', 'cAlLbAcK', callback), ('LX/Fields;', 'fUnCtIoN0', f0),
+              ('LX/5U0;', 'A00', f0), ('LX/5V1;', 'a01', obj),
+              ('LX/6lX;', 'a00', 'Landroid/os/Handler;')]
 
     def bodies(invoke, const, ti):
         def call(index, registers=(), op=0x71):
@@ -840,12 +851,32 @@ def attach_upstream_fixture(part):
             13: [0x22, ti[event]] + call(8, (0,), 0x70) + call(9, (0,)),
             16: call(17), 17: call(18), 18: const('PRIVATE_THIRD_HOP'),
             19: call(20, (0,)), 22: call(21, (0,)), 23: [0x1c, ti[model]],
+            27: call(28) + call(29) + [0x12, 0x116, 0] + call(30, (0, 1, 2)),
+            28: call(29), 29: call(32),
+            30: [0x62, 4, 0x0538, 6] + call(31, (0, 5, 6, 7), 0x6e) + [0x10a],
+            32: [0x62, 2] + call(33) + call(34), 33: [0x62, 3] + call(34),
+            35: call(32) + call(33),
         }
     selected = {'callers': {attach, 'LX/Incoming;', 'LX/Surface;', 'LX/Event;', 'LX/Decoy;'},
-                'definitions': {handler, model, callback, 'LX/Parser;', 'LX/FirstHop;', 'LX/SecondHop;', 'LX/ThirdHop;'}}[part]
+                'definitions': {handler, model, callback, 'LX/Parser;', 'LX/FirstHop;', 'LX/SecondHop;', 'LX/ThirdHop;',
+                                'LX/5uF;', 'LX/bGh;', 'LX/3u8;', 'LX/6lX;', 'LX/5U0;', 'LX/5V1;', 'LX/Detacher;'}}[part]
     return build_dex(methods, fields, ['presence_surface', 'PRIVATE_MESSAGE_BODY', 'PRIVATE_TOKEN', 'PRIVATE_THIRD_HOP'],
                      bodies, defined_owners=selected, method_access={i: 9 for i in range(len(methods))},
-                     code_inputs={2: 1, 5: 2, 10: 1})
+                     code_inputs={2: 1, 5: 2, 10: 1, 30: 3},
+                     field_groups={'LX/5U0;': ([2], []), 'LX/5V1;': ([], [3]), 'LX/6lX;': ([4], [])})
+
+
+def attach_generic_callback_flood():
+    dhp = 'LX/dHp;'
+    methods = [(dhp, 'Ak5', 'V', ()), (dhp, 'generic', 'V', (dhp,)),
+               ('LX/GenericRegistry;', 'register', 'V', ('Ljava/lang/Object;',)),
+               ('LX/Flood;', 'run', 'V', ())]
+    # This generic interface previously flooded Aura even without any concrete
+    # Aura handler, 73x construction, or Ak5 registration provenance.
+    return build_dex(methods, [('LX/Flood;', 'A00', dhp)], ['PRIVATE_FLOOD_BODY'],
+                     lambda invoke, const, ti: {3: const('PRIVATE_FLOOD_BODY') +
+                         ([0x62, 0, 0x1071, 1, 0, 0x1071, 2, 0] * 2781)},
+                     method_access={i: 9 for i in range(len(methods))})
 
 
 def prepare(source, work):
@@ -1392,7 +1423,8 @@ def prepare(source, work):
             "notif-callers.dex", "notif-model.dex", "notification-v185.dex", "notification-dump.dex", "notif-flow.dex", "push-origin-callers.dex", "push-origin.dex")
             .map { DexScanSource(File(File(args[0]).parentFile, it).path, DexSourceKind.sourceDir) }
         val (methodReport, productionReport, productionCandidates) = scanDexMethods(scanSources, ArrayList(), LinkedHashMap())
-        check(productionReport.startsWith("method_dump push_origin_v1 found="))
+        check(productionReport.startsWith("attach_push_coverage_v1918 classes_scanned="))
+        check(productionReport.indexOf("attach_push_73x_v1918") < productionReport.indexOf("method_dump push_origin_v1"))
         check(productionReport.contains("push_origin_caller caller=Landroidx/PushBridge;"))
         check(productionReport.contains("scan_complete=1 deadline_hit=0"))
         check(methodReport.startsWith(PUSH_ORIGIN_SCAN_MODE))
@@ -1408,12 +1440,12 @@ def prepare(source, work):
         for (secret in listOf("PRIVATE", "SECRET", "token=", "hatch://"))
             check(!productionReport.contains(secret)) { secret }
         check((productionReport + methodReport).toByteArray(Charsets.UTF_8).size <= NotificationChecks.PRESENCE_CANDIDATE_MAX_BYTES)
-        println("PASS 1.9.6 production scan leaves all legacy collectors uninitialized, reaches late origin DEX and reports only origin within the full budget")
+        println("PASS 1.9.6 production scan leaves all legacy collectors uninitialized, reaches late origin DEX and keeps priority Aura lanes first and origin within the full budget")
 
         val chainSources = listOf("chain-callers.dex", "chain-hop.dex", "chain-roots.dex")
             .map { DexScanSource(File(File(args[0]).parentFile, it).path, DexSourceKind.sourceDir) }
         val (chainMetadata, chainReport, _) = scanDexMethods(chainSources, ArrayList(), LinkedHashMap())
-        check(chainReport.contains("method_dump push_chain_v1916 found=3"))
+        check(chainReport.contains("method_dump push_chain_v1918 found=3"))
         check(chainReport.contains("sources_completed=3/3"))
         check(chainReport.contains("class_percent=100"))
         for ((request, actual) in listOf("LX/BGH;" to "LX/bGh;", "LX/DHP;" to "LX/dHP;", "LX/3U8;" to "LX/3u8;")) {
@@ -1457,8 +1489,8 @@ def prepare(source, work):
         val references = scanPushReferences(referenceSources)
         check(references.contains("classes_scanned=5/5 class_percent=100")) { references }
         check(references.contains("source_inventory_complete=1 sources_completed=2/2"))
-        check(references.contains("push_refs_singleton_v1916 scan_complete=1 deadline_hit=0 reason=none reference_sites=7"))
-        check(references.contains("push_refs_upstream_v1916 scan_complete=1"))
+        check(references.contains("push_refs_singleton_v1918 scan_complete=1 deadline_hit=0 reason=none reference_sites=7"))
+        check(references.contains("push_refs_upstream_v1918 scan_complete=1"))
         check(references.contains("resolved_field=LX/5uF;.a00:LX/5uF; case_sensitive=0"))
         val referenceRows = references.lines().filter { it.startsWith("push_refs_singleton_reference ") }
         check(referenceRows.size == 7 && referenceRows.all { "caller=LX/RefCaller;.schedule()V" in it })
@@ -1502,10 +1534,10 @@ def prepare(source, work):
         repeat(2500) { cappedReferences.singleton.add("push_refs_singleton_reference caller=LX/C$it;.a()V") }
         repeat(140) { cappedReferences.recordInvoke("source=0 dex=1", "LX/C;.a()V", "LX/H$it;.a()V", it, 113) }
         val capReferences = cappedReferences.report()
-        check(capReferences.contains("push_refs_singleton_v1916 scan_complete=0"))
+        check(capReferences.contains("push_refs_singleton_v1918 scan_complete=0"))
         check(capReferences.contains("row_cap") && capReferences.contains("output_budget") && capReferences.contains("one_hop_target_cap"))
         check(capReferences.contains("targets_dropped=12"))
-        check(capReferences.contains("push_refs_upstream_v1916 scan_complete=1"))
+        check(capReferences.contains("push_refs_upstream_v1918 scan_complete=1"))
         check(capReferences.toByteArray(Charsets.UTF_8).size <= PushReferenceScan.REPORT_BYTES)
         val longReferences = PushReferenceScan().apply { singleton.add("x".repeat(1537)) }.report()
         check(longReferences.contains("line_byte_cap") && longReferences.contains("lines_omitted=1"))
@@ -1526,22 +1558,27 @@ def prepare(source, work):
                 attachScan.sourcesFinished[pass]++
             }
         }
-        val allAttachRows = AttachUpstreamScan.lanes.joinToString("\n") {
+        val allAttachRows = attachScan.attachRoots.values.joinToString("\n") { it.render(1000000).first } + AttachUpstreamScan.lanes.joinToString("\n") {
             attachScan.references.getValue(it).render(1000000).first + attachScan.dumps.getValue(it).render(1000000).first +
-                attachScan.resolutions.getValue(it).render(1000000).first
+                attachScan.resolutions.getValue(it).render(1000000).first + attachScan.details.getValue(it).render(1000000).first
         }
         for (kind in listOf("handler_invoke", "model_new", "model_constructor", "json_model_factory", "json_model_builder",
-                "callback_argument", "callback_definition", "callback_field", "function_constructor", "attach_entry",
+                "callback_argument", "callback_definition", "function_constructor", "attach_entry",
                 "presence_surface", "lifecycle_new", "lifecycle_constructor", "lifecycle_dispatch"))
             check(allAttachRows.contains("kind=$kind ")) { kind }
         for (fragment in listOf("requested=LX/73x; resolved=LX/73X;", "requested=*.Ak5 resolved=LX/Callback;.aK5()V",
                 "requested=HatchNodeClientAttachment.A01 resolved=Lcom/facebook/aura/attach/hATCHnODEcLIENTaTTACHMENT;.a01(",
                 "origin=parameter:0", "origin=parameter:1", "origin=field:LX/Fields;.fUnCtIoN0:",
                 "origin=field:LX/Fields;.cAlLbAcK:", "origin=invoke_result:", "origin=new_instance:",
-                "depth=1 caller=LX/FirstHop;.run()V", "target=LX/SecondHop;.run()V"))
+                "depth=1 caller=LX/FirstHop;.run()V", "target=LX/SecondHop;.run()V",
+                "caller=LX/5uF;.run()V", "target=LX/bGh;.A04()V", "target=LX/3u8;.A06()V",
+                "kind=scheduling_definition", "kind=scheduling_invoke", "kind=release_invoke",
+                "field=LX/5U0;.A00:", "field=LX/5V1;.a01:", "branch_pc=8",
+                "kind=handler_enqueue", "origin=parameter:1"))
             check(allAttachRows.contains(fragment)) { fragment }
         for (forbidden in listOf("PRIVATE", "caller=LX/Decoy;", "target=LX/ThirdHop;", "target=LX/Decoy;.unrelated"))
             check(!allAttachRows.contains(forbidden)) { forbidden }
+        check(allAttachRows.lineSequence().any { "attach_push_argument" in it && "caller=LX/6lX;.a6s(" in it && "arg=1" in it && "origin=parameter:1" in it })
         check(attachXrefs.pushOrigin.report(false, true).contains("found=0")) // independent parser branch
         val attachReport = scanAttachUpstream(attachSources + attachSources)
         check(attachReport.contains("acquisition_complete=1") && attachReport.contains("class_percent=100")) { attachReport }
@@ -1571,17 +1608,43 @@ def prepare(source, work):
             sourcesTotal = 1; sourcesFinished.fill(1); dexFiles = 1
             classesTotal = 2; classesScanned.fill(2); pass = 1
         }
-        check(attachCaps.report().contains("attach_push_aura_v1916 scan_complete=1"))
-        repeat(2500) { attachCaps.references.getValue("aura").add("attach_push_reference caller=LX/C$it;.run()V") }
-        attachCaps.dumps.getValue("aura").add("界".repeat(513))
-        repeat(140) { attachCaps.recordInvoke("aura", "source=0 dex=1", "LX/C;.run()V", "LX/H$it;.run()V", it, 113) }
+        check(attachCaps.report().contains("attach_push_ak5_v1918 scan_complete=1"))
+        repeat(2500) { attachCaps.references.getValue("ak5").add("attach_push_reference caller=LX/C$it;.run()V") }
+        attachCaps.dumps.getValue("ak5").add("界".repeat(513))
+        repeat(140) { attachCaps.recordInvoke("a06", "source=0 dex=1", "LX/C;.run()V", AttachUpstreamScan.HANDLER + ".A$it()V", it, 113) }
         val attachCapReport = attachCaps.report()
-        check(attachCapReport.contains("attach_push_aura_v1916 scan_complete=0"))
+        check(attachCapReport.contains("attach_push_ak5_v1918 scan_complete=0"))
         check(attachCapReport.contains("row_cap") && attachCapReport.contains("line_byte_cap") && attachCapReport.contains("output_budget"))
         check(attachCapReport.contains("one_hop_target_cap") && attachCapReport.contains("targets_dropped=12"))
-        check(attachCapReport.contains("attach_push_attach_v1916 scan_complete=1"))
+        check(attachCapReport.contains("attach_push_attach_v1918 scan_complete=1"))
         check(attachCapReport.toByteArray(Charsets.UTF_8).size <= AttachUpstreamScan.REPORT_BYTES)
-        println("PASS 1.9.16 actual Kotlin Aura/attach mixed-case references, erased callback/event arguments, provenance, cross-DEX one hop, privacy, deadlines, ZIP failures and independent caps")
+        val floodSource = DexScanSource(File(File(args[0]).parentFile, "attach-flood.dex").path, DexSourceKind.sourceDir)
+        val floodReport = scanAttachUpstream(listOf(floodSource) + attachSources)
+        for (lane in listOf("a06", "ak5", "73x")) {
+            val rows = floodReport.lineSequence().filter { " lane=$lane " in it }.joinToString("\n")
+            check(!rows.contains("LX/dHp;") && !rows.contains("LX/Flood;") && !rows.contains("LX/GenericRegistry;")) { rows }
+        }
+        for (kind in listOf("handler_invoke", "model_new", "model_constructor", "json_model_factory", "callback_argument"))
+            check(floodReport.contains("kind=$kind ")) { kind }
+        check(floodReport.indexOf("attach_push_a06_v1918") < floodReport.indexOf("attach_push_ak5_v1918"))
+        check(floodReport.indexOf("attach_push_ak5_v1918") < floodReport.indexOf("attach_push_73x_v1918"))
+        check(floodReport.indexOf("attach_push_73x_v1918") < floodReport.indexOf("attach_push_attach_v1918"))
+        check(floodReport.toByteArray(Charsets.UTF_8).size <= AttachUpstreamScan.REPORT_BYTES)
+        check(!floodReport.contains("PRIVATE"))
+        check(!attachScan.callback("LX/dHp;"))
+        check(attachScan.targets.getValue("ak5").isEmpty())
+        check(attachScan.targets.getValue("a06").none { "FirstHop" in it })
+        val lateInventory = AttachUpstreamScan("a06").apply { pass = 1; sourcesTotal = 1; inventoryComplete = false }
+        val lateRefs = CallerXrefScan(emptySet(), attachUpstreamProbe = lateInventory)
+        val lateMeta = DexSourceMetadata().also { it.sourceIndex = 9; it.dexIndex = 1 }
+        val lateResult = parseDexBytes(File(attachSources.first().path).readBytes(), LinkedHashMap(), System.currentTimeMillis() + 5000,
+            LinkedHashSet(), LongArray(3), ArrayList(), LinkedHashMap(), lateRefs, lateMeta)
+        check(!lateResult.second && lateMeta.skippedEntries == 0L)
+        check(lateInventory.classesTotal > 0 && lateInventory.classesScanned[1] == lateInventory.classesTotal)
+        check(lateInventory.report().contains("class_percent=100") && lateInventory.report().contains("source_inventory_complete=0"))
+        check(attachCapReport.contains("attach_push_73x_v1918 scan_complete=1"))
+        println("PASS 1.9.18 2781-site generic DHP flood excludes unrelated Aura expansion, retains independent A06/Ak5/73x rows first, mixed-case attach scheduling and release details")
+        println("PASS 1.9.18 actual Kotlin Aura/attach mixed-case references, erased callback/event arguments, provenance, cross-DEX one hop, privacy, deadlines, ZIP failures and independent caps")
 
         val flowScan = CallerXrefScan(leaseStringTargets, legacyProbes = true)
         val flowXrefs = ArrayList<XrefCandidate>()
@@ -2076,6 +2139,7 @@ class `5sf` {
         (work / ('reference-' + part + '.dex')).write_bytes(push_reference_fixture(part))
     for part in ('callers', 'definitions'):
         (work / ('attach-' + part + '.dex')).write_bytes(attach_upstream_fixture(part))
+    (work / 'attach-flood.dex').write_bytes(attach_generic_callback_flood())
     bad_body = push_reference_fixture('callers')
     # Locate the first code item by its known pre-sget invoke + seven field reads.
     start = bad_body.index(struct.pack('<HHHH', 0x71, 5, 0, 0x60))

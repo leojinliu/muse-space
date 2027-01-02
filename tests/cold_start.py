@@ -55,6 +55,25 @@ public class Frames {
     assert where[0].name().equals("native_main_thread");
     NativeSummary.read(new ByteArrayInputStream(ok),5,6,where);
     assert where[0]==null;
+    var details=Arrays.copyOf(where,4);
+    byte[] frames=blob(130,cat(new byte[]{8,6},blob(18,cat(
+            blob(34,blob(50,"/apex/libc.so".getBytes())),
+            blob(34,blob(50,"/system/libart.so".getBytes())),
+            blob(34,blob(50,"/data/app/SECRET/libblackbox.so".getBytes()))))));
+    String[] names={"ill","trap","abrt","bus","fpe","other","other","segv"};
+    for(int n=4;n<=11;n++){
+        byte[] sample=cat(base,blob(82,cat(new byte[]{8,(byte)n},blob(18,"SECRET".getBytes()))),frames);
+        assert NativeSummary.read(new ByteArrayInputStream(sample),5,7,details).name().equals("native_runtime");
+        assert details[0].name().equals("native_worker_thread");
+        assert details[1].name().equals("native_sig_"+names[n-4]);
+        assert details[2].name().equals("native_top_libc") && details[3].name().equals("native_stack_container");
+        NativeSummary.read(new ByteArrayInputStream(sample),5,8,details);
+        assert Arrays.stream(details).allMatch(Objects::isNull);
+    }
+    NativeSummary.read(new ByteArrayInputStream(ok),5,7,details);
+    assert details[1].name().equals("native_sig_unknown") && details[2].name().equals("native_top_container");
+    assert details[3]==null;
+    System.out.println("PASS signal allowlist, actual top, deeper family and legacy summary, no stale detail");
     assert read(cat(base,trace(6,"/system/libhwui.so"))).equals("native_graphics");
     assert read(cat(base,trace(6,"/data/app/SECRET/m.so"))).equals("native_app");
     assert read(base).equals("native_unavailable");

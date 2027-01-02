@@ -14,7 +14,10 @@ import android.util.AtomicFile
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationManagerCompat
 import java.io.File
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import top.niunaijun.blackbox.ShareLaunch
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks
 import top.niunaijun.blackboxa.BuildConfig
@@ -216,13 +219,15 @@ internal object DiagnosticSync {
     // No free-form description or trace leaves this classifier. A missing
     // description is common on OEM builds. Never infer a timeout from duration.
     private fun anrKind(row: ApplicationExitInfo): String = runCatching {
-        val text = row.description?.take(256)?.trimStart()?.lowercase(java.util.Locale.ROOT)
+        val description = row.description?.take(256)?.trimStart()?.lowercase(java.util.Locale.ROOT)
             ?.removePrefix("anr in ")?.removePrefix("anr: ") ?: return@runCatching "unknown"
+        val text = description.substringAfter("\nreason: ").removePrefix("reason: ")
         when {
             text.startsWith("input dispatching timed out") -> "input"
             text.startsWith("executing service ") || text.startsWith("timeout executing service ") -> "service"
             text.startsWith("broadcast of intent") || text.startsWith("broadcast timeout") -> "broadcast"
-            text.startsWith("contentprovider not responding") -> "provider"
+            text.startsWith("contentprovider not responding") || text.startsWith("content provider not responding") -> "provider"
+            text.startsWith("no response to onstartjob") || text.startsWith("no response to onstopjob") -> "job"
             else -> "unknown"
         }
     }.getOrDefault("unknown")
@@ -239,6 +244,91 @@ internal object DiagnosticSync {
             if (role == "muse_main") window(shortcuts,link,row.timestamp,maxOf(updated,since)) else ""
     }.getOrDefault(" owner=unknown")
 
+    // Android may omit the trace or include unrelated processes. Only a
+    // validated GMS main exit may reach here. A sample is not a timeout reason.
+    private val samples = ThreadPoolExecutor(0, 1, 5, TimeUnit.SECONDS, ArrayBlockingQueue(1)) { task ->
+        Thread(task, "ExitSample").apply { isDaemon = true }
+    }
+
+    private fun sampleMain(row: ApplicationExitInfo): String {
+        val pid = row.pid
+        if (pid <= 0) return "unavailable"
+        val input = row.traceInputStream ?: return "unavailable"
+        val bytes = ByteArray(64 * 1024)
+        try {
+            var length = 0
+            input.use {
+                while (length < bytes.size && !Thread.currentThread().isInterrupted) {
+                    val n = it.read(bytes, length, bytes.size - length)
+                    if (n <= 0) break
+                    length += n
+                }
+            }
+            var section = false
+            var command = false
+            var main = false
+            var wait = "unknown"
+            var path = "other"
+            // Do not interpret a truncated final line, thread names, free-form
+            // subject, lock owner, stack arguments or exception messages.
+            val text = String(bytes, 0, length, Charsets.UTF_8)
+            for (raw in text.take(text.lastIndexOf('\n').coerceAtLeast(0)).lineSequence()) {
+                val line = raw.trim()
+                if (line.startsWith("----- pid ") || line.startsWith("----- end ")) {
+                    if (main) break
+                    section = line.startsWith("----- pid $pid at ")
+                    command = false
+                } else if (section && line.startsWith("Cmd line: ")) {
+                    command = line == "Cmd line: " + row.processName || line == "Cmd line: com.google.android.gms"
+                } else if (section && command && line.startsWith('"')) {
+                    if (main) break
+                    main = line.startsWith("\"main\" ") && Regex("""\btid=1\b""").containsMatchIn(line)
+                } else if (main) {
+                    if (line.isEmpty()) break
+                    if (wait == "unknown") wait = when {
+                        line.startsWith("- waiting to lock ") || line.startsWith("- waiting to re-lock ") -> "monitor"
+                        line.startsWith("at android.os.BinderProxy.transact") -> "binder"
+                        line.startsWith("at android.os.MessageQueue.nativePollOnce(") -> "poll"
+                        line.startsWith("at java.lang.Object.wait(") -> "object_wait"
+                        else -> wait
+                    }
+                    if (path == "other") path = when {
+                        line.startsWith("at android.app.ActivityThread.handleReceiver(") ||
+                            line.startsWith("at android.app.LoadedApk" + '$' + "ReceiverDispatcher") ||
+                            line.startsWith("at top.niunaijun.blackbox.app.BActivityThread.scheduleReceiver") ||
+                            line.startsWith("at top.niunaijun.blackbox.app.BActivityThread.lambda\$scheduleReceiver\$") -> "receiver"
+                        line.startsWith("at android.app.ActivityThread.handleCreateService(") ||
+                            line.startsWith("at android.app.ActivityThread.handleServiceArgs(") ||
+                            line.startsWith("at android.app.ActivityThread.handleBindService(") -> "service"
+                        line.startsWith("at android.app.ActivityThread.handleBindApplication(") ||
+                            line.startsWith("at top.niunaijun.blackbox.app.BActivityThread.handleBindApplication(") -> "bind_app"
+                        line.startsWith("at android.content.ContentResolver.") -> "provider"
+                        else -> path
+                    }
+                }
+            }
+            return if (main) wait + " main_path=" + path else "unavailable"
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    // One handoff slot covers the gap between completing a Future and the
+    // worker becoming idle. Even a stuck system trace descriptor
+    // cannot tie up the exporter or spawn more workers on the next export.
+    private fun boundedSample(row: ApplicationExitInfo, deadline: Long): String {
+        val remaining = deadline - System.nanoTime()
+        if (remaining <= 0) return "skipped"
+        return runCatching {
+            val task = samples.submit<String> { sampleMain(row) }
+            try {
+                task.get(remaining, TimeUnit.NANOSECONDS)
+            } finally {
+                if (task.cancel(true)) samples.purge()
+            }
+        }.getOrDefault("unavailable")
+    }
+
     private fun processExits(ctx: Context, since: Long, shortcuts: String): String = runCatching {
         val pkg = ctx.packageName
         val updated = ctx.packageManager.getPackageInfo(pkg, 0).lastUpdateTime
@@ -246,7 +336,9 @@ internal object DiagnosticSync {
         require(updated in 1L..now)
         val am = requireNotNull(ctx.getSystemService(android.app.ActivityManager::class.java))
         val guest = Regex(Regex.escape(pkg) + ":p[0-9]+")
-        val rows = am.getHistoricalProcessExitReasons(pkg, 0, 64).mapNotNull { row ->
+        var budget = 8
+        var deadline = 0L
+        val rows = am.getHistoricalProcessExitReasons(pkg, 0, 64).sortedByDescending { it.timestamp }.mapNotNull { row ->
             val at = row.timestamp
             if (at <= maxOf(updated, since) || at > now) return@mapNotNull null
             val name = row.processName ?: return@mapNotNull null
@@ -289,7 +381,11 @@ internal object DiagnosticSync {
                     else -> "unknown"
                 }
             }.getOrDefault(" state=unknown") else ""
-            Triple(at, important, "${stamp(at)}  $role $reason$identity$kind$importance")
+            val sample = if (reason == "exit_anr" && identity.startsWith(" owner=gms_main ") && budget-- > 0) {
+                if (deadline == 0L) deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(300)
+                " main_sample=" + boundedSample(row, deadline)
+            } else ""
+            Triple(at, important, "${stamp(at)}  $role $reason$identity$kind$importance$sample")
         }.sortedByDescending { it.first }
         // Reserve room for failures even after a burst of routine slot exits.
         val latest = rows.sortedByDescending { it.second }.take(16).sortedByDescending { it.first }

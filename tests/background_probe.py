@@ -78,7 +78,7 @@ class BlackBoxCore {
 }
 class BActivityThread {
  static int user=7;static int getUserId(){return user;}
- static String getAppPackageName(){return "client";}
+ static String pkg="client";static String getAppPackageName(){return pkg;}
 }
 class Slog {static void e(String t,String m,Throwable e){throw new AssertionError(e);}}
 class BRIIntentReceiver {
@@ -122,6 +122,40 @@ class Run {
     BackgroundProbe.transition(a,true);assert Handler.pending.isEmpty();
     System.out.println("PASS multiwindow, stale timer, duplicate stop, 15/90/300/600/1800s, delayed wake and cancel");
     var receiver=new ProxyBroadcastReceiver();var client=new Delegate();
+    {
+        String gms="com.google.android.gms",action=gms+".test.CHECKIN";
+        var target=new Intent(action);target.setPackage(gms);
+        var shadow=new Intent(action);shadow.setPackage("host");
+        ProxyBroadcastRecord.saveStub(shadow,target,7);
+        BActivityThread.pkg=gms;
+        for(int u=6;u<=9;u++){
+            BActivityThread.user=u;
+            client.performReceive(shadow,17,null,null,true,false,4);
+        }
+        var ctx=new Context();
+        receiver.onReceive(ctx,shadow);
+        if(ctx.out!=null)receiver.onReceive(ctx,ctx.out);
+        System.out.println("GMS 4 profiles deliveries="+BRIIntentReceiver.deliveries+
+                " filtered_ack="+PendingResultData.ack+" manifests="+BlackBoxCore.manifests+" copies="+ctx.broadcasts);
+        assert BRIIntentReceiver.deliveries==1 && PendingResultData.ack==3;
+        assert BlackBoxCore.manifests==1 && ctx.broadcasts==0;
+        target.setPackage(null);client.receive(shadow);
+        target.setPackage(gms);shadow.component=new Component("host");
+        receiver.onReceive(ctx,shadow);assert ctx.broadcasts==1;
+        receiver.onReceive(ctx,ctx.out);assert ctx.broadcasts==1 && BlackBoxCore.manifests==2;
+        client.receive(ctx.out);assert BRIIntentReceiver.deliveries==1 && PendingResultData.ack==3;
+        BActivityThread.user=7;client.receive(ctx.out);assert BRIIntentReceiver.deliveries==2;
+        target.component=new Component("other");client.receive(shadow);
+        target.component=null;target.setPackage("other");client.receive(shadow);
+        target.setPackage(gms);BActivityThread.pkg="client";client.receive(shadow);
+        BActivityThread.pkg=gms;BActivityThread.user=0;shadow.fields.remove("_B_|_user_id_");
+        client.receive(shadow);receiver.onReceive(ctx,shadow);
+        assert BRIIntentReceiver.deliveries==2 && BlackBoxCore.manifests==2;
+        client.receive(new Intent("android.intent.action.SCREEN_ON"));
+        assert BRIIntentReceiver.deliveries==3 && PendingResultData.ack==3;
+        BActivityThread.pkg="client";BActivityThread.user=7;
+        System.out.println("PASS GMS profile isolation, ordered finish, one manifest, explicit PI, raw system");
+    }
     for(String action:List.of("com.google.android.c2dm.intent.RECEIVE","com.google.firebase.MESSAGING_EVENT",
             "com.google.android.c2dm.intent.REGISTRATION","com.google.android.c2dm.intent.REGISTER",
             "com.google.iid.TOKEN_REQUEST")){

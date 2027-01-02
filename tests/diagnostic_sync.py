@@ -111,7 +111,7 @@ fixtures = {
  }
 }""",
 "androidx.annotation.RequiresApi": "public @interface RequiresApi { int value(); }",
-"top.niunaijun.blackboxa.BuildConfig": "public class BuildConfig { public static final String VERSION_NAME=\"1.9.16\"; public static final int VERSION_CODE=596; }",
+"top.niunaijun.blackboxa.BuildConfig": "public class BuildConfig { public static final String VERSION_NAME=\"1.9.18\"; public static final int VERSION_CODE=598; }",
 "android.content.Intent":"public class Intent {public static final String ACTION_BATTERY_CHANGED=\"battery\"; public int getIntExtra(String key,int fallback){return key.equals(\"level\")?50:key.equals(\"scale\")?100:2;}}",
 "android.content.BroadcastReceiver":"public abstract class BroadcastReceiver {}",
 "android.content.IntentFilter":"public class IntentFilter {public IntentFilter(String action){}}",
@@ -131,9 +131,17 @@ fixtures = {
  }
  public String getDescription(){
   if(getReason!=6)throw new AssertionError("non-ANR description");
+  if(getTimestamp==51000)return "ANR in SECRET\\nReason: Broadcast of Intent { SECRET }";
   return getTimestamp==50000 ? "Input dispatching timed out (SECRET)" : "SECRET";
  }
- public InputStream getTraceInputStream(){throw new AssertionError("trace read");}
+ public int getPid(){return 77;}
+ public static String sample="";
+ public static int reads;
+ public InputStream getTraceInputStream(){
+  reads++;
+  if(getTimestamp<51000 || uid!=42 || getReason!=6)throw new AssertionError("wrong trace");
+  return new ByteArrayInputStream(sample.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+ }
 }""",
 "android.app.ActivityManager":"""public class ActivityManager {
  public boolean isBackgroundRestricted(){return true;}
@@ -225,7 +233,7 @@ host+"TestSync":"""public class TestSync {
          .matches("path=shared/tasks/diag/diag-[0-9]+-[a-f0-9-]+[.]txt");
      assert getRequestMethod().equals("PUT") && !getInstanceFollowRedirects();
      assert getConnectTimeout()==10000 && getReadTimeout()==15000;
-     assert getRequestProperty("User-Agent").equals("MuseSpace/1.9.16");
+     assert getRequestProperty("User-Agent").equals("MuseSpace/1.9.18");
      assert getRequestProperty("CF-Access-Client-Id").equals("TEST_ID_1912");
      assert getRequestProperty("CF-Access-Client-Secret").equals("TEST_SECRET_1912");
      assert getRequestProperty("Authorization").equals("Bearer TEST_KEY_1912");
@@ -288,8 +296,39 @@ host+"TestSync":"""public class TestSync {
    android.app.ApplicationExitInfo.uid=43;
    assert !sync.report(ctx).contains("owner=muse_main");
    android.app.ApplicationExitInfo.uid=42;
+   assert android.app.ApplicationExitInfo.reads==0;
+   tags.clear(); exits.clear();
+   tags.put(51000L,"MS15/1/gms_main/abcdef/"+j+"/12000");
+   exits.add(new android.app.ApplicationExitInfo("host:p1",51000L,6,0));
+   String head="----- pid 77 at SECRET -----\\nCmd line: host:p1\\n\\"main\\" prio=5 tid=1 Native\\n";
+   String frames="  at android.os.BinderProxy.transactNative(Native method)\\n"+
+     "  at android.app.LoadedApk$ReceiverDispatcher$Args.run(SECRET)\\n";
+   android.app.ApplicationExitInfo.sample=head+frames;
+   String detail=sync.report(ctx);
+   assert detail.contains("anr=broadcast state=foreground main_sample=binder main_path=receiver"):detail;
+   assert !detail.contains("SECRET") && !detail.contains("host:p1") && !detail.contains("BinderProxy");
+   for(String bad:List.of(head.replace("77","78"),head.replace("host:p1","host:p2"),
+       head.replace("tid=1","tid=11"),head.replace("main","worker"),"x".repeat(65536)+head)){
+       android.app.ApplicationExitInfo.sample=bad+frames;
+       assert sync.report(ctx).contains("main_sample=unavailable");
+   }
+   android.app.ApplicationExitInfo.sample=head+"  - waiting to lock SECRET\\n"+
+      "  at android.app.ActivityThread.handleBindService(SECRET)\\n\\"worker\\" tid=3\\n"+frames;
+   assert sync.report(ctx).contains("main_sample=monitor main_path=service");
+   int reads=android.app.ApplicationExitInfo.reads;
+   android.app.ApplicationExitInfo.uid=43;
+   assert !sync.report(ctx).contains("main_sample=") && android.app.ApplicationExitInfo.reads==reads;
+   android.app.ApplicationExitInfo.uid=42;
+   for(int i=1;i<=11;i++){
+     tags.put(51000L+i,tags.get(51000L));
+     exits.add(new android.app.ApplicationExitInfo("host:p1",51000L+i,6,0));
+   }
+   String batch=sync.report(ctx);
+   assert batch.lines().filter(line->line.contains(" main_sample=")).count()==8;
+   assert android.app.ApplicationExitInfo.reads-reads<=8;
+   System.out.println("PASS 1.9.17 GMS main ANR attribution, bounded sample, isolated threads, privacy and burst cap");
    tags.clear(); exits.clear(); SpaceSessions.INSTANCE.events=old;
-   System.out.println("PASS 1.9.16 same slot, epoch isolation, two Spaces, +/-30s, unknowns, ANR type and privacy");
+   System.out.println("PASS 1.9.17 same slot, epoch isolation, two Spaces, +/-30s, unknowns, ANR type and privacy");
    exits.add(new android.app.ApplicationExitInfo("host",10000,4,0));
    exits.add(new android.app.ApplicationExitInfo("host",10001,4,0));
    exits.add(new android.app.ApplicationExitInfo("host:black",10002,6,0));

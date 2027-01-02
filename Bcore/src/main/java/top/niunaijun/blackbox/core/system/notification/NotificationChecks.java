@@ -135,7 +135,12 @@ public final class NotificationChecks {
         // declared category so an extra main slot, if one ever
         // appears, can be correlated. Append only.
         reg_lease_declared_main, reg_lease_declared_persistent,
-        reg_lease_declared_other
+        reg_lease_declared_other,
+        native_sig_segv, native_sig_abrt, native_sig_bus, native_sig_ill,
+        native_sig_fpe, native_sig_trap, native_sig_other, native_sig_unknown,
+        native_top_libc, native_top_runtime, native_top_graphics, native_top_container,
+        native_top_app, native_top_system, native_top_other,
+        native_stack_container, native_stack_graphics, native_stack_app
     }
     private static final int MAX = 160;
     static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -773,7 +778,8 @@ public final class NotificationChecks {
         background_600s, background_600s_late, background_1800s, background_1800s_late,
         reg_reply_request_forwarded, reg_reply_request_refused,
         // Append only. Android accepted a HOME request, visibility is separate.
-        back_home_requested, back_home_failed
+        back_home_requested, back_home_failed,
+        gms_bc_shadow_blocked, gms_bc_shadow_local
     }
     // Independent bounded journal. Only enums, process-local attempt numbers,
     // server-local profile labels and clocks. Never read token or message values.
@@ -1992,28 +1998,28 @@ public final class NotificationChecks {
                         if (lock == null) return;
                         String existing = readPresenceCandidates(ctx);
                         if (text.equals(existing)) return;
-                        boolean attachReport = text.contains("\nattach_push_v1916 ");
-                        boolean previousAttach = existing != null && existing.contains("\nattach_push_v1916 ");
+                        boolean attachReport = text.contains("\nattach_push_v1918 ");
+                        boolean previousAttach = existing != null && existing.contains("\nattach_push_v1918 ");
                         if (previousAttach && !attachReport) return;
                         boolean attachUpgrade = attachReport && !previousAttach
                                 && java.util.regex.Pattern.compile("(?m)^attach_push_reference ").matcher(text).find();
                         if (previousAttach && attachReport) {
                             java.util.Set<String> nextRows = new java.util.HashSet<>(java.util.Arrays.asList(text.split("\\r?\\n")));
                             for (String row : existing.split("\\r?\\n")) {
-                                if (row.matches("attach_push_(reference|argument|signature|invoke|resolution|unresolved) .*")
+                                if (row.matches("attach_push_(reference|argument|signature|invoke|resolution|unresolved|field|method|field_access|control|schedule) .*")
                                         && !nextRows.contains(row)) return;
                             }
-                            for (String lane : new String[]{"aura", "attach"}) {
-                                String full = "(?m)^attach_push_" + lane + "_v1916 scan_complete=1 ";
+                            for (String lane : new String[]{"a06", "ak5", "73x", "attach"}) {
+                                String full = "(?m)^attach_push_" + lane + "_v1918 scan_complete=1 ";
                                 if (java.util.regex.Pattern.compile(full).matcher(existing).find()
                                         && !java.util.regex.Pattern.compile(full).matcher(text).find()) return;
                             }
                         }
-                        String chainMode = "\npush_origin_scan_v1916 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+                        String chainMode = "\npush_origin_scan_v1918 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
                         boolean chainReport = text.contains(chainMode);
                         boolean previousChain = existing != null && existing.contains(chainMode);
-                        boolean referenceReport = text.contains("\npush_refs_v1916 ");
-                        boolean previousReferences = existing != null && existing.contains("\npush_refs_v1916 ");
+                        boolean referenceReport = text.contains("\npush_refs_v1918 ");
+                        boolean previousReferences = existing != null && existing.contains("\npush_refs_v1918 ");
                         if (previousReferences && !referenceReport) return;
                         boolean referenceUpgrade = referenceReport && !previousReferences
                                 && java.util.regex.Pattern.compile("(?m)^push_refs_(singleton|upstream)_reference ").matcher(text).find();
@@ -2024,7 +2030,7 @@ public final class NotificationChecks {
                                         && !nextRows.contains(row)) return;
                             }
                             for (String lane : new String[]{"singleton", "upstream"}) {
-                                String full = "(?m)^push_refs_" + lane + "_v1916 scan_complete=1 ";
+                                String full = "(?m)^push_refs_" + lane + "_v1918 scan_complete=1 ";
                                 if (java.util.regex.Pattern.compile(full).matcher(existing).find()
                                         && !java.util.regex.Pattern.compile(full).matcher(text).find()) return;
                             }
@@ -2041,19 +2047,19 @@ public final class NotificationChecks {
                                 if (row.matches("(push_chain_(field|signature|invoke)|push_origin_entry_caller) .*")
                                         && !nextRows.contains(row)) return;
                             }
-                            String completePattern = "(?m)^method_dump push_chain_v1916 .* scan_complete=1 ";
+                            String completePattern = "(?m)^method_dump push_chain_v1918 .* scan_complete=1 ";
                             if (java.util.regex.Pattern.compile(completePattern).matcher(existing).find()
                                     && !java.util.regex.Pattern.compile(completePattern).matcher(text).find()) return;
                             // Caller coverage can be complete while the separate one-hop
                             // dump is capped. Preserve that independent completeness too.
-                            String callersComplete = "(?m)^push_origin_callers_v1916 .* scan_complete=1 ";
+                            String callersComplete = "(?m)^push_origin_callers_v1918 .* scan_complete=1 ";
                             if (java.util.regex.Pattern.compile(callersComplete).matcher(existing).find()
                                     && !java.util.regex.Pattern.compile(callersComplete).matcher(text).find()) return;
                         }
                         // 1.9.6 retires every other scan. Their rows/counts must not
                         // prevent an origin-only refresh, even for the same origin rows.
                         // The origin evidence guard above still rejects any lost row.
-                        String originMode = "\npush_origin_scan_v1916 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
+                        String originMode = "\npush_origin_scan_v1918 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0\n";
                         boolean originOnlyReport = text.contains(originMode);
                         if (existing != null && existing.contains(originMode)) {
                             if (!originOnlyReport) return;
@@ -2977,6 +2983,8 @@ public final class NotificationChecks {
                             // the PUSH ring and evicted .81
                             // reg_req evidence; merge repeats.
                             || event == Client.gms_alarm_interval_none
+                            || event == Client.gms_bc_shadow_blocked
+                            || event == Client.gms_bc_shadow_local
                             || event == Client.gms_wake_pass
                             || event == Client.gms_wake_swallowed
                             || event == Client.reg_checkin_alarm_forward

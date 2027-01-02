@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.9.16-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.9.18-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='596' versionName='1.9.16'" in info
+assert "package: name='com.local.musespace' versionCode='598' versionName='1.9.18'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -67,7 +67,7 @@ for name in [b"musespace-push-origin-probe",
              b"length(CAST(json AS BLOB))",
              b"json_shape_v1", b"structure_only=1", b"paths_omitted=", b"ORDER BY rowid DESC LIMIT 3",
              b"Ljava/util/zip/GZIPInputStream;", b"Ljava/util/zip/InflaterInputStream;", b"Landroid/util/Base64;",
-             b"checkin-trigger-v1916-", b"6yp", b"A06", b"A03", b"A00",
+             b"checkin-trigger-v1918-", b"6yp", b"A06", b"A03", b"A00",
              b"com.facebook.aura.gateway.service.HatchGatewayServiceManager",
              b"musespace-lifecycle-probe", b"muse-lifecycle-state-v1", b"lifecycle_state_v1 global samples=",
              b"A00-A07=", b"cnf/no_method/null_conn/null_state/access/invoke/other=",
@@ -96,7 +96,7 @@ assert b"guest_lifecycle" in dex
 print('PASS presence A/B markers in release DEX, native lifecycle marker present')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','596'),('VERSION_NAME','"1.9.16"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','598'),('VERSION_NAME','"1.9.18"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -149,6 +149,11 @@ for word in ("notification-guest-v1","app_check_off","push_receiver","notify_cal
              "selection_returned","diagnostics-verified","Reconnect file","rwt"):
     assert word.encode() in dex,word
 print("PASS share, gate, native summary and document verification in release DEX")
+
+for word in ("gms_bc_shadow_blocked","gms_bc_shadow_local","main_sample=","main_path=",
+             "native_sig_segv","native_sig_abrt","native_top_libc","native_stack_container"):
+    assert word.encode() in dex,word
+print("PASS 1.9.17 GMS routing, ANR and native crash evidence in release DEX")
 
 for word in ("cold_root","cold_query","cold_walk","cold_compare","cold_refresh_tag","cold_validate",
              "native_main_thread","native_worker_thread","push_queued","push_bind","push_bound","push_aux_ready",
@@ -306,10 +311,10 @@ for marker in (b"checkin_probe_v2", b"checkin_control", b"mcs_connection broadca
     assert marker in dex, marker
 for forbidden in (b"musespace-offline-poll", b"musespace-offline:", b"New message"):
     assert forbidden not in dex, forbidden
-assert b"checkin-trigger-v1916-" in dex
-for version in (*range(182, 200), 1910, 1911, 1912, 1913, 1914, 1915):
+assert b"checkin-trigger-v1918-" in dex
+for version in (*range(182, 200), 1910, 1911, 1912, 1913, 1914, 1915, 1916, 1917):
     assert f"checkin-trigger-v{version}-".encode() not in dex
-print("PASS 1.9.14 polling retired, passive checkin counters and v1916 marker")
+print("PASS 1.9.14 polling retired, passive checkin counters and v1918 marker")
 
 # Origin rows use separate Kotlin interpolation prefixes, never a joined owner/caller string.
 for marker in (b"method_dump push_origin_v1 found=", b"LX/5uf;",
@@ -320,12 +325,12 @@ for marker in (b"method_dump push_origin_v1 found=", b"LX/5uf;",
                b"push_origin_signature ", b"push_origin_invoke caller=",
                b"push_origin_caller caller=", b"push_origin_string caller=",
                b"push_origin_v1 counts=observations zero_hits=not_proof_of_absence strings=categories_only",
-               b"push_origin_scan_v1916 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0"):
+               b"push_origin_scan_v1918 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0"):
     assert marker in dex, marker
-for marker in (b"method_dump push_chain_v1916 found=", b"push_chain_resolution requested_descriptor=",
+for marker in (b"method_dump push_chain_v1918 found=", b"push_chain_resolution requested_descriptor=",
                b"push_chain_field ", b"push_chain_signature ", b"push_chain_invoke depth=",
                b"push_chain_coverage sources_completed=", b"push_origin_entry_caller source=",
-               b"push_origin_callers_v1916 scope=static_noarg_void_and_run scan_complete=",
+               b"push_origin_callers_v1918 scope=static_noarg_void_and_run scan_complete=",
                b"LX/BGH;", b"LX/DHP;", b"LX/3U8;", b"CF-Access-Client-Id",
                b"CF-Access-Client-Secret", b"Authorization", b"User-Agent", b"diagnostics-pending"):
     assert marker in dex, marker
@@ -341,19 +346,22 @@ for attr,name,sections in [('fullBackupContent','backup_rules',('full-backup-con
         assert re.search(r'E: exclude [^\n]*\n\s*A: domain="sharedpref"[^\n]*\n\s*A: path="diagnostics-nas\.xml"',part),section
 print("PASS NAS preferences excluded from legacy backup, cloud backup and device transfer")
 print("PASS 1.9.14 resolved push origin descriptors, metadata, invokes, callers and category-only constants")
-for marker in (b"push_refs_coverage_v1916 classes_scanned=", b"push_refs_singleton_reference ",
+for marker in (b"push_refs_coverage_v1918 classes_scanned=", b"push_refs_singleton_reference ",
                b"push_refs_singleton_signature ", b"push_refs_singleton_invoke ",
                b"push_refs_singleton_resolution ", b"push_refs_upstream_reference ",
                b"push_refs_upstream_resolution ", b"push_refs_one_hop targets=",
-               b"push_refs_v1916 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0"):
+               b"push_refs_v1918 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0"):
     assert marker in dex, marker
 print("PASS 1.9.14 singleton/upstream static-reference and completeness markers")
 
-for marker in (b"attach_push_coverage_v1916 classes_scanned=",
-               b"attach_push_v1916 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0",
+for marker in (b"attach_push_coverage_v1918 classes_scanned=",
+               b"attach_push_v1918 read_only=1 values=0 content=0 guest_invocation=0 legacy_probes=0",
                b"attach_push_reference lane=", b"attach_push_argument lane=", b"attach_push_signature lane=",
                b"attach_push_resolution lane=", b"attach_push_invoke lane=", b"attach_push_one_hop lane=",
-               b"attach_push_unresolved lane=", b"attach_push_failure pass=", b"attach_push_status lines_omitted=",
+               b"attach_push_unresolved lane=", b"attach_push_field lane=", b"attach_push_method lane=",
+               b"attach_push_field_access lane=", b"attach_push_control lane=", b"attach_push_schedule lane=",
+               b"run_definition", b"scheduling_definition", b"scheduling_invoke", b"release_definition", b"release_invoke",
+               b"LX/6LX;", b"A6S", b"attach_push_failure pass=", b"attach_push_status lines_omitted=",
                b" inventory_classes_scanned=", b" hop_classes_scanned=", b" source_inventory_complete=",
                b" provenance=basic_block_static registration=argument_reference_only",
                b"handler_invoke", b"model_new", b"model_constructor", b"json_model_factory", b"json_model_builder",
@@ -364,7 +372,7 @@ for marker in (b"attach_push_coverage_v1916 classes_scanned=",
                b"one_hop_target_cap", b"line_byte_cap", b"row_cap", b"output_budget"):
     assert marker in dex, marker
 assert b"attach_push_coverage_v1915" not in dex
-print("PASS 1.9.16 read-only attach/Aura references, true names, argument sources and explicit completeness markers")
+print("PASS 1.9.18 read-only attach/Aura references, true names, argument sources and explicit completeness markers")
 
 for marker in (b"F profile", b"older shortcut rows omitted", b"spaceEvent", b"space_lookup",
                b"home_visible_hint", b"destination_unknown", b"main_chat_hint", b"row_idle",
